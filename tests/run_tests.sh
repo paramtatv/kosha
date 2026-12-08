@@ -1,44 +1,40 @@
 #!/bin/sh
-# कोषDB (KoshaDB) — 100% Native Verification Suite (ZERO Python!)
+# कोषDB (KoshaDB) v0.2 — Native Sassembly v1.2.1 (.t1) Verification Suite (ZERO Python!)
 set -e
 
-ELF="build/kosha_db.elf"
+ELF="build/kosha_t1.elf"
+TDIR="/tmp/kosha_v02_test_$$"
+trap 'rm -rf "$TDIR"' EXIT
+mkdir -p "$TDIR"
 
-# 1. Verify genuine 64-bit ELF64 header (7f 45 4c 46)
+# 1. Verify genuine ELF64 built by native Stage 1
 MAGIC=$(od -An -tx1 -N4 "$ELF" | tr -d ' \n')
 if [ "$MAGIC" != "7f454c46" ]; then
   echo "FAIL: expected ELF64 magic 7f454c46, got $MAGIC" >&2
   exit 1
 fi
-echo "✓ ELF64 header verified ($MAGIC)"
+echo "✓ Native Stage 1 ELF64 header verified ($MAGIC)"
 
-# 2. Execute natively on yantra-run and capture stdout + stderr
-OUT=$(yantra-run "$ELF" 2>&1)
+# 2. Run 1: Fresh DB -> 4 ACID MVCC tx + VACUUM -> Persist to real SSD file (कोषदत्तम्)
+OUT1=$(YANTRA_FILES="$TDIR" sassembly-run "$ELF" 2>&1)
+echo "$OUT1" | grep -q "halt: Finisher { value: 21845, status: Some(0) }"
+echo "$OUT1" | grep -q "101 | 25000 | 1 | 1"
+echo "$OUT1" | grep -q "102 | 26500 | 1 | 2"
+echo "$OUT1" | grep -q "पङ्क्तिगणः: 3 | योगफलम्: 75500"
+echo "$OUT1" | grep -q "शोधनम्: 3"
+echo "$OUT1" | grep -q "अग्रलेखक्रमः: 18 | कुलपङ्क्तयः: 3 | लेनदेन: 4"
+echo "$OUT1" | grep -q "पत्ररक्षितम्: 192"
+[ -f "$TDIR/कोषदत्तम्" ]
+echo "✓ Run 1 (native arm64): 4 MVCC tx, O(1) rollback, VACUUM & 192B SSD write verified"
 
-echo "$OUT" | grep -q "halt: Finisher { value: 21845, status: Some(0) }"
-echo "✓ Native RV64I execution exited cleanly (status 0)"
-
-# 3. Verify rolled-back INSERT (999 / दोषयुक्त) is invisible & deleted 101 resurrected!
-if echo "$OUT" | grep -q "दोषयुक्त"; then
-  echo "FAIL: rolled-back INSERT leaked!" >&2
-  exit 1
-fi
-echo "$OUT" | grep -q "101 | पाणिनि | 25000 | 1 | 1"
-echo "✓ O(1) ROLLBACK hid aborted INSERT and resurrected deleted row 101"
-
-# 4. Verify MVCC UPDATE created new tuple version with xmin=2
-echo "$OUT" | grep -q "102 | आर्यभट | 26500 | 1 | 2"
-echo "✓ MVCC copy-on-write UPDATE verified (102 -> 26500, xmin=2)"
-
-# 5. Verify Aggregates (25000 + 26500 + 24000 = 75500 across 3 live rows after deleting 104)
-echo "$OUT" | grep -q "COUNT: 3  |  SUM(मानम्१): 75500"
-echo "✓ Native RV64I COUNT(*) and SUM(val1) aggregates verified"
-
-# 6. Verify POSTGRES VACUUM reclaimed 3 dead tuples (old 102, aborted 999, deleted 104: 6 -> 3 slots)
-echo "$OUT" | grep -q "Heap Slots: 6"
-echo "$OUT" | grep -q "Reclaimed dead tuples: 3"
-echo "$OUT" | grep -q "Heap Slots: 3"
-echo "✓ VACUUM (शोधनम्) reclaimed 3 dead MVCC tuples (6 -> 3 slots)"
+# 3. Run 2: Brand-new cold OS process -> Reloads कोषदत्तम् from SSD & commits TX 5!
+OUT2=$(YANTRA_FILES="$TDIR" sassembly-run "$ELF" 2>&1)
+echo "$OUT2" | grep -q "पत्रपुनर्प्राप्तम्"
+echo "$OUT2" | grep -q "105 | 31000 | 1 | 5"
+echo "$OUT2" | grep -q "पङ्क्तिगणः: 4 | योगफलम्: 106500"
+echo "$OUT2" | grep -q "अग्रलेखक्रमः: 21 | कुलपङ्क्तयः: 4 | लेनदेन: 5"
+echo "$OUT2" | grep -q "पत्ररक्षितम्: 240"
+echo "✓ Run 2 (cold OS process): SSD reload + TX 5 commit (106500) + 240B persist verified"
 
 echo ""
-echo "ALL KOSHADB NATIVE TESTS PASSED!"
+echo "ALL KOSHADB v0.2 NATIVE (.t1) TESTS PASSED!"

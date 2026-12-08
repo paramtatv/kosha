@@ -1,49 +1,54 @@
 #!/bin/sh
-# कोषDB (KoshaDB) — Native OS Process Benchmark (ZERO Python!)
+# कोषDB (KoshaDB) v0.2 — Native Apple Silicon Mach-O Benchmark vs SQLite3 (ZERO Python!)
 set -e
 
-ELF="build/kosha_db.elf"
-FULL_SAS="build/kosha_db_full.sas"
+ELF="build/kosha_t1.elf"
 SIZE_B=$(wc -c < "$ELF" | tr -d ' ')
-LINES=$(wc -l < "$FULL_SAS" | tr -d ' ')
+LINES=$(wc -l < src/kosha.t1 | tr -d ' ')
+TDIR="/tmp/kosha_v02_bench_$$"
+trap 'rm -rf "$TDIR" /tmp/k_b_rss.txt /tmp/sq_b_rss.txt /tmp/sq_b.sql' EXIT
+mkdir -p "$TDIR"
 
-echo "=== कोषDB (KoshaDB) Native ARM64 Benchmark ==="
+echo "=== कोषDB (KoshaDB) v0.2 Native Sassembly v1.2.1 (.t1) Benchmark ==="
 echo "Host             : $(uname -sm)"
-echo "Engine Source    : ${LINES} lines (100% pure .sas)"
-echo "ELF64 Binary Size: ${SIZE_B} bytes"
+echo "Source           : ${LINES} lines (src/kosha.t1)"
+echo "Stage 1 ELF64    : ${SIZE_B} bytes"
 
 echo ""
-echo "--- 1. Native sadhana full compile (1 run) ---"
-/usr/bin/time -p sadhana "$FULL_SAS" /tmp/kosha_bench.elf 2>&1 | tail -n 4
-rm -f /tmp/kosha_bench.elf
+echo "--- 1. Native Stage 1 Compile (sassembly-build) ---"
+/usr/bin/time -p sassembly-build -o "$TDIR/bench.elf" src/kosha.t1 2>&1 | tail -n 3
 
-echo ""
-echo "--- 2. Native yantra-run FULL COLD OS PROCESS (1 run with RSS) ---"
-/usr/bin/time -l yantra-run "$ELF" >/dev/null 2>/tmp/kosha_rss.txt
-grep -E 'real|maximum resident set size|peak memory footprint|instructions retired' /tmp/kosha_rss.txt
-rm -f /tmp/kosha_rss.txt
+# Ensure translated native Mach-O is cached and locate it
+YANTRA_FILES="$TDIR" sassembly-run "$ELF" >/dev/null 2>&1
+HASH=$(shasum -a 256 "$ELF" | awk '{print $1}')
+NAT=$(find "${SASSEMBLY_NATIVE_CACHE:-$HOME/.cache/sassembly-native}/$HASH" -name 'image.native' | head -n 1)
 
-echo ""
-echo "--- 3. Native yantra-run 20 consecutive cold OS process runs ---"
-/usr/bin/time -p sh -c 'i=0; while [ $i -lt 20 ]; do yantra-run build/kosha_db.elf >/dev/null 2>&1; i=$((i+1)); done' 2>&1
+if [ -n "$NAT" ]; then
+  echo ""
+  echo "--- 2. Translated Native Mach-O Binary (Direct Execution, Real SSD Persistence) ---"
+  ls -lh "$NAT" | awk '{print "Native Mach-O    : " $5 " (" $9 ")"}'
+  rm -f "$TDIR/कोषदत्तम्"
+  /usr/bin/time -l env YANTRA_FILES="$TDIR" "$NAT" >/dev/null 2>/tmp/k_b_rss.txt
+  grep -E 'real|maximum resident set size|peak memory footprint' /tmp/k_b_rss.txt
+  echo "20 consecutive cold OS process runs (with SSD write per run):"
+  /usr/bin/time -p sh -c "i=0; while [ \$i -lt 20 ]; do rm -f '$TDIR/कोषदत्तम्'; YANTRA_FILES='$TDIR' '$NAT' >/dev/null 2>&1; i=\$((i+1)); done" 2>&1
+fi
 
 if command -v sqlite3 >/dev/null 2>&1; then
   echo ""
-  echo "--- 4. Local sqlite3 20 consecutive cold OS process runs (same 4-tx workload) ---"
-  cat > /tmp/kosha_sqlite.sql << 'SQL'
-CREATE TABLE emp(id INT PRIMARY KEY, val1 INT, val2 INT, name TEXT);
-BEGIN;
-INSERT INTO emp VALUES (101,25000,1,'पाणिनि'),(102,22000,1,'आर्यभट'),(103,24000,2,'लीलावती'),(104,19000,3,'चरक');
-COMMIT;
+  echo "--- 3. Local sqlite3 Disk-Backed (20 consecutive cold OS process runs) ---"
+  cat > /tmp/sq_b.sql << 'SQL'
+CREATE TABLE emp(id INT PRIMARY KEY, val1 INT, val2 INT);
+BEGIN; INSERT INTO emp VALUES (101,25000,1),(102,22000,1),(103,24000,2),(104,19000,3); COMMIT;
 BEGIN; UPDATE emp SET val1=26500 WHERE id=102; COMMIT;
-BEGIN; INSERT INTO emp VALUES (999,50000,9,'दोषयुक्त'); DELETE FROM emp WHERE id=101; ROLLBACK;
+BEGIN; INSERT INTO emp VALUES (999,50000,9); DELETE FROM emp WHERE id=101; ROLLBACK;
 BEGIN; DELETE FROM emp WHERE id=104; COMMIT;
 SELECT * FROM emp WHERE val1 >= 24000;
 SELECT COUNT(*), SUM(val1) FROM emp;
 VACUUM;
 SQL
-  /usr/bin/time -l sqlite3 :memory: < /tmp/kosha_sqlite.sql >/dev/null 2>/tmp/sqlite_rss.txt
-  grep -E 'real|maximum resident set size|peak memory footprint' /tmp/sqlite_rss.txt
-  /usr/bin/time -p sh -c 'i=0; while [ $i -lt 20 ]; do sqlite3 :memory: < /tmp/kosha_sqlite.sql >/dev/null; i=$((i+1)); done' 2>&1
-  rm -f /tmp/kosha_sqlite.sql /tmp/sqlite_rss.txt
+  rm -f "$TDIR/test.db"
+  /usr/bin/time -l sqlite3 "$TDIR/test.db" < /tmp/sq_b.sql >/dev/null 2>/tmp/sq_b_rss.txt
+  grep -E 'real|maximum resident set size|peak memory footprint' /tmp/sq_b_rss.txt
+  /usr/bin/time -p sh -c "i=0; while [ \$i -lt 20 ]; do rm -f '$TDIR/test.db'; sqlite3 '$TDIR/test.db' < /tmp/sq_b.sql >/dev/null; i=\$((i+1)); done" 2>&1
 fi

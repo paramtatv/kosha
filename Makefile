@@ -1,19 +1,42 @@
-# कोषDB (KoshaDB) — 100% Pure Sanskrit-Native Makefile (ZERO Python!)
-# Requires only native `sadhana` and `yantra-run` binaries.
+# कोषDB (KoshaDB) v0.2 — 100% Sanskrit-Native Makefile (Sassembly v1.2.1 .t1 + T0 .sas)
+# Zero Python! Uses native `sassembly-build` + `sassembly-run` (arm64 Mach-O, no emulator!)
 
+SAS_BUILD  ?= sassembly-build
+SAS_RUN    ?= sassembly-run
 SADHANA    ?= sadhana
 YANTRA     ?= yantra-run
+DATA_DIR   ?= data
 QUERY_FILE ?= examples/company_payroll.ssql
 
 BUILD_DIR  := build
-FULL_SAS   := $(BUILD_DIR)/kosha_db_full.sas
-ELF_OUT    := $(BUILD_DIR)/kosha_db.elf
+T1_ELF     := $(BUILD_DIR)/kosha_t1.elf
+T0_SAS     := $(BUILD_DIR)/kosha_db_full.sas
+T0_ELF     := $(BUILD_DIR)/kosha_db.elf
 QUERY_SAS  := $(BUILD_DIR)/query_buf.sas
 
-.PHONY: all build run query test bench clean
+.PHONY: all build run reset test bench build-t0 run-t0 test-t0 clean
 
 all: build
 
+# --- Primary Native Sassembly v1.2.1 (.t1) Target (Apple Silicon / x86_64 Native, Real SSD Persistence) ---
+build:
+	@mkdir -p $(BUILD_DIR)
+	@$(SAS_BUILD) -o $(T1_ELF) src/kosha.t1
+
+run: build
+	@mkdir -p $(DATA_DIR)
+	@YANTRA_FILES=$(CURDIR)/$(DATA_DIR) $(SAS_RUN) $(T1_ELF)
+
+reset:
+	@rm -rf $(DATA_DIR)
+
+test: build
+	@sh tests/run_tests.sh
+
+bench: build
+	@sh tests/bench.sh
+
+# --- T0 Bare-Metal RV64I Assembly (.sas) Target (with Native SSQL Parser) ---
 $(QUERY_SAS): $(QUERY_FILE)
 	@mkdir -p $(BUILD_DIR)
 	@printf 'पृच्छापत्रम्ॱॱ\n' > $(QUERY_SAS)
@@ -30,23 +53,13 @@ $(QUERY_SAS): $(QUERY_FILE)
 	    else print "॥ अष्टकाः ० ॥"; \
 	  }' >> $(QUERY_SAS)
 
-build: $(QUERY_SAS)
+build-t0: $(QUERY_SAS)
 	@mkdir -p $(BUILD_DIR)
-	@cat src/main.sas src/io.sas src/wal.sas src/mvcc.sas src/parser.sas src/data_layout.sas $(QUERY_SAS) > $(FULL_SAS)
-	@$(SADHANA) $(FULL_SAS) $(ELF_OUT)
+	@cat src/main.sas src/io.sas src/wal.sas src/mvcc.sas src/parser.sas src/data_layout.sas $(QUERY_SAS) > $(T0_SAS)
+	@$(SADHANA) $(T0_SAS) $(T0_ELF)
 
-run: build
-	@$(YANTRA) $(ELF_OUT)
-
-query:
-	@$(MAKE) build QUERY_FILE="$(FILE)"
-	@$(YANTRA) $(ELF_OUT)
-
-test: build
-	@sh tests/run_tests.sh
-
-bench: build
-	@sh tests/bench.sh
+run-t0: build-t0
+	@$(YANTRA) $(T0_ELF)
 
 clean:
-	@rm -f $(QUERY_SAS) $(FULL_SAS) $(ELF_OUT)
+	@rm -rf $(DATA_DIR) $(QUERY_SAS) $(T1_ELF) $(T0_SAS) $(T0_ELF)
