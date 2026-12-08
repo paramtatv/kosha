@@ -4,11 +4,21 @@
 
 ---
 
-## 1. Executive Summary
+## 1. Benchmark Architecture & Executive Summary
 
 **कोषDB (`KoshaDB`) `v0.8.0`** is a unified multi-model database (**MVCC Relational + `pgvector` Vectors + Apache AGE Property Graphs + Hybrid GraphRAG**) written **100% in pure Sanskrit Sassembly `v1.2.1` (`.t1`)** — **zero Python, zero C, zero Rust, zero OpenSSL, zero FPU/float dependencies** — compiled natively to Apple Silicon Mach-O `arm64`.
 
-Evaluated head-to-head against a dedicated local **PostgreSQL `17.12`** cluster on the **exact same Apple M5 Max (`18` cores, Darwin `arm64`)**:
+```mermaid
+flowchart LR
+    HOST["Apple M5 Max (18 Cores, Darwin arm64, Local SSD)"] --> T1["Tier 1: PostgresBench TPC-B (make postgresbench)"]
+    HOST --> T2["Tier 2: Relational Scale 1K & 4K (make bench)"]
+    HOST --> T3["Tier 3: Complex SQL Q1-Q6 (make bench-complex)"]
+    HOST --> T4["Tier 4: Vector 500x16d & Graph 500V/2000E (make bench-vec-graph)"]
+    T1 --> V["Bit-Exact Result Cross-Check & P50/P95/P99 Audit"]
+    T2 --> V
+    T3 --> V
+    T4 --> V
+```
 
 | Benchmark Tier (All Outputs Cross-Verified Identical) | कोषDB (`KoshaDB` `v0.8.0`) | PostgreSQL `17.12` (Same Host) | Winner & Factor |
 |---|---:|---:|---|
@@ -31,9 +41,9 @@ Evaluated head-to-head against a dedicated local **PostgreSQL `17.12`** cluster 
 Every number in this report was measured locally with zero synthetic extrapolation:
 
 - **Host:** Apple M5 Max (`18` CPU cores, `Darwin arm64`), local Apple SSD
-- **KoshaDB:** `v0.8.0` (`5,735` lines across `10` pure `.t1` engine modules + `2,427` lines `pgwire` v3.0 server = `8,162` lines total; Stage 1 compile time **`1.98 s`**; `215.7 KB` ELF64 → `4.5 MB` native Mach-O `arm64`; `137.2 KB` `pgwire` ELF64)
+- **KoshaDB:** `v0.8.0` (`5,835` lines across `10` pure `.t1` engine modules + `2,427` lines `pgwire` v3.0 server = `8,262` lines total; Stage 1 compile time **`1.98 s`**; `215.7 KB` ELF64 → `4.5 MB` native Mach-O `arm64`; `137.2 KB` `pgwire` ELF64)
 - **PostgreSQL:** Official Homebrew `PostgreSQL 17.12` + `pgbench 17.12` + `psql 17.12`, freshly initialized ephemeral cluster (`shared_buffers=256MB`, loopback `127.0.0.1`, `--auth=trust`)
-- **Reproduce Everything With 4 Commands:**
+- **Reproduce Everything With 5 Commands:**
   ```bash
   make test             # 15 verification suites (incl. live psql 17.12 SQL, Vector, Cypher, GraphRAG & replay)
   make postgresbench    # Tier 1: TPC-B (KoshaDB native + PG17 pgbench -c 1/-c 8/-c 16 + live TCP psql wire)
@@ -48,7 +58,27 @@ Every number in this report was measured locally with zero synthetic extrapolati
 
 ClickHouse's PostgresBench centers on **`pgbench`'s 5-statement TPC-B banking transaction** (`UPDATE accounts`, `SELECT balance`, `UPDATE tellers`, `UPDATE branches`, `INSERT history`) reporting **TPS, Avg, P50, P95, and P99** latencies.
 
-### 3.1 Official PostgreSQL `17.12` `pgbench` (`-M prepared`, 10s sustained windows, `--log` exact percentiles)
+### 3.1 Official PostgreSQL `17.12` `pgbench` Throughput & Tail Latency Curves (`-M prepared`, `--log`)
+
+```mermaid
+xychart-beta
+    title "PostgreSQL 17.12 pgbench Throughput Across Scale & Concurrency (TPS)"
+    x-axis ["s1 c1", "s1 c8", "s1 c16", "s10 c1", "s10 c16"]
+    y-axis "Transactions Per Second (TPS)" 0 --> 25000
+    bar [6855, 10862, 9470, 6583, 22792]
+    line [6855, 10862, 9470, 6583, 22792]
+```
+
+```mermaid
+xychart-beta
+    title "PostgreSQL 17.12 pgbench Scale-1 Tail Latencies (ms) — P50 vs P95 vs P99"
+    x-axis ["1 Client", "8 Clients", "16 Clients"]
+    y-axis "Latency (ms)" 0 --> 9
+    line [0.143, 0.554, 1.083]
+    line [0.159, 1.831, 5.351]
+    line [0.175, 2.544, 8.057]
+```
+*(Bottom line = `P50`; Middle line = `P95`; Top line = `P99` — clearly showing Scale-1 single-branch lock contention spiking `P99` from `0.175 ms` to `8.057 ms` at `16` clients, which disappears at Scale 10 with 10 branches where `P99` drops back to `1.514 ms` at `22,792 TPS`!)*
 
 | PostgreSQL `17.12` Configuration | Dataset Size | Total Txns | Throughput (TPS) | Avg Latency | P50 Latency | P95 Latency | P99 Latency |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -59,6 +89,14 @@ ClickHouse's PostgresBench centers on **`pgbench`'s 5-statement TPC-B banking tr
 | `pgbench -s 10 -c 16 -j 8 -M prepared` | `1M` rows (10 branches) | `227,719` | **`22,792.0 TPS`** | `0.702 ms` | `0.639 ms` | `1.093 ms` | `1.514 ms` |
 
 ### 3.2 KoshaDB `v0.8.0` TPC-B: Native Mach-O `arm64` Engine vs. Live TCP `pgwire` v3.0
+
+```mermaid
+xychart-beta
+    title "Live TCP Wire TPC-B Throughput via Official psql 17.12 (TPS — Higher is Better)"
+    x-axis ["KoshaDB pgwire (yantra-run VM)", "PostgreSQL 17.12 (Native C TCP)"]
+    y-axis "Transactions Per Second (TPS)" 0 --> 1800
+    bar [138.9, 1666.7]
+```
 
 | Execution Path | Workload | Throughput (TPS) | Avg / Tail Latency | Peak RSS | Durability Scope |
 |---|---|---:|---|---:|---|
@@ -74,6 +112,8 @@ ClickHouse's PostgresBench centers on **`pgbench`'s 5-statement TPC-B banking tr
 
 ## 4. Tier 2 & 3 — Relational Scale & Complex SQL Analytics (`make bench` & `make bench-complex`)
 
+### 4.1 End-to-End Workload Latency Comparison (`ms`, Lower is Better)
+
 ```mermaid
 xychart-beta
     title "End-to-End Latency Comparison (ms — Lower is Better)"
@@ -82,9 +122,31 @@ xychart-beta
     bar [10.5, 16.0, 28.0, 15.0, 8.0, 23.0]
     bar [25.0, 45.0, 50.0, 37.0, 25.0, 76.7]
 ```
-*(Series 1 = KoshaDB `v0.8.0` Native `arm64`; Series 2 = Local PostgreSQL `17.12`)*
+*(Bar 1 = KoshaDB `v0.8.0` Native `arm64`; Bar 2 = Local PostgreSQL `17.12`)*
 
-### Exact Complex Analytical Query Breakdown (`1,000` rows × `5` departments, `tests/bench_complex.sh`)
+### 4.2 Complex Analytical Queries `Q1–Q5b`: Pure Compute Breakdown (`ms`)
+
+```mermaid
+xychart-beta
+    title "Complex SQL Q1-Q5b Pure Compute (ms — Lower is Better)"
+    x-axis ["Q1 Hash JOIN", "Q2 GROUP BY", "Q3 B+Tree Range", "Q4 Top-20 Heap", "Q5b Subquery"]
+    y-axis "Pure Compute (ms)" 0 --> 6.5
+    bar [1.0, 2.0, 2.0, 3.0, 2.0]
+    bar [3.13, 2.98, 3.49, 3.03, 5.54]
+```
+*(Bar 1 = KoshaDB `v0.8.0`; Bar 2 = PostgreSQL `17.12` `clock_timestamp()` — note how KoshaDB's Binary Min-Heap eliminated the `v0.7.0` `Q4` lag, bringing `Q4` from `7.0 ms` down to `3.0 ms` vs. PG17's `3.03 ms`!)*
+
+### 4.3 Optimization Trajectory: `Q4` Top-20 & `Q1–Q5` Combined Across Releases
+
+```mermaid
+xychart-beta
+    title "Complex Query Optimization Trajectory (ms — v0.7.0 vs v0.7.1-v0.8.0 vs PG 17.12)"
+    x-axis ["Kosha v0.7.0 (Sorted Insert)", "Kosha v0.7.1-v0.8.0 (Min-Heap)", "PostgreSQL 17.12"]
+    y-axis "Milliseconds (ms)" 0 --> 40
+    line [7.0, 3.0, 3.03]
+    line [20.0, 15.0, 37.0]
+```
+*(Lower line = `Q4` Top-20 pure compute; Upper line = Combined `Q1–Q5` 400-query end-to-end wall clock)*
 
 | Query (Exact Identical Checksum Verified) | KoshaDB Pure Compute (`Total − 7.0 ms` reload) | PostgreSQL `17.12` In-Engine (`clock_timestamp()`) | Speedup |
 |---|---:|---:|---:|
@@ -101,6 +163,27 @@ xychart-beta
 
 ## 5. Tier 4 — Multi-Model Vector (`pgvector`) & Property Graph (Apache AGE) (`make bench-vec-graph`)
 
+### 5.1 Vector Benchmark Breakdown (`500×16d` — Where PostgreSQL `17.12`'s `76.70 ms` Goes)
+
+```mermaid
+pie showData
+    title PostgreSQL 17.12 Vector Benchmark Breakdown (76.70 ms Total vs KoshaDB 18.0 ms)
+    "SQL Exact 50x Cosine (ms)" : 64.61
+    "C-cube GiST Index Build (ms)" : 4.90
+    "C-cube Exact 50x L2 (ms)" : 4.21
+    "C-cube GiST 50x L2 (ms)" : 2.98
+```
+
+### 5.2 Property Graph Traversal (`500V / 2,000E` — Native CSR vs. SQL `WITH RECURSIVE`)
+
+```mermaid
+xychart-beta
+    title "Property Graph 500V/2,000E Pure Compute (ms — Lower is Better, 136x Speedup)"
+    x-axis ["KoshaDB v0.8.0 (CSR+MATCH+BFS+Dijk+PR)", "PostgreSQL 17.12 (2-Hop + BFS CTE)"]
+    y-axis "Pure Compute (ms)" 0 --> 3200
+    bar [23.0, 3132.2]
+```
+
 | Workload (Exact Verified Output) | KoshaDB `v0.8.0` (`सदिशकोषः` / `आलेखकोषः`) | PostgreSQL `17.12` (Same Host) | Speedup |
 |---|---:|---:|---:|
 | **Vector `500×16d`:** `50×` Exact L2 `<->` + `50×` Exact Cosine `<=>` + Index Build + `50×` Indexed Top-10 | **`23.0 ms`** E2E (**`18.0 ms`** compute; L2²=`20,799,129`, IVFFlat `22,152,977`) | **`76.70 ms`** compute (C `cube` L2 `4.21 ms` + SQL Cosine `64.61 ms` + GiST build `4.90 ms` + GiST `2.98 ms`; L2²=`20,799,129`) | **`4.26×` faster compute** |
@@ -108,7 +191,34 @@ xychart-beta
 
 ---
 
-## 6. Honest Scorecard: Where KoshaDB Wins vs. Where PostgreSQL `17.12` Leads
+## 6. Resource Efficiency & Scale Growth (`v0.3 → v0.8.0`)
+
+```mermaid
+pie showData
+    title Active RAM Footprint (RSS in MB — Lower is Better)
+    "KoshaDB v0.8.0 (4.03 MB)" : 4.03
+    "PostgreSQL 17.12 Cluster (43.80 MB)" : 43.80
+```
+
+```mermaid
+pie showData
+    title Binary & Package Footprint (MB — Lower is Better)
+    "KoshaDB Native Mach-O (4.5 MB)" : 4.5
+    "PostgreSQL 17.12 Homebrew Bottle (76.7 MB)" : 76.7
+```
+
+```mermaid
+xychart-beta
+    title "KoshaDB Row Capacity Scaling Across Releases (Tuples)"
+    x-axis ["v0.3", "v0.4", "v0.5", "v0.6", "v0.7.0", "v0.7.2", "v0.8.0"]
+    y-axis "Max MVCC Tuples" 0 --> 4500
+    bar [64, 256, 256, 256, 1024, 4096, 4096]
+    line [64, 256, 256, 256, 1024, 4096, 4096]
+```
+
+---
+
+## 7. Honest Scorecard: Where KoshaDB Wins vs. Where PostgreSQL `17.12` Leads
 
 | Dimension | कोषDB (`KoshaDB` `v0.8.0`) | PostgreSQL `17.12` |
 |---|---|---|
@@ -120,12 +230,12 @@ xychart-beta
 | **Live TCP Wire Throughput (`psql` / `pgbench`)** | `138.9 TPS` (`yantra-run` VM + 8-page flush) | **Wins (`1,667–22,792 TPS` native C TCP)** |
 | **High Concurrency (`-c 16` to `-c 256` clients)** | Single-accept TCP server today | **Wins (`22,792 TPS` at `-c 16`, scales to `256+` clients)** |
 | **Dataset Scale (`100 GB–500 GB` Disk-Bound)** | `4,096` rows, `512` vectors, `512V/2,048E` graph | **Wins (unbounded multi-TB 8 KB `fdatasync` NVMe pages)** |
-| **Full ANSI SQL Cost-Based Optimizer** | Dynamic SQL subset (`JOIN`, `GROUP BY`, `vecs`, `cypher()`, `graphrag()`) | **Wins (arbitrary CTEs, window functions, full SQL:2023)** |
+| **Full ANSI SQL Cost-Based Optimizer & Data Types** | Dynamic SQL subset (`INT`, `TEXT`, `vector`, `agtype`) | **Wins (40+ types, arbitrary CTEs, window functions, SQL:2023)** |
 
 ---
 
-## 7. Roadmap Derived Directly From This Benchmark (`v0.8.x` → `v1.0 GA`)
+## 8. Roadmap Derived Directly From This Benchmark (`v0.8.x` → `v1.0 GA`)
 
 1. **Close the `12×` Live TCP Wire Gap:** Replace full 8-page flush on `COMMIT` in `src/pgwire.t1` with dirty-page-only / append-WAL commit, and track native Mach-O socket execution in Sassembly (`v1.3+`) to lift live `pgwire` TCP throughput from `139 TPS` → `10,000+ TPS`.
 2. **Multi-Client `pgbench -c N` Support:** Adopt multi-accept TCP pooling as Sassembly OS networking lands.
-3. **Unbounded Multi-MB/GB Paged Storage + HNSW (`v0.8.1` → `v1.0`):** Scale beyond `4,096` rows and `512` vectors to run PostgresBench Scale 1 (`100K` accounts) and Scale 10 (`1M` accounts) natively.
+3. **Full Type System + Unbounded Multi-MB/GB Paged Storage + HNSW (`v0.8.1` → `v1.0`):** Add `BOOL`, signed `INT64`, fixed-point `NUMERIC`, `TIMESTAMP`, `UUID`, `BYTEA`, `JSONB`, dynamic `CREATE TABLE`, and scale beyond `4,096` rows to run PostgresBench Scale 1 (`100K` accounts) and Scale 10 (`1M` accounts) natively.
