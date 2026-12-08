@@ -1,10 +1,10 @@
-# कोषDB (KoshaDB) v0.7.1 — 100% Pure Sassembly v1.2.1 (.t1)
-# Live Dynamic-SQL PostgreSQL pgwire v3.0 TCP Server, UTF-8 TEXT Column Store,
+# कोषDB (KoshaDB) v0.7.2 — 100% Pure Sassembly v1.2.1 (.t1)
+# 4,096-Row Pool, Live Dynamic-SQL PostgreSQL pgwire v3.0 (JOIN, GROUP BY, UTF-8 TEXT, ACID TX),
 # Binary Min-Heap Top-K, Snapshot Isolation, WFG Deadlock Detector, 8-Page CRC-32C ARIES Engine
 
 T1_SRCS  := src/crc32c.t1 src/btree.t1 src/locks.t1 src/security.t1 src/ha_raft.t1 src/complex_bench.t1 src/text_store.t1 src/kosha.t1
 T1_ELF   := build/kosha_t1.elf
-PG_SRCS  := src/crc32c.t1 src/pgwire.t1
+PG_SRCS  := src/crc32c.t1 src/text_store.t1 src/pgwire.t1
 PG_ELF   := build/kosha_pg.elf
 DATA_DIR := data
 PGPORT   ?= 5432

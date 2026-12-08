@@ -11,7 +11,7 @@ elif command -v postgres >/dev/null 2>&1; then
     PG_BIN="$(dirname "$(command -v postgres)")"
 fi
 
-echo "=== कोषDB (KoshaDB) v0.7.1 vs PostgreSQL 17 Head-to-Head Benchmark ==="
+echo "=== कोषDB (KoshaDB) v0.7.2 vs PostgreSQL 17 Head-to-Head Benchmark ==="
 echo "Host             : $(uname -s) $(uname -m)"
 echo "Source           : $(cat src/crc32c.t1 src/btree.t1 src/locks.t1 src/security.t1 src/ha_raft.t1 src/complex_bench.t1 src/text_store.t1 src/kosha.t1 | wc -l | tr -d ' ') lines (8 engine modules) + $(wc -l < src/pgwire.t1 | tr -d ' ') lines pgwire v3.0 server"
 echo "Stage 1 ELF64    : $(wc -c < build/kosha_t1.elf | tr -d ' ') bytes (engine) | $(wc -c < build/kosha_pg.elf | tr -d ' ') bytes (pgwire v3.0 TCP server)"
@@ -38,7 +38,7 @@ ELF_SHA=$(shasum -a 256 < build/kosha_t1.elf | cut -d' ' -f1)
 NATIVE_BIN=$(ls -1 "$HOME/.cache/sassembly-native/$ELF_SHA"/*/image.native | head -n 1)
 
 echo ""
-echo "--- 2. KoshaDB v0.7.1 Native Mach-O arm64 (Table-Driven CRC-32C + Active-Page Bitmap + O(N log N) B+Tree + Min-Heap + UTF-8 TEXT) ---"
+echo "--- 2. KoshaDB v0.7.2 Native Mach-O arm64 (4,096-Row Pool + Table CRC-32C + Active-Page Bitmap + O(N log N) B+Tree + Min-Heap + 8KB UTF-8 TEXT) ---"
 echo "Native Mach-O    : $(du -h "$NATIVE_BIN" | cut -f1) ($NATIVE_BIN)"
 rm -rf "$KOSHA_DIR"/*
 /usr/bin/time -l sh -c "YANTRA_STEPS=100000000 YANTRA_FILES='$KOSHA_DIR' '$NATIVE_BIN' >/dev/null 2>&1" 2>&1 | grep -E "real|maximum resident set size|peak memory footprint"
@@ -56,6 +56,14 @@ echo "B) 10 consecutive runs of Sustained Scale Workload (1,000 MVCC inserts + B
   for i in $(seq 1 10); do
     rm -rf "'"$KOSHA_DIR"'"/*
     YANTRA_STEPS=100000000 YANTRA_FILES="'"$KOSHA_DIR"'" "'"$NATIVE_BIN"'" bench-ops >/dev/null 2>&1
+  done
+' 2>&1 | grep -E "^(real|user|sys)"
+
+echo "C) 10 consecutive runs of 4K Scale Workload (4,000 MVCC inserts + B+Tree build + 20,000 O(log N) lookups + 8-page CRC-32C flush):"
+/usr/bin/time -p sh -c '
+  for i in $(seq 1 10); do
+    rm -rf "'"$KOSHA_DIR"'"/*
+    YANTRA_STEPS=1000000000 YANTRA_FILES="'"$KOSHA_DIR"'" "'"$NATIVE_BIN"'" bench-ops 4000 >/dev/null 2>&1
   done
 ' 2>&1 | grep -E "^(real|user|sys)"
 
@@ -126,6 +134,33 @@ END $$;
 CHECKPOINT;
 EOF
 
+    SQL_C="$BENCH_DIR/bench_c.sql"
+    cat > "$SQL_C" << 'EOF'
+DROP TABLE IF EXISTS bench_4k;
+CREATE TABLE bench_4k (id INT PRIMARY KEY, val1 INT, val2 INT);
+CREATE INDEX idx_b4_v2 ON bench_4k(val2);
+BEGIN;
+INSERT INTO bench_4k (id, val1, val2)
+SELECT g, 10000 + g * 15, 1 + (g % 5) FROM generate_series(1, 4000) g;
+COMMIT;
+DO $$
+DECLARE
+    total BIGINT := 0;
+    v INT;
+    k INT;
+BEGIN
+    FOR i IN 0..19999 LOOP
+        k := 1 + ((i * 7) % 4000);
+        SELECT val1 INTO v FROM bench_4k WHERE id = k;
+        total := total + v;
+    END LOOP;
+    IF total <> 800150000 THEN
+        RAISE EXCEPTION 'Sum mismatch: %', total;
+    END IF;
+END $$;
+CHECKPOINT;
+EOF
+
     echo "A) 20 consecutive runs via local PostgreSQL 17 (identical 2-table MVCC + JOIN + GROUP BY + ORDER BY):"
     /usr/bin/time -p sh -c '
       for i in $(seq 1 20); do
@@ -137,6 +172,13 @@ EOF
     /usr/bin/time -p sh -c '
       for i in $(seq 1 10); do
         "'"$PG_BIN"'/psql" -h 127.0.0.1 -p "'"$PGPORT"'" -d benchdb -q -f "'"$SQL_B"'" >/dev/null
+      done
+    ' 2>&1 | grep -E "^(real|user|sys)"
+
+    echo "C) 10 consecutive runs via local PostgreSQL 17 (identical 4,000 inserts + 20,000 PK lookups + CHECKPOINT):"
+    /usr/bin/time -p sh -c '
+      for i in $(seq 1 10); do
+        "'"$PG_BIN"'/psql" -h 127.0.0.1 -p "'"$PGPORT"'" -d benchdb -q -f "'"$SQL_C"'" >/dev/null
       done
     ' 2>&1 | grep -E "^(real|user|sys)"
 

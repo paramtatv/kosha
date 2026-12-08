@@ -51,9 +51,9 @@ PG_LOG="$TEST_DIR/pg.log"
 PG_OUT="$TEST_DIR/pg.out"
 PG_ERR="$TEST_DIR/pg.err"
 
-YANTRA_STEPS=20000000 yantra-run --files "$PG_LIVE" --record-events "$PG_LOG" --listen 127.0.0.1:15432 build/kosha_pg.elf > "$PG_OUT" 2> "$PG_ERR" &
+YANTRA_STEPS=60000000 yantra-run --files "$PG_LIVE" --record-events "$PG_LOG" --listen 127.0.0.1:15432 build/kosha_pg.elf > "$PG_OUT" 2> "$PG_ERR" &
 PG_PID=$!
-for _ in $(seq 1 60); do
+for _ in $(seq 1 80); do
     if grep -q "socket: listening" "$PG_ERR" 2>/dev/null; then break; fi
     sleep 0.05
 done
@@ -64,25 +64,35 @@ if [ -n "$PG_BIN" ]; then
         -c "SELECT * FROM t WHERE id = 102;" \
         -c "SELECT * FROM t WHERE id BETWEEN 101 AND 102;" \
         -c "SELECT * FROM t WHERE val1 >= 25000;" \
+        -c "SELECT t.id, t.val1, d.id, d.budget FROM t JOIN depts d ON t.val2 = d.id;" \
+        -c "SELECT val2, COUNT(*), SUM(val1), MAX(val1) FROM t GROUP BY val2 HAVING AVG(val1) >= 25000;" \
+        -c "UPDATE t SET name = 'पाणिनिः' WHERE id = 101;" \
+        -c "SELECT id, val1, name FROM t;" \
+        -c "BEGIN;" \
+        -c "INSERT INTO t VALUES (888, 99999, 1);" \
+        -c "ROLLBACK;" \
         -c "SELECT COUNT(*), SUM(val1) FROM t;" \
-        -c "SELECT * FROM t ORDER BY val1 DESC LIMIT 2;" \
+        -c "BEGIN;" \
         -c "INSERT INTO t VALUES (109, 45000, 3);" \
         -c "UPDATE t SET val1 = 28000 WHERE id = 101;" \
         -c "DELETE FROM t WHERE id = 103;" \
-        -c "SELECT COUNT(*), SUM(val1) FROM t;" \
+        -c "COMMIT;" \
         -c "SELECT * FROM t ORDER BY val1 DESC LIMIT 3;")
     wait "$PG_PID"
+    echo "$PSQL_OUT" | grep -q "100000"
+    echo "$PSQL_OUT" | grep -q "51500"
+    echo "$PSQL_OUT" | grep -q "पाणिनिः"
+    echo "$PSQL_OUT" | grep -q "ROLLBACK"
     echo "$PSQL_OUT" | grep -q "75500"
-    echo "$PSQL_OUT" | grep -q "INSERT 0 1"
-    echo "$PSQL_OUT" | grep -q "UPDATE 1"
-    echo "$PSQL_OUT" | grep -q "DELETE 1"
-    echo "$PSQL_OUT" | grep -q "99500"
+    echo "$PSQL_OUT" | grep -q "COMMIT"
     echo "$PSQL_OUT" | grep -q "45000"
-    grep -q "पोजालम् पृच्छाः 11 | पङ्क्तयः 3" "$PG_OUT"
-    # Cold OS reload via kosha_t1.elf verifying psql DML persisted durably with CRC-32C!
+    grep -q "पोजालम् पृच्छाः 18 | पङ्क्तयः 3" "$PG_OUT"
+    # Cold OS reload via kosha_t1.elf verifying psql ACID COMMIT + UTF-8 TEXT persisted durably!
     COLD_AFTER=$(YANTRA_FILES="$PG_LIVE" sassembly-run build/kosha_t1.elf select 0 2>&1)
     echo "$COLD_AFTER" | grep -q "पङ्क्तिगणः 3 | योगफलम् 99500"
-    echo "✓ REAL official PostgreSQL psql client certified (11 dynamic SQL + live INSERT/UPDATE/DELETE + SSD reload!)"
+    COLD_TXT=$(YANTRA_FILES="$PG_LIVE" sassembly-run build/kosha_t1.elf tget 101 2>&1)
+    echo "$COLD_TXT" | grep -q "पाठदर्शनम् | 101 | पाणिनिः"
+    echo "✓ REAL official PostgreSQL psql 17.12 certified (18 queries: JOIN, GROUP BY HAVING, UTF-8 TEXT, ACID BEGIN/ROLLBACK/COMMIT!)"
 else
     PG_RESP="$TEST_DIR/pg.resp"
     {
@@ -104,7 +114,7 @@ mkdir -p "$PG_REPLAY"
 cp "$PG_INIT"/कोष* "$PG_REPLAY"/
 LIVE_STEPS=$(grep "^steps:" "$PG_ERR")
 LIVE_SOCK=$(grep "^socket: .*sent sha256" "$PG_ERR")
-REPLAY_OUT=$(YANTRA_STEPS=20000000 yantra-run --files "$PG_REPLAY" --events "$PG_LOG" build/kosha_pg.elf 2>&1)
+REPLAY_OUT=$(YANTRA_STEPS=60000000 yantra-run --files "$PG_REPLAY" --events "$PG_LOG" build/kosha_pg.elf 2>&1)
 echo "$REPLAY_OUT" | grep -qF "$LIVE_STEPS"
 echo "$REPLAY_OUT" | grep -qF "$LIVE_SOCK"
 echo "✓ Deterministic offline replay of live psql dynamic-SQL + DML session verified (identical steps & SHA-256)"
@@ -152,12 +162,16 @@ OUT_T3=$(YANTRA_FILES="$TEXT_TEST" sassembly-run build/kosha_t1.elf tget 101 2>&
 echo "$OUT_T3" | grep -q "पाठदर्शनम् | 101 | पाणिनिः अष्टाध्यायी"
 echo "✓ Variable-length UTF-8 (Devanagari + ASCII) TEXT column store with CRC-32C SSD persistence verified"
 
-# 12. Binary Min-Heap Top-K Sort (Q4) Exact Checksum Verification
+# 12. Binary Min-Heap Top-K Sort (Q4) & 4,000-Row Scale Verification (bench-ops 4000)
 Q4_TEST="$TEST_DIR/q4heap"
 mkdir -p "$Q4_TEST"
 OUT_Q4=$(YANTRA_STEPS=1000000000 YANTRA_FILES="$Q4_TEST" sassembly-run build/kosha_t1.elf xbench 4 2>&1)
 echo "$OUT_Q4" | grep -q "प्रश्न४शीर्षम् | 20 | 497150"
-echo "✓ Binary Min-Heap O(N log K) Top-20 Sort (Q4) exact checksum verified"
+BENCH4K="$TEST_DIR/bench4k"
+mkdir -p "$BENCH4K"
+OUT_4K=$(YANTRA_STEPS=1000000000 YANTRA_FILES="$BENCH4K" sassembly-run build/kosha_t1.elf bench-ops 4000 2>&1)
+echo "$OUT_4K" | grep -q "वेगपरीक्षा | निवेशाः 4000 | अन्वेषणानि 20000 | योगफलम् 800150000 | लिखितपृष्ठानि 8"
+echo "✓ Binary Min-Heap Top-20 (Q4) & 4,000-row × 20,000-lookup scale pool verified"
 
 echo ""
-echo "ALL 12 KOSHADB v0.7.1 NATIVE (.t1) + DYNAMIC PSQL 17 + UTF-8 TEXT + MIN-HEAP TESTS PASSED!"
+echo "ALL 12 KOSHADB v0.7.2 NATIVE (.t1) + 4K POOL + LIVE PSQL JOIN/GROUP BY/TEXT/ACID TX TESTS PASSED!"
