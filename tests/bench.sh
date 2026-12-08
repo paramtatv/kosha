@@ -2,9 +2,16 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-export YANTRA_STEPS=10000000
+export YANTRA_STEPS=100000000
 
-echo "=== कोषDB (KoshaDB) v0.6 Native Sassembly v1.2.1 (.t1) Benchmark ==="
+PG_BIN=""
+if [ -x /opt/homebrew/opt/postgresql@17/bin/postgres ]; then
+    PG_BIN="/opt/homebrew/opt/postgresql@17/bin"
+elif command -v postgres >/dev/null 2>&1; then
+    PG_BIN="$(dirname "$(command -v postgres)")"
+fi
+
+echo "=== कोषDB (KoshaDB) v0.7 vs PostgreSQL 17 Head-to-Head Benchmark ==="
 echo "Host             : $(uname -s) $(uname -m)"
 echo "Source           : $(cat src/crc32c.t1 src/btree.t1 src/locks.t1 src/security.t1 src/ha_raft.t1 src/kosha.t1 | wc -l | tr -d ' ') lines (6 engine modules) + $(wc -l < src/pgwire.t1 | tr -d ' ') lines pgwire v3.0 server"
 echo "Stage 1 ELF64    : $(wc -c < build/kosha_t1.elf | tr -d ' ') bytes (engine) | $(wc -c < build/kosha_pg.elf | tr -d ' ') bytes (pgwire v3.0 TCP server)"
@@ -13,36 +20,64 @@ echo ""
 echo "--- 1. Native Stage 1 6-Module Compile (sassembly-build) ---"
 /usr/bin/time -p sassembly-build --entry कोषः मुख्यम् -o build/kosha_t1.elf src/crc32c.t1 src/btree.t1 src/locks.t1 src/security.t1 src/ha_raft.t1 src/kosha.t1 2>&1 | grep -E "^(real|user|sys)"
 
-BENCH_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kosha_v05_bench.XXXXXX")
-trap 'rm -rf "$BENCH_DIR"' EXIT
-YANTRA_FILES="$BENCH_DIR" sassembly-run build/kosha_t1.elf >/dev/null 2>&1
+BENCH_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kosha_v07_pgbench.XXXXXX")
+PG_RUNNING=0
+cleanup() {
+    if [ "$PG_RUNNING" = "1" ] && [ -n "$PG_BIN" ]; then
+        "$PG_BIN/pg_ctl" -D "$BENCH_DIR/pgdata" -m immediate stop >/dev/null 2>&1 || true
+    fi
+    rm -rf "$BENCH_DIR"
+}
+trap cleanup EXIT
+
+KOSHA_DIR="$BENCH_DIR/kosha_data"
+mkdir -p "$KOSHA_DIR"
+YANTRA_FILES="$KOSHA_DIR" sassembly-run build/kosha_t1.elf >/dev/null 2>&1
 
 ELF_SHA=$(shasum -a 256 < build/kosha_t1.elf | cut -d' ' -f1)
 NATIVE_BIN=$(ls -1 "$HOME/.cache/sassembly-native/$ELF_SHA"/*/image.native | head -n 1)
 
 echo ""
-echo "--- 2. KoshaDB v0.6 Native Mach-O arm64 (8-Page CRC-32C + B+Tree + JOIN + Security + Raft HA) ---"
+echo "--- 2. KoshaDB v0.7 Native Mach-O arm64 (Table-Driven CRC-32C + Active-Page Bitmap + O(N log N) B+Tree) ---"
 echo "Native Mach-O    : $(du -h "$NATIVE_BIN" | cut -f1) ($NATIVE_BIN)"
-rm -rf "$BENCH_DIR"/*
-/usr/bin/time -l sh -c "YANTRA_STEPS=10000000 YANTRA_FILES='$BENCH_DIR' '$NATIVE_BIN' >/dev/null 2>&1" 2>&1 | grep -E "real|maximum resident set size|peak memory footprint"
+rm -rf "$KOSHA_DIR"/*
+/usr/bin/time -l sh -c "YANTRA_STEPS=100000000 YANTRA_FILES='$KOSHA_DIR' '$NATIVE_BIN' >/dev/null 2>&1" 2>&1 | grep -E "real|maximum resident set size|peak memory footprint"
 
-echo "20 consecutive cold OS process runs (full 2-table MVCC + JOIN + GROUP BY + SSD flush):"
+echo "A) 20 consecutive cold runs (2-table MVCC + JOIN + GROUP BY + ORDER BY + 8-page CRC-32C checkpoint):"
 /usr/bin/time -p sh -c '
   for i in $(seq 1 20); do
-    rm -rf "'"$BENCH_DIR"'"/*
-    YANTRA_STEPS=10000000 YANTRA_FILES="'"$BENCH_DIR"'" "'"$NATIVE_BIN"'" >/dev/null 2>&1
+    rm -rf "'"$KOSHA_DIR"'"/*
+    YANTRA_STEPS=100000000 YANTRA_FILES="'"$KOSHA_DIR"'" "'"$NATIVE_BIN"'" >/dev/null 2>&1
   done
 ' 2>&1 | grep -E "^(real|user|sys)"
 
-if command -v sqlite3 >/dev/null 2>&1; then
+echo "B) 10 consecutive runs of Sustained Scale Workload (1,000 MVCC inserts + B+Tree build + 10,000 O(log N) lookups + 8-page CRC-32C flush):"
+/usr/bin/time -p sh -c '
+  for i in $(seq 1 10); do
+    rm -rf "'"$KOSHA_DIR"'"/*
+    YANTRA_STEPS=100000000 YANTRA_FILES="'"$KOSHA_DIR"'" "'"$NATIVE_BIN"'" bench-ops >/dev/null 2>&1
+  done
+' 2>&1 | grep -E "^(real|user|sys)"
+
+if [ -n "$PG_BIN" ]; then
     echo ""
-    echo "--- 3. Local sqlite3 Disk-Backed WAL Mode (Identical 2-Table MVCC + JOIN + GROUP BY) ---"
-    SQL_FILE="$BENCH_DIR/bench.sql"
-    cat > "$SQL_FILE" << 'EOF'
-PRAGMA journal_mode=WAL;
-CREATE TABLE depts (id INTEGER PRIMARY KEY, budget INT, cap INT);
+    echo "--- 3. Local $("$PG_BIN/postgres" --version) (Same Apple Silicon Host, Dedicated Ephemeral Cluster) ---"
+    "$PG_BIN/initdb" -D "$BENCH_DIR/pgdata" --no-locale -E UTF8 --auth=trust >/dev/null 2>&1
+    PGPORT=15543
+    "$PG_BIN/pg_ctl" -D "$BENCH_DIR/pgdata" -o "-p $PGPORT -k $BENCH_DIR -c listen_addresses=127.0.0.1" -l "$BENCH_DIR/pg.log" start >/dev/null 2>&1
+    PG_RUNNING=1
+    "$PG_BIN/createdb" -h 127.0.0.1 -p "$PGPORT" benchdb
+
+    PG_MASTER_PID=$(head -n 1 "$BENCH_DIR/pgdata/postmaster.pid")
+    PG_RSS_KB=$(ps -o rss= -p "$PG_MASTER_PID" | tr -d ' ')
+    echo "PostgreSQL server process RSS (postmaster alone, idle): ${PG_RSS_KB} KB"
+
+    SQL_A="$BENCH_DIR/bench_a.sql"
+    cat > "$SQL_A" << 'EOF'
+DROP TABLE IF EXISTS t, depts;
+CREATE TABLE depts (id INT PRIMARY KEY, budget INT, cap INT);
 INSERT INTO depts VALUES (1,100000,5),(2,80000,4),(3,120000,6),(5,150000,8),(7,90000,3);
-CREATE TABLE t (id INTEGER PRIMARY KEY, val1 INT, val2 INT);
+CREATE TABLE t (id INT PRIMARY KEY, val1 INT, val2 INT);
 CREATE INDEX idx_dept ON t(val2);
 BEGIN;
 INSERT INTO t VALUES (101, 25000, 1), (102, 22000, 1), (103, 24000, 2), (104, 20000, 2);
@@ -57,19 +92,56 @@ ROLLBACK;
 BEGIN;
 DELETE FROM t WHERE id = 104;
 COMMIT;
-VACUUM;
+VACUUM t;
 SELECT id, val1, val2 FROM t WHERE id BETWEEN 101 AND 103;
 SELECT t.id, t.val1, d.id, d.budget FROM t JOIN depts d ON t.val2 = d.id;
 SELECT val2, COUNT(*), SUM(val1), AVG(val1), MAX(val1) FROM t GROUP BY val2;
 SELECT id, val1, val2 FROM t ORDER BY val1 DESC LIMIT 2;
 EOF
-    rm -f "$BENCH_DIR/s.db"*
-    /usr/bin/time -l sqlite3 "$BENCH_DIR/s.db" < "$SQL_FILE" >/dev/null 2> "$BENCH_DIR/sq.err"
-    grep -E "real|maximum resident set size|peak memory footprint" "$BENCH_DIR/sq.err"
+
+    SQL_B="$BENCH_DIR/bench_b.sql"
+    cat > "$SQL_B" << 'EOF'
+DROP TABLE IF EXISTS bench_t;
+CREATE TABLE bench_t (id INT PRIMARY KEY, val1 INT, val2 INT);
+CREATE INDEX idx_b_v2 ON bench_t(val2);
+BEGIN;
+INSERT INTO bench_t (id, val1, val2)
+SELECT g, 10000 + g * 15, 1 + (g % 5) FROM generate_series(1, 1000) g;
+COMMIT;
+DO $$
+DECLARE
+    total BIGINT := 0;
+    v INT;
+    k INT;
+BEGIN
+    FOR i IN 0..9999 LOOP
+        k := 1 + ((i * 7) % 1000);
+        SELECT val1 INTO v FROM bench_t WHERE id = k;
+        total := total + v;
+    END LOOP;
+    IF total <> 175075000 THEN
+        RAISE EXCEPTION 'Sum mismatch: %', total;
+    END IF;
+END $$;
+CHECKPOINT;
+EOF
+
+    echo "A) 20 consecutive runs via local PostgreSQL 17 (identical 2-table MVCC + JOIN + GROUP BY + ORDER BY):"
     /usr/bin/time -p sh -c '
       for i in $(seq 1 20); do
-        rm -f "'"$BENCH_DIR"'/s.db"*
-        sqlite3 "'"$BENCH_DIR"'/s.db" < "'"$SQL_FILE"'" >/dev/null
+        "'"$PG_BIN"'/psql" -h 127.0.0.1 -p "'"$PGPORT"'" -d benchdb -q -f "'"$SQL_A"'" >/dev/null
       done
     ' 2>&1 | grep -E "^(real|user|sys)"
+
+    echo "B) 10 consecutive runs via local PostgreSQL 17 (identical 1,000 inserts + 10,000 PK lookups + CHECKPOINT):"
+    /usr/bin/time -p sh -c '
+      for i in $(seq 1 10); do
+        "'"$PG_BIN"'/psql" -h 127.0.0.1 -p "'"$PGPORT"'" -d benchdb -q -f "'"$SQL_B"'" >/dev/null
+      done
+    ' 2>&1 | grep -E "^(real|user|sys)"
+
+    PG_ALL_RSS_KB=$(ps -eo rss=,args= | awk -v d="$BENCH_DIR/pgdata" 'index($0, d) > 0 || /postgres:/ {sum+=$1} END {print sum+0}')
+    echo "PostgreSQL 17 total cluster RSS (all active postgres processes): ${PG_ALL_RSS_KB} KB"
+else
+    echo "PostgreSQL not installed locally (install with: brew install postgresql@17)"
 fi
