@@ -1,11 +1,12 @@
-# कोषDB (KoshaDB) v0.3 — 100% Pure Sassembly v1.2.1 (.t1) Multi-Page + CRC-32C WAL + ARIES + B-Tree
-# Zero Python, Zero C, Zero Rust runtime, Zero Emulator
+# कोषDB (KoshaDB) v0.4 — 100% Pure Sassembly v1.2.1 (.t1)
+# 8-Page Buffer Pool, Castagnoli CRC-32C WAL, 3-Pass ARIES, Persistent B+Tree,
+# Secondary Index, Hash JOIN, GROUP BY, ORDER BY & Native SQL Batch Engine
 
-T1_SRCS  := src/crc32c.t1 src/kosha.t1
+T1_SRCS  := src/crc32c.t1 src/btree.t1 src/kosha.t1
 T1_ELF   := build/kosha_t1.elf
 DATA_DIR := data
 
-# Legacy T0 (.sas) modules (still supported via make build-t0 / run-t0 / query)
+# Legacy T0 (.sas) modules
 T0_SRCS  := src/main.sas src/io.sas src/wal.sas src/mvcc.sas src/parser.sas src/data_layout.sas
 T0_FULL  := build/kosha_db_full.sas
 T0_ELF   := build/kosha_db.elf
@@ -22,11 +23,11 @@ $(T1_ELF): $(T1_SRCS)
 
 run: $(T1_ELF)
 	@mkdir -p $(DATA_DIR)
-	YANTRA_FILES=$(PWD)/$(DATA_DIR) sassembly-run $(T1_ELF)
+	YANTRA_STEPS=10000000 YANTRA_FILES=$(PWD)/$(DATA_DIR) sassembly-run $(T1_ELF)
 
 cli: $(T1_ELF)
 	@mkdir -p $(DATA_DIR)
-	YANTRA_FILES=$(PWD)/$(DATA_DIR) sassembly-run $(T1_ELF) $(ARGS)
+	YANTRA_STEPS=10000000 YANTRA_FILES=$(PWD)/$(DATA_DIR) sassembly-run $(T1_ELF) $(ARGS)
 
 reset:
 	rm -rf $(DATA_DIR)
@@ -37,7 +38,6 @@ test: $(T1_ELF)
 bench: $(T1_ELF)
 	./tests/bench.sh
 
-# Legacy T0 (.sas) targets using sadhana + yantra-run
 build-t0: $(T0_ELF)
 
 $(T0_ELF): $(T0_SRCS)

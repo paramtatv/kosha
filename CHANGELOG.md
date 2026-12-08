@@ -4,6 +4,25 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.4.0] — 8-Page Buffer Pool, Persistent B+Tree Range Scans, Secondary Index, Hash `JOIN`, `GROUP BY`, `ORDER BY` & Native SQL Batch Runner
+
+**Release Highlights:** KoshaDB v0.4.0 expands into a **3-module relational query & crash-recoverable storage engine** (`src/crc32c.t1`, `src/btree.t1`, `src/kosha.t1`) built 100% in **Sassembly `v1.2.1` (`.t1`)** and compiled natively to Apple Silicon `Mach-O arm64` (**zero Python, zero C, zero Rust, zero emulator**).
+
+### Added
+- **8-Page Slotted Buffer Pool (`पृष्ठसञ्चयः` — 256 MVCC tuples):** Scaled from 4 pages (64 tuples) to 8 separate CRC-32C protected SSD page files (`कोषपृष्ठम्०`..`कोषपृष्ठम्७`) with Free Space Map and Clock-Sweep selective checkpoints.
+- **Persistent On-Disk B+Tree (`कोषवृक्षः`) & `O(log N + K)` Range Scans (`src/btree.t1`):** Lower-bound binary search + leaf scan via `make cli ARGS="range <lo> <hi>"`.
+- **Secondary Index on `dept_id` (`द्वितीयसूची`):** `O(log N + K)` foreign-key lookups via `make cli ARGS="dept <dept_id>"`.
+- **Second Relational Table (`विभागः` / Departments in `कोषविभागः`) + Open-Addressed Hash `JOIN` (`संयोगः`):** Joins employees against department budgets (`make cli ARGS="join"`).
+- **`GROUP BY` (`समूहविभाजनम्`) & `ORDER BY DESC LIMIT` (`क्रमितअन्वेषणम्`):** Computes per-department `COUNT`, `SUM`, `AVG`, `MAX` (`groupby`) and top-K sorted scans (`order <limit>`).
+- **Native `.t1` SQL Batch Script Engine (`exec`):** Reads and atomically executes multi-statement query scripts (`I`, `U`, `D`, `R`, `J`, `G`, `O`) from `YANTRA_FILES/पृच्छा`.
+
+### Measured Benchmarks (Apple M5 Max, Darwin `arm64`, Real SSD Writes)
+- **Source / Binary:** `2,078` lines (3 `.t1` modules) → `65.3 KB` Stage 1 ELF64 (`0.62 s` compile) → `1.3 MB` native Mach-O arm64.
+- **Cold OS Process + Full 2-Table MVCC + JOIN + GROUP BY + ORDER BY + SSD Checkpoint:** **`11.0 ms`** avg (`0.22 s` / 20 runs) vs. **`12.5 ms`** avg for local disk-backed `sqlite3` in WAL mode (**`1.14×`** faster).
+- **Peak RSS:** **`2.58 MB`** (`1.63 MB` footprint) vs. **`3.28 MB`** (`1.94 MB` footprint) for `sqlite3` WAL (**`21%`** less RAM).
+
+---
+
 ## [v0.3.0] — Multi-Page Buffer Pool, Castagnoli CRC-32C WAL, 3-Pass ARIES Recovery, B-Tree & Native CLI
 
 **Release Highlights:** KoshaDB v0.3 upgrades from single-file persistence into a multi-module, crash-recoverable relational storage engine written 100% in **Sassembly `v1.2.1` (`.t1`)** and compiled natively to Apple Silicon `Mach-O arm64` (**zero Python, zero C, zero Rust runtime, zero emulator**).
