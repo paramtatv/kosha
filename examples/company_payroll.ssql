@@ -1,0 +1,30 @@
+-- कोषDB (KoshaDB) Sample Sanskrit SQL (SSQL) Script
+-- Demonstrates ACID Transactions, MVCC Update, O(1) Rollback, WHERE Filter, Aggregates & VACUUM
+
+-- TX 1: Seed initial rows and COMMIT
+आरम्भः
+निवेशः 101 पाणिनि 25000 1
+निवेशः 102 आर्यभट 22000 1
+निवेशः 103 लीलावती 24000 2
+निवेशः 104 चरक 19000 3
+स्थिरीकरणम्
+
+अन्वेषणम्
+
+-- TX 2: Promote आर्यभट via Postgres-style MVCC UPDATE (22000 -> 26500)
+आरम्भः
+संशोधनम् 102 26500
+स्थिरीकरणम्
+
+-- TX 3: Accidental bad INSERT + DELETE -> O(1) ROLLBACK!
+आरम्भः
+निवेशः 999 दोषयुक्त 50000 9
+उन्मूलनम् 101
+प्रत्यावर्तनम्
+
+-- Query high earners (>= 24000), Aggregates, Stats, VACUUM
+अन्वेषणम् >= 24000
+गणना
+स्थितिः
+शोधनम्
+स्थितिः
