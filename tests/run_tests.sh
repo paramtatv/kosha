@@ -344,7 +344,7 @@ EXTEOF
     echo "$EXT_REP" | grep -qF "$EXT_SOCK"
     echo "✓ v0.8.3 Extended Query Protocol (\\bind P/B/D/E/S), SET, 256-Table CRC-32C (<500K insns: $EXT_STEPS_NUM) & replay verified!"
 
-    # Test 18-22: v0.9.0 Security Perimeter (SCRAM-SHA-256, .pem Passwordless, IPv4 CIDR Ringfence, RBAC, Tenant RLS, TDE & Audit Log)
+    # Test 18-23: Security Perimeter (SCRAM-SHA-256, .pem Passwordless, IPv4 CIDR Ringfence, RBAC, Tenant RLS, TDE & Audit Log)
     SEC_DIR="$TEST_DIR/sec_live"
     SEC_REPLAY="$TEST_DIR/sec_replay"
     mkdir -p "$SEC_DIR" "$SEC_REPLAY"
@@ -360,9 +360,11 @@ EXTEOF
     ! grep -a -q "secret123" "$SEC_DIR/कोषअधिकारः"
     cp -R "$SEC_DIR/." "$SEC_REPLAY/"
 
+    # Step ceiling for a secured session: CREATE ROLE derives a 4096-iteration PBKDF2 verifier (~250M instructions)
+    SEC_STEPS=4000000000
     run_sec_pg() {
         local dir="$1" port="$2" logf="$3" errf="$4"
-        YANTRA_STEPS=100000000 yantra-run --files "$dir" --record-events "$logf" --listen "127.0.0.1:${port}" build/kosha_pg.elf > "$TEST_DIR/sec.out" 2> "$errf" &
+        YANTRA_STEPS=$SEC_STEPS yantra-run --files "$dir" --record-events "$logf" --listen "127.0.0.1:${port}" build/kosha_pg.elf > "$TEST_DIR/sec.out" 2> "$errf" &
         SEC_PID=$!
         for _ in $(seq 1 80); do grep -q "socket: listening" "$errf" 2>/dev/null && break; sleep 0.02; done
         sleep 0.12
@@ -388,7 +390,7 @@ EXTEOF
     echo "$GOOD_OUT" | grep -q "bob"
     S18_STEPS=$(grep "^steps:" "$TEST_DIR/s18b.err")
     S18_SOCK=$(grep "^socket: .*sent sha256" "$TEST_DIR/s18b.err")
-    S18_REP=$(YANTRA_STEPS=100000000 yantra-run --files "$SEC_REPLAY" --events "$TEST_DIR/s18b.log" build/kosha_pg.elf 2>&1)
+    S18_REP=$(YANTRA_STEPS=$SEC_STEPS yantra-run --files "$SEC_REPLAY" --events "$TEST_DIR/s18b.log" build/kosha_pg.elf 2>&1)
     echo "$S18_REP" | grep -qF "$S18_STEPS"
     echo "$S18_REP" | grep -qF "$S18_SOCK"
     echo "$S18_REP" | grep -q "पोजालम् पृच्छाः 4"
@@ -397,10 +399,10 @@ EXTEOF
     SEC_ATK="$TEST_DIR/sec_attack"
     mkdir -p "$SEC_ATK"
     cp -R "$SEC_DIR/." "$SEC_ATK/"
-    S18_ATK=$(YANTRA_STEPS=100000000 yantra-run --files "$SEC_ATK" --events "$TEST_DIR/s18b.log" build/kosha_pg.elf 2>&1 || true)
+    S18_ATK=$(YANTRA_STEPS=$SEC_STEPS yantra-run --files "$SEC_ATK" --events "$TEST_DIR/s18b.log" build/kosha_pg.elf 2>&1 || true)
     ! echo "$S18_ATK" | grep -q "पोजालम् पृच्छाः"
     ! echo "$S18_ATK" | grep -qF "$S18_SOCK"
-    echo "✓ v0.9.0 Test 18: SCRAM-SHA-256, zero plaintext on disk, CREATE ROLE, pg_roles & bit-exact replay verified!"
+    echo "✓ Test 18: SCRAM-SHA-256, zero plaintext on disk, CREATE ROLE, pg_roles & bit-exact replay verified!"
 
     # Test 19: Passwordless .pem keygen, kosha-psql access, static pw rejection & key rotation revocation
     YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf keygen bot_ci "$(rand_secret)" 1 1 >/dev/null 2>&1
@@ -429,7 +431,7 @@ EXTEOF
     PEM_OLD=$(./scripts/kosha-psql --key bot_old.pem --data "$SEC_DIR" -h 127.0.0.1 -p 15454 -U bot_ci -d kosha -c "SELECT current_user;" 2>&1 || true)
     wait "$SEC_PID" || true
     echo "$PEM_OLD" | grep -q "FATAL:  access denied"
-    echo "✓ v0.9.0 Test 19: Passwordless .pem key auth (kosha-psql), single-use tokens & key rotation revocation verified!"
+    echo "✓ Test 19: Passwordless .pem key auth (kosha-psql), single-use tokens & key rotation revocation verified!"
 
     # Test 19b: statements are parsed by keyword position; role options never come from the password literal
     LONG_PW=$(printf 'Passphrase-%.0s' 1 2 3 4 5 6 7 8)
@@ -465,7 +467,7 @@ EXTEOF
     DAVE_OUT=$(PGPASSWORD="$LONG_PW" "$PG_BIN/psql" "host=127.0.0.1 port=15463 user=dave dbname=kosha sslmode=disable" -c "SELECT current_user;" 2>&1)
     wait "$SEC_PID"
     echo "$DAVE_OUT" | grep -q "dave"
-    echo "✓ v0.9.1 Test 19b: keyword-position DDL parsing, password literal isolation & long passwords verified!"
+    echo "✓ Test 19b: keyword-position DDL parsing, password literal isolation & long passwords verified!"
 
     # Test 19c: lockout. Five bad passwords lock an ordinary role until `auth-unlock`; the last ADMIN is never auto-locked
     bad_login() {
@@ -489,7 +491,30 @@ EXTEOF
     DAVE_BACK=$(PGPASSWORD="$LONG_PW" "$PG_BIN/psql" "host=127.0.0.1 port=15487 user=dave dbname=kosha sslmode=disable" -c "SELECT current_user;" 2>&1)
     wait "$SEC_PID"
     echo "$DAVE_BACK" | grep -q "dave"
-    echo "✓ v0.9.1 Test 19c: lockout cannot take out the last ADMIN; offline auth-unlock verified!"
+    # With a host clock file an auto-lock carries its time and expires: 900 s for a role, 60 s for the last ADMIN
+    echo 1800000000 > "$SEC_DIR/.clock"
+    for i in 1 2 3 4 5; do bad_login dave $((15500 + i)); done
+    try_login() {
+        run_sec_pg "$SEC_DIR" "$3" "$TEST_DIR/lock.log" "$TEST_DIR/lock.err"
+        PGPASSWORD="$2" "$PG_BIN/psql" "host=127.0.0.1 port=$3 user=$1 dbname=kosha sslmode=disable" -c "SELECT current_user;" 2>&1 || true
+        wait "$SEC_PID" || true
+    }
+    echo 1800000899 > "$SEC_DIR/.clock"
+    try_login dave "$LONG_PW" 15506 | grep -q "FATAL:  access denied"
+    echo 1800000900 > "$SEC_DIR/.clock"
+    try_login dave "$LONG_PW" 15507 | grep -q "dave"
+    for i in 1 2 3 4 5; do bad_login paramtatv $((15510 + i)); done
+    echo 1800000959 > "$SEC_DIR/.clock"
+    try_login paramtatv secret123 15516 | grep -q "FATAL:  access denied"
+    echo 1800000960 > "$SEC_DIR/.clock"
+    try_login paramtatv secret123 15517 | grep -q "paramtatv"
+    # an unusable clock file is ignored (no expiry is ever granted on garbage)
+    for i in 1 2 3 4 5; do bad_login dave $((15520 + i)); done
+    echo "9999999999999999" > "$SEC_DIR/.clock"
+    try_login dave "$LONG_PW" 15526 | grep -q "FATAL:  access denied"
+    rm -f "$SEC_DIR/.clock"
+    YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf auth-unlock dave >/dev/null 2>&1
+    echo "✓ Test 19c: lockout (no clock: last ADMIN never locked; with clock: timed expiry) & offline auth-unlock verified!"
 
     # Test 20: IPv4 CIDR Ringfencing + RBAC (42501) + Tenant RLS (DEPT 1 sees 101/102 only, cannot update 103)
     run_sec_pg "$SEC_DIR" 15455 "$TEST_DIR/s20a.log" "$TEST_DIR/s20a.err"
@@ -501,28 +526,36 @@ EXTEOF
     # A client address other than the loopback is accepted only when the trusted proxy signed (user, address)
     YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf auth-proxy-init "$(rand_secret)" >/dev/null 2>&1
     [ -s "$SEC_DIR/कोषप्रतिनिधिकुञ्जी" ]
-    proxy_sig() { YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf auth-proxy-sign "$1" "$2" 2>/dev/null | grep -E '^[A-Za-z0-9+/]{43}=$' | head -1; }
-    SIG_OUT=$(proxy_sig alice 192.168.1.50)
-    SIG_IN=$(proxy_sig alice 10.24.5.9)
-    [ -n "$SIG_OUT" ] && [ -n "$SIG_IN" ]
+    # A signature covers (user, address, sequence number); the server accepts each sequence number at most once
+    proxy_sig() { YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf auth-proxy-sign "$1" "$2" "$3" 2>/dev/null | grep -E '^[A-Za-z0-9+/]{43}=$' | head -1; }
+    SIG_OUT=$(proxy_sig alice 192.168.1.50 1001)
+    SIG_IN=$(proxy_sig alice 10.24.5.9 1002)
+    SIG_IN2=$(proxy_sig alice 10.24.5.9 1003)
+    [ -n "$SIG_OUT" ] && [ -n "$SIG_IN" ] && [ -n "$SIG_IN2" ]
+    [ -z "$(proxy_sig alice 10.24.5.9 '')" ]
     alice_from() {
         run_sec_pg "$SEC_DIR" "$1" "$TEST_DIR/s20x.log" "$TEST_DIR/s20x.err"
         PGPASSWORD=alicepw "$PG_BIN/psql" "host=127.0.0.1 port=$1 user=alice dbname=kosha sslmode=disable $2" -c "SELECT * FROM t;" 2>&1 || true
         wait "$SEC_PID" || true
     }
     # signed, but the ringfence denies that network
-    RF_DENY=$(alice_from 15456 "options='-c client_ip=192.168.1.50 -c proxy_sig=$SIG_OUT'")
+    RF_DENY=$(alice_from 15456 "options='-c client_ip=192.168.1.50 -c proxy_seq=1001 -c proxy_sig=$SIG_OUT'")
     echo "$RF_DENY" | grep -q "FATAL:  access denied"
     # spoofing: an allowed address with no signature, with a signature for another address, and no claim at all
     RF_SPOOF1=$(alice_from 15464 "options='-c client_ip=10.1.2.3'")
     echo "$RF_SPOOF1" | grep -q "FATAL:  access denied"
-    RF_SPOOF2=$(alice_from 15465 "options='-c client_ip=10.1.2.3 -c proxy_sig=$SIG_IN'")
+    RF_SPOOF2=$(alice_from 15465 "options='-c client_ip=10.1.2.3 -c proxy_seq=1002 -c proxy_sig=$SIG_IN'")
     echo "$RF_SPOOF2" | grep -q "FATAL:  access denied"
+    # a valid signature presented with a different sequence number, or with none, is not a signature
+    RF_SPOOF3=$(alice_from 15467 "options='-c client_ip=10.24.5.9 -c proxy_seq=1009 -c proxy_sig=$SIG_IN'")
+    echo "$RF_SPOOF3" | grep -q "FATAL:  access denied"
+    RF_SPOOF4=$(alice_from 15468 "options='-c client_ip=10.24.5.9 -c proxy_sig=$SIG_IN'")
+    echo "$RF_SPOOF4" | grep -q "FATAL:  access denied"
     RF_LOCAL=$(alice_from 15466 "")
     echo "$RF_LOCAL" | grep -q "FATAL:  access denied"
 
     run_sec_pg "$SEC_DIR" 15457 "$TEST_DIR/s20c.log" "$TEST_DIR/s20c.err"
-    ALICE_OUT=$(PGPASSWORD=alicepw "$PG_BIN/psql" "host=127.0.0.1 port=15457 user=alice dbname=kosha sslmode=disable options='-c client_ip=10.24.5.9 -c proxy_sig=$SIG_IN'" \
+    ALICE_OUT=$(PGPASSWORD=alicepw "$PG_BIN/psql" "host=127.0.0.1 port=15457 user=alice dbname=kosha sslmode=disable options='-c client_ip=10.24.5.9 -c proxy_seq=1002 -c proxy_sig=$SIG_IN'" \
         -c "SELECT * FROM t;" \
         -c "UPDATE t SET val1 = 1 WHERE id = 103;" \
         -c "UPDATE t SET val1=1 WHERE id=103;" \
@@ -541,7 +574,56 @@ EXTEOF
     ! echo "$COLD_RLS" | grep -q "पङ्क्तिः 103 | 1 |"
     COLD_RLS_TXT=$(YANTRA_STEPS=20000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf tget 103 2>&1)
     ! echo "$COLD_RLS_TXT" | grep -q "intruder"
-    echo "✓ v0.9.0 Test 20: IPv4 CIDR Ringfencing (proxy-signed addresses only; spoofed claims refused), Tenant RLS on every path & RBAC (42501) verified!"
+    # Replay of a captured forwarded login: the same (address, sequence, signature) is refused the second time
+    RF_REPLAY=$(alice_from 15469 "options='-c client_ip=10.24.5.9 -c proxy_seq=1002 -c proxy_sig=$SIG_IN'")
+    echo "$RF_REPLAY" | grep -q "FATAL:  access denied"
+
+    # Test 20b: tenant isolation on write, on role listing and on dynamic tables
+    run_sec_pg "$SEC_DIR" 15490 "$TEST_DIR/s20d.log" "$TEST_DIR/s20d.err"
+    PGPASSWORD=secret123 "$PG_BIN/psql" "host=127.0.0.1 port=15490 user=paramtatv dbname=kosha sslmode=disable" \
+        -c "CREATE TABLE ledger (id INT, amt INT);" \
+        -c "INSERT INTO ledger VALUES (1, 500);" \
+        -c "CREATE TABLE notices (id INT, n INT);" \
+        -c "INSERT INTO notices VALUES (7, 77);" \
+        -c "ALTER TABLE ledger DEPT 2;" >/dev/null 2>&1
+    wait "$SEC_PID"
+    run_sec_pg "$SEC_DIR" 15491 "$TEST_DIR/s20e.log" "$TEST_DIR/s20e.err"
+    TEN_OUT=$(PGPASSWORD=alicepw "$PG_BIN/psql" "host=127.0.0.1 port=15491 user=alice dbname=kosha sslmode=disable options='-c client_ip=10.24.5.9 -c proxy_seq=1003 -c proxy_sig=$SIG_IN2'" \
+        -c "INSERT INTO t VALUES (901, 5, 2);" \
+        -c "INSERT INTO t VALUES (902, 6, 1);" \
+        -c "SELECT * FROM pg_roles;" \
+        -c "SELECT * FROM ledger;" \
+        -c "INSERT INTO ledger VALUES (2, 999);" \
+        -c "SELECT * FROM notices;" \
+        -c "SELECT * FROM pg_tables;" 2>&1 || true)
+    wait "$SEC_PID"
+    [ "$(echo "$TEN_OUT" | grep -c "ERROR:  access denied")" -eq 3 ]
+    [ "$(echo "$TEN_OUT" | grep -c "INSERT 0 1")" -eq 1 ]
+    echo "$TEN_OUT" | grep -q "alice"
+    ! echo "$TEN_OUT" | grep -q "paramtatv"
+    ! echo "$TEN_OUT" | grep -q "bob"
+    echo "$TEN_OUT" | grep -q "77"
+    ! echo "$TEN_OUT" | grep -q "500"
+    echo "$TEN_OUT" | grep -q "notices"
+    ! echo "$TEN_OUT" | grep -q "ledger"
+    COLD_INS=$(YANTRA_STEPS=20000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf select 0 2>&1)
+    ! echo "$COLD_INS" | grep -q "पङ्क्तिः 901 "
+    echo "$COLD_INS" | grep -q "पङ्क्तिः 902 "
+    # handing the table to alice's department opens it to her; the ADMIN always sees it
+    run_sec_pg "$SEC_DIR" 15492 "$TEST_DIR/s20f.log" "$TEST_DIR/s20f.err"
+    ADM_TEN=$(PGPASSWORD=secret123 "$PG_BIN/psql" "host=127.0.0.1 port=15492 user=paramtatv dbname=kosha sslmode=disable" \
+        -c "SELECT * FROM ledger;" -c "ALTER TABLE ledger DEPT 1;" -c "SELECT * FROM pg_roles;" 2>&1)
+    wait "$SEC_PID"
+    echo "$ADM_TEN" | grep -q "500"
+    echo "$ADM_TEN" | grep -q "bob"
+    SIG_IN3=$(proxy_sig alice 10.24.5.9 1004)
+    run_sec_pg "$SEC_DIR" 15493 "$TEST_DIR/s20g.log" "$TEST_DIR/s20g.err"
+    TEN_OPEN=$(PGPASSWORD=alicepw "$PG_BIN/psql" "host=127.0.0.1 port=15493 user=alice dbname=kosha sslmode=disable options='-c client_ip=10.24.5.9 -c proxy_seq=1004 -c proxy_sig=$SIG_IN3'" \
+        -c "SELECT * FROM ledger;" 2>&1 || true)
+    wait "$SEC_PID"
+    echo "$TEN_OPEN" | grep -q "500"
+    echo "✓ Test 20b: INSERT row-level security, own-row pg_roles, department-owned dynamic tables & single-use proxy signatures verified!"
+    echo "✓ Test 20: IPv4 CIDR Ringfencing (proxy-signed addresses only; spoofed claims refused), Tenant RLS on every path & RBAC (42501) verified!"
 
     # Test 21-22: ChaCha20 TDE .pem Master Key + Hash-Chained Audit Log & Tamper Detection
     AUD_OK=$(YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf audit-verify 2>&1)
@@ -563,8 +645,51 @@ EXTEOF
     AUD_BAD=$(YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf audit-verify 2>&1)
     echo "$AUD_BAD" | grep -q "लेखपरीक्षा | 0 |"
     cp "$TEST_DIR/audit.good" "$SEC_DIR/कोषसुरक्षालेखः"
-    echo "✓ v0.9.0 Test 21-22: ChaCha20 kosha_master.pem TDE & SHA-256 hash-chained pg_audit_log verified!"
+    # The chain is a MAC chain under the TDE master key: with another key (or none) it does not verify,
+    # so rewriting the file and recomputing plain hashes no longer produces a log that passes
+    mv "$SEC_DIR/kosha_master.pem" "$TEST_DIR/master.keep"
+    AUD_NOKEY=$(YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf audit-verify 2>&1)
+    echo "$AUD_NOKEY" | grep -q "लेखपरीक्षा | 0 |"
+    mv "$TEST_DIR/master.keep" "$SEC_DIR/kosha_master.pem"
+    AUD_KEY=$(YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf audit-verify 2>&1)
+    echo "$AUD_KEY" | grep -q "लेखपरीक्षा | 1 |"
+    # audit-head prints "<entries> <64 hex>" for anchoring outside the data directory; it moves with every entry
+    HEAD1=$(YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf audit-head 2>/dev/null | grep -E '^[0-9]+ [0-9a-f]{64}$')
+    YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf auth-unlock dave >/dev/null 2>&1
+    HEAD2=$(YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf audit-head 2>/dev/null | grep -E '^[0-9]+ [0-9a-f]{64}$')
+    [ -n "$HEAD1" ] && [ -n "$HEAD2" ] && [ "$HEAD1" != "$HEAD2" ]
+    # audit-reseal: an operator re-chains a log that cannot verify (here: a damaged file) and it verifies again
+    printf '\x5a' | dd of="$SEC_DIR/कोषसुरक्षालेखः" bs=1 seek=100 conv=notrunc 2>/dev/null
+    YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf audit-verify 2>&1 | grep -q "लेखपरीक्षा | 0 |"
+    YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf audit-reseal 2>&1 | grep -q "लेखपुनर्मुद्रणम् | 1"
+    YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf audit-verify 2>&1 | grep -q "लेखपरीक्षा | 1 | 1"
+
+    # Test 23: default-strength verifier and install-specific salt
+    DEF_DIR="$TEST_DIR/sec_default"
+    mkdir -p "$DEF_DIR"
+    YANTRA_STEPS=20000000 YANTRA_FILES="$DEF_DIR" sassembly-run build/kosha_t1.elf >/dev/null 2>&1
+    DEF_INIT=$(YANTRA_STEPS=1000000000 YANTRA_FILES="$DEF_DIR" sassembly-run build/kosha_t1.elf auth-init root 'Default-Strength-1' 2>&1)
+    echo "$DEF_INIT" | grep -q "अधिकारप्रारम्भः | 1"
+    run_sec_pg "$DEF_DIR" 15530 "$TEST_DIR/s23.log" "$TEST_DIR/s23.err"
+    DEF_OUT=$(PGPASSWORD='Default-Strength-1' "$PG_BIN/psql" "host=127.0.0.1 port=15530 user=root dbname=kosha sslmode=disable" -c "SELECT current_user;" 2>&1)
+    wait "$SEC_PID"
+    echo "$DEF_OUT" | grep -q "root"
+    # same user, password and iteration count on three installs: the stored verifier follows the host entropy pool
+    salt_probe() {
+        mkdir -p "$1"
+        YANTRA_STEPS=20000000 YANTRA_FILES="$1" sassembly-run build/kosha_t1.elf >/dev/null 2>&1
+        printf '%s' "$2" > "$1/.entropy"
+        YANTRA_STEPS=100000000 YANTRA_FILES="$1" sassembly-run build/kosha_t1.elf auth-init root samepw 64 >/dev/null 2>&1
+        shasum -a 256 < "$1/कोषअधिकारः" | cut -d' ' -f1
+    }
+    SALT_A=$(salt_probe "$TEST_DIR/salt_a" "$(rand_secret)")
+    SALT_B=$(salt_probe "$TEST_DIR/salt_b" "$(rand_secret)")
+    SALT_C=$(salt_probe "$TEST_DIR/salt_c" "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+    SALT_D=$(salt_probe "$TEST_DIR/salt_d" "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+    [ "$SALT_A" != "$SALT_B" ] && [ "$SALT_A" != "$SALT_C" ] && [ "$SALT_C" = "$SALT_D" ]
+    echo "✓ Test 23: default 4096-iteration verifier logs in over psql; salts are install-specific!"
+    echo "✓ Test 21-22: ChaCha20 kosha_master.pem TDE, keyed hash-chained pg_audit_log, audit-head & audit-reseal verified!"
 fi
 
 echo ""
-echo "ALL 24 KOSHADB v0.9.1 SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"
+echo "ALL 26 KOSHADB v0.9.2 SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"

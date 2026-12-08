@@ -37,6 +37,8 @@ flowchart LR
 | **Deterministic TCP Replay (`--events`)** | **Built-in (bit-exact retired steps & SHA-256)** | Not supported | **KoshaDB (Native)** |
 
 > [!NOTE]
+> **`v0.9.2` check (`2026-12-09`):** all four tiers were re-run once on the `v0.9.2` build and every result fell inside the ranges below (Workload A/B/C `8.0` / `12.0` / `23.0 ms`; `Q1–Q5` `16.0 ms`, `Q6` `7.0 ms`; vector `23.0 ms`, graph `27.0 ms`; live wire `625` / `1,613` / `833 TPS` at `1,451,342` / `11,511,580` / `2,110,313` instructions, i.e. `+0.2%`). The tables therefore keep the `v0.9.1` medians. What `v0.9.2` did change is password hashing, which no benchmark tier exercises: a 4096-iteration `PBKDF2-HMAC-SHA256` verifier went from over `800M` instructions to `215.7M` (`0.08 s` native, `1.0 s` under `yantra-run`). Build sizes are now `339 KB` engine ELF64 (`346,909 B`), `327 KB` `pgwire` ELF64 (`334,744 B`), `14,520` source lines, `26` test groups.
+>
 > **How the `v0.9.1` numbers were taken (re-measured `2026-12-09`):** every tier was run `3` times (`make bench` `8` times) and the table reports the median, with the observed range where it matters. KoshaDB wall-clock figures come from `/usr/bin/time`, which resolves `10 ms` across a 10- or 20-run batch, so per-run values are quantised to `0.5–1.0 ms`; a `1 ms` difference between releases is inside that resolution. Retired-instruction counts are deterministic and identical on every run. `v0.9.0`/`v0.9.1` added authentication and audit code only; the benchmark paths run without a role catalog, so the differences from the `v0.8.3` report are run-to-run and host variation, not engine changes.
 
 ---

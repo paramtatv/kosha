@@ -1,13 +1,13 @@
-# कोषDB (KoshaDB) v0.9.1 — Unified Relational + `pgvector` + Apache AGE + Hybrid GraphRAG + Enterprise Auth (`SCRAM-SHA-256`, Passwordless `.pem`, IPv4 Ringfencing, Tenant RLS & ChaCha20 TDE) in 100% Pure Sanskrit (Sassembly `v1.2.1`)
+# कोषDB (KoshaDB) v0.9.2 — Unified Relational + `pgvector` + Apache AGE + Hybrid GraphRAG + Enterprise Auth (`SCRAM-SHA-256`, Passwordless `.pem`, IPv4 Ringfencing, Tenant RLS & ChaCha20 TDE) in 100% Pure Sanskrit (Sassembly `v1.2.1`)
 
 **कोषDB (`KoshaDB`)** is a **100% pure Sassembly** multi-model database engine combining **MVCC Relational Tables with Dynamic `CREATE TABLE`/`DROP TABLE` & 8 PostgreSQL Data Types (`सारणीकोषः`)**, **`pgvector`-compatible Vector Similarity & `IVFFlat` ANN (`सदिश-कोषः`)**, **Apache AGE-compatible Property Graphs & `cypher()` (`आलेख-कोषः`)**, and **Native Hybrid GraphRAG** — served live over official **`psql 17.12`** TCP (`pgwire` v3.0) with **zero Python, zero C, zero Rust runtime, zero OpenSSL, zero FPU/float dependencies**.
 
-With **v0.9.1**, KoshaDB spans **13 pure `.t1` engine modules + 1 live `pgwire` v3.0 TCP server** (`13,915` total lines compiled natively on **[Sassembly `v1.2.1`](https://github.com/paramtatv/sassembly)**):
+With **v0.9.2**, KoshaDB spans **13 pure `.t1` engine modules + 1 live `pgwire` v3.0 TCP server** (`14,520` total lines compiled natively on **[Sassembly `v1.2.1`](https://github.com/paramtatv/sassembly)**):
 - **Enterprise Identity, Ringfencing, `SCRAM-SHA-256` & Passwordless `.pem` Access (`src/crypto.t1`, `src/auth_catalog.t1`, `src/security.t1` — ZERO OpenSSL!):**
   - **100% Pure `.t1` Cryptography (`src/crypto.t1`):** FIPS 180-4 `SHA-256`, RFC 2104 `HMAC-SHA256`, RFC 2898 `PBKDF2-HMAC-SHA256`, constant-time compare (`समकालतुलना`), RFC 4648 `Base64`, and `.pem` armor encoder/parser.
-  - **Real Official `psql 17.12` `SCRAM-SHA-256` (RFC 7677):** Mutual `ClientProof` + `ServerSignature` verification with salted `StoredKey`/`ServerKey` only (**zero plaintext passwords on disk**) a per-login server nonce (a recorded login cannot be replayed), and 5-failure lockout that never locks the last admin (`ALTER ROLE ... UNLOCK`, or offline `auth-unlock <user>`).
+  - **Real Official `psql 17.12` `SCRAM-SHA-256` (RFC 7677):** Mutual `ClientProof` + `ServerSignature` verification with salted `StoredKey`/`ServerKey` only (**zero plaintext passwords on disk**) a per-login server nonce (a recorded login cannot be replayed), 4096-iteration `PBKDF2` verifiers with install-specific salts, and 5-failure lockout that expires after 900 s when the launcher provides a clock (`make serve-pg` writes `.clock`; without one the lock stays until `ALTER ROLE ... UNLOCK` or offline `auth-unlock <user>`, and the last admin is never locked).
   - **Passwordless `.pem` Private-Key Access (`keygen`, `auth-token`, `./scripts/kosha-psql --key bot.pem`):** Single-use HMAC-signed `.pem` tokens with versioned key rotation/revocation (static passwords rejected on `PEM-KEY` roles). `keygen <user> <secret>` and `tde-init <secret>` need a secret of at least 32 octets, e.g. `"$(head -c 32 /dev/urandom | xxd -p -c 64)"`.
-  - **4-Layer Ringfencing:** Ordered IPv4 CIDR `pg_hba` rules (`CREATE RINGFENCE RULE 10 alice 10.0.0.0/8 SCRAM;`) evaluated against `127.0.0.1` or an address signed by a trusted proxy (`auth-proxy-init`, `auth-proxy-sign`; a client cannot name its own address), live per-query RBAC (`42501`), Tenant Row-Level Security (`DEPT N` isolation across `SELECT`, `UPDATE`, and fast-paths), and ChaCha20 `.pem` master key TDE (`kosha_master.pem`) + `SHA-256` hash-chained `pg_audit_log` (`audit-verify`).
+  - **4-Layer Ringfencing:** Ordered IPv4 CIDR `pg_hba` rules (`CREATE RINGFENCE RULE 10 alice 10.0.0.0/8 SCRAM;`) evaluated against `127.0.0.1` or an address signed by a trusted proxy with a single-use sequence number (`auth-proxy-init`, `auth-proxy-sign <user> <ip> <seq>`; a client cannot name its own address), live per-query RBAC (`42501`), Tenant Row-Level Security (`DEPT N` isolation across `SELECT`, `INSERT`, `UPDATE`, and fast-paths; `ALTER TABLE <name> DEPT <n>` for dynamic tables), and ChaCha20 `.pem` master key TDE (`kosha_master.pem`) + keyed hash-chained `pg_audit_log` (`audit-verify`, `audit-head`, `audit-reseal`).
   - **Backward-Compatible:** Loopback `127.0.0.1` remains in zero-overhead `trust` mode until `auth-init` or `CREATE ROLE` is initialized.
 - **256-Entry Inline-XOR Castagnoli CRC-32C & Ultra-Lean Live TCP `pgwire` v3.0 (`v0.8.2` + `v0.8.3`):**
   - **256-entry byte-table inline-XOR CRC-32C + unrolled uint64 codecs (`src/crc32c.t1`)**, **dirty-page-only `COMMIT`** (10 OS writes → 1), **lazy startup + `1,408 B` page reads**, **zero-alloc formatters**, **O(1) `SELECT` & `UPDATE` fast-paths**, and **direct-MMIO wire framing** — cutting 50-txn Live TCP TPC-B retired instructions by **`10.8×`** (`15.26M` → **`1.42M`**, only **`22,278` marginal insns/txn = `~6 µs` on native `arm64`**) and accelerating native `arm64` 4K Scale C from `28.0 ms` → **`24.0 ms`** (**`2.04×` faster than PG `17.12`**)!
@@ -17,7 +17,7 @@ With **v0.9.1**, KoshaDB spans **13 pure `.t1` engine modules + 1 live `pgwire` 
   - **8 Native PostgreSQL Data Types + SQL `NULL`** with genuine `pgwire` Type OIDs: signed **`BIGINT`/`INT` (`OID 20`)**, **`BOOLEAN` (`OID 16`)**, exact fixed-point **`NUMERIC`/`DECIMAL` (`OID 1700`, scale 4, zero float drift)**, UTF-8 **`TEXT`/`VARCHAR` (`OID 25`)**, **`TIMESTAMP`/`DATE` (`OID 1114`)**, **`UUID` (`OID 2950`)**, **`JSONB`/`JSON` (`OID 3802`, with live `->> 'key'` extraction!)**, and **`BYTEA` (`OID 17`)**.
 - **`pgvector`-Compatible Vector Engine (`src/vector_store.t1` — `सदिशकोषः`):** Up to `512` quantized `int16` vectors × `32` dimensions (zero-FPU offset-binary arithmetic), `<->` (L2 Squared), `<=>` (Cosine Distance `0.0000`–`2.0000` via deterministic integer Newton-Raphson `वर्गमूलम्`), `<#>` (Negative Inner Product), **`O(N log K)` Binary Max-Heap Top-K KNN**, and **`IVFFlat` ANN Index** (K-Means + CSR posting lists + `probes`), persisted to `कोषसदिशः` with Castagnoli CRC-32C.
 - **Apache AGE-Compatible Property Graph Engine (`src/graph_store.t1` — `आलेखकोषः`):** Up to `512` labeled vertices & `2,048` directed labeled weighted edges, **`O(V + E)` CSR Adjacency Index**, bounded multi-hop **`MATCH (a)-[:LABEL*1..H]->(b)`**, unweighted **BFS `shortestPath`**, weighted **Dijkstra Binary Min-Heap shortest path**, and fixed-point **PageRank**, persisted to `कोषआलेखः` with Castagnoli CRC-32C.
-- **Native Hybrid GraphRAG + Live Official `psql 17.12` SQL (`src/pgwire.t1` → `build/kosha_pg.elf`, `303 KB`):** Official **`psql 17.12`** executes live Simple & Extended Query (`\bind`) SQL, `CREATE TABLE` / `DROP TABLE`, `INSERT INTO vecs`, `ORDER BY emb <-> / <=> '[...]' LIMIT K`, `cypher('g', $$ CREATE / MATCH / shortestPath / weightedShortestPath $$)`, `graphrag('[...]', k, hops)` streaming UTF-8 Devanagari/ASCII text from `पाठकोषः`, PLUS full relational `JOIN`, `GROUP BY HAVING`, UTF-8 `TEXT`, and ACID `BEGIN`/`COMMIT`/`ROLLBACK` — with bit-exact offline deterministic replay (`--events`)!
+- **Native Hybrid GraphRAG + Live Official `psql 17.12` SQL (`src/pgwire.t1` → `build/kosha_pg.elf`, `327 KB`):** Official **`psql 17.12`** executes live Simple & Extended Query (`\bind`) SQL, `CREATE TABLE` / `DROP TABLE`, `INSERT INTO vecs`, `ORDER BY emb <-> / <=> '[...]' LIMIT K`, `cypher('g', $$ CREATE / MATCH / shortestPath / weightedShortestPath $$)`, `graphrag('[...]', k, hops)` streaming UTF-8 Devanagari/ASCII text from `पाठकोषः`, PLUS full relational `JOIN`, `GROUP BY HAVING`, UTF-8 `TEXT`, and ACID `BEGIN`/`COMMIT`/`ROLLBACK` — with bit-exact offline deterministic replay (`--events`)!
 - **Full Enterprise Relational Core (`4,096` MVCC rows, `8 KB` UTF-8 `TEXT`):** Table-Driven Castagnoli CRC-32C, Active-Page Bitmap, `O(N log N)` Shell-Sort B+Tree, Binary Min-Heap Top-K, RBAC + RLS + RFC 8439 ChaCha20 TDE, 3-node Raft failover + split-brain fencing, Replica WAL, `PITR`, `pg_stat`, Snapshot Isolation (`SI`), Row-Level Locks + WFG DFS Deadlock Detector, and 3-Pass ARIES Crash Recovery.
 
 ---
@@ -167,19 +167,19 @@ xychart-beta
 ```
 *(Lower line = KoshaDB Native `arm64`; Upper flat reference line = Local PostgreSQL `17.12` at `25.0 ms`)*
 
-### 3. Codebase Composition (`13,915` Lines of 100% Pure Sassembly `.t1`) & RAM Footprint
+### 3. Codebase Composition (`14,520` Lines of 100% Pure Sassembly `.t1`) & RAM Footprint
 
 ```mermaid
 pie showData
-    title KoshaDB v0.9.1 Pure Sassembly Codebase by Module (Lines)
-    "pgwire.t1 (SQL/SCRAM/PEM/Ringfence)" : 4956
-    "kosha.t1 (MVCC/ARIES/CLI/TPC-B)" : 2526
-    "auth_catalog.t1 (Roles/HBA/Audit)" : 1462
+    title KoshaDB v0.9.2 Pure Sassembly Codebase by Module (Lines)
+    "pgwire.t1 (SQL/SCRAM/PEM/Ringfence)" : 5047
+    "kosha.t1 (MVCC/ARIES/CLI/TPC-B)" : 2566
+    "auth_catalog.t1 (Roles/HBA/Audit)" : 1793
+    "crypto.t1 (SHA256/PBKDF2/PEM)" : 788
     "btree.t1 (B+Tree/JOIN/GROUP BY)" : 748
     "graph_store.t1 (Apache AGE Graph)" : 677
     "vector_store.t1 (pgvector/IVFFlat)" : 673
-    "crypto.t1 (SHA256/PBKDF2/PEM)" : 654
-    "schema_catalog.t1 (CREATE TABLE/8 Types)" : 603
+    "schema_catalog.t1 (CREATE TABLE/8 Types)" : 612
     "security.t1 (RBAC/RLS/ChaCha20 TDE)" : 393
     "complex_bench.t1 (Q1-Q5/Min-Heap)" : 384
     "locks.t1 (SI & WFG Deadlocks)" : 375
@@ -197,16 +197,16 @@ pie showData
 
 ---
 
-## Head-to-Head Benchmark: KoshaDB `v0.9.1` vs. Local PostgreSQL `17.12`
+## Head-to-Head Benchmark: KoshaDB `v0.9.1` / `v0.9.2` vs. Local PostgreSQL `17.12`
 
 > 📊 **Full PostgresBench-Style Performance Report (modeled after [ClickHouse PostgresBench](https://clickhouse.com/blog/postgresbench), with official `pgbench 17.12` TPS, P50/P95/P99 tail latency curves, `v0.8.1 → v0.9.1` live TCP instruction trajectory, Vector, Graph & honest trade-off scorecard):** See **[BENCHMARKS.md](./BENCHMARKS.md)** (`make postgresbench`).
 
-Measured head-to-head on the **exact same Apple M5 Max (Darwin `arm64`)** via `make postgresbench`, `make bench`, `make bench-complex`, and `make bench-vec-graph` against a dedicated ephemeral local **PostgreSQL `17.12`** cluster (zero SQLite — 100% locally measured & exact output cross-verified):
+The figures below were measured on `v0.9.1`; a re-run of all four tiers on `v0.9.2` fell inside the same run-to-run spread (see [BENCHMARKS.md](./BENCHMARKS.md)). Measured head-to-head on the **exact same Apple M5 Max (Darwin `arm64`)** via `make postgresbench`, `make bench`, `make bench-complex`, and `make bench-vec-graph` against a dedicated ephemeral local **PostgreSQL `17.12`** cluster (zero SQLite — 100% locally measured & exact output cross-verified):
 
 | Metric / Workload (Verified Identical Output) | कोषDB (`KoshaDB` `v0.9.1` Native `arm64`) | PostgreSQL `17.12` (Same Host) | Speedup / Delta |
 |---|---|---|---|
-| **Binary / Install Footprint** | **`319 KB` ELF64 → `7.3 MB` Mach-O** (`303 KB` `pgwire`) | **`76.7 MB`** Homebrew bottle (`3,837` files) | **`~10×` smaller** |
-| **From-Source Full Compile** | **`3.5–4.0 s`** (`8,959` lines, 13 `.t1` engine modules via Stage 1) | `~2–6 minutes` (C multi-core build) | **`~50×` faster** |
+| **Binary / Install Footprint** | **`339 KB` ELF64 → `7.3 MB` Mach-O** (`327 KB` `pgwire`) | **`76.7 MB`** Homebrew bottle (`3,837` files) | **`~10×` smaller** |
+| **From-Source Full Compile** | **`3.5–4.0 s`** (`9,473` lines, 13 `.t1` engine modules via Stage 1) | `~2–6 minutes` (C multi-core build) | **`~50×` faster** |
 | **Workload A: 2-Table MVCC + Rollback + `VACUUM` + `JOIN` + `GROUP BY` + `ORDER BY`** | **`8.5 ms`** avg (`0.17 s` / 20 cold OS runs) | **`25.0 ms`** avg (`0.50 s` / 20 runs) | **`2.94×` faster** |
 | **Workload B: `1,000` Inserts + Index + `10,000` PK Lookups + `CHECKPOINT`** | **`13.0 ms`** avg (`175,075,000` sum) | **`40.0 ms`** avg | **`3.08×` faster** |
 | **Workload C: `4,000` Inserts + Index + `20,000` PK Lookups + `CHECKPOINT`** | **`21.0 ms`** avg (`800,150,000` sum) | **`47.0 ms`** avg | **`2.24×` faster** |
@@ -230,9 +230,9 @@ Every query below is cross-checked for **exact identical integer output** agains
 | **Q1–Q5 Combined (`400` complex queries / run, decorrelated Q5b)** | **`8.0 ms`** (**`2.19×` faster**) | `17.50 ms` | **`15.0 ms`** | **`38.0 ms`** (**`2.53×` faster**) |
 | **Q6: Mixed OLTP+OLAP (`200` MVCC `UPDATE` + `100` `DELETE` + `VACUUM` + `JOIN`)** | — | — | **`7.0 ms`** | **`26.0 ms`** (**`3.71×` faster**) |
 
-### Reproducing All 24 Test Groups & Head-to-Head PostgreSQL `17.12` Benchmarks
+### Reproducing All 26 Test Groups & Head-to-Head PostgreSQL `17.12` Benchmarks
 ```bash
-make test            # Runs all 24 test groups: SCRAM/.pem auth, ringfence, RLS, audit, Relational, Extended Query (\bind), 8 PG Types, 4K Pool, pgvector, Apache AGE, GraphRAG & replay
+make test            # Runs all 26 test groups: SCRAM/.pem auth, ringfence, RLS, audit, Relational, Extended Query (\bind), 8 PG Types, 4K Pool, pgvector, Apache AGE, GraphRAG & replay
 make postgresbench   # Runs PostgresBench-style TPC-B suite (KoshaDB native + PG17 pgbench -c 1/-c 8/-c 16 + live Simple & Extended TCP)
 make bench           # Spins up ephemeral local PostgreSQL 17.12 and runs Workloads A, B (1K) & C (4K) head-to-head
 make bench-complex   # Runs all 6 verified complex analytical & OLTP/OLAP queries (Q1-Q6) vs PostgreSQL 17.12
@@ -241,7 +241,7 @@ make bench-vec-graph # Runs 500x16d Vector (L2/Cosine/IVFFlat) & 500V/2000E Grap
 
 ### Architectural Scope & Fairness Note
 - **Compiled Operators vs. Live Dynamic SQL:** `kosha_pg.elf` dynamically parses and executes runtime Simple & Extended Query (`\bind`) SQL, dynamic `CREATE TABLE` (8 PG types + `NULL` + `JSONB ->>`), `JOIN`, `GROUP BY`, `pgvector`, Apache AGE `cypher()`, `graphrag()`, and ACID `BEGIN`/`COMMIT`/`ROLLBACK` over official `psql 17.12`, while `make bench-complex` and `make bench-vec-graph` compare KoshaDB's compiled `.t1` operators against PostgreSQL `17.12` in-engine execution.
-- **Where PostgreSQL 17 Still Leads Today (Full Breakdown in [BENCHMARKS.md](./BENCHMARKS.md)):** PostgreSQL 17 handles multi-TB disk-bound tables (`100 GB–500 GB` PostgresBench scale), 40+ data types, full SQL:2023 cost-based planning, and high multi-client TCP concurrency (`22,564 TPS` at `-c 16`, scaling to `256+` clients). KoshaDB `v0.9.1` caps at `4,096` MVCC rows, `256` UTF-8 `TEXT` entries (`8 KB`), `512` vectors (`32` dims), and `512V/2,048E` graphs, and runs its live `pgwire` TCP server as a single-accept `yantra-run` VM process (`294–1,786 TPS` over live TCP across repeated runs; wall time there is host I/O and varies `2×–3×` run to run).
+- **Where PostgreSQL 17 Still Leads Today (Full Breakdown in [BENCHMARKS.md](./BENCHMARKS.md)):** PostgreSQL 17 handles multi-TB disk-bound tables (`100 GB–500 GB` PostgresBench scale), 40+ data types, full SQL:2023 cost-based planning, and high multi-client TCP concurrency (`22,564 TPS` at `-c 16`, scaling to `256+` clients). KoshaDB `v0.9.2` caps at `4,096` MVCC rows, `256` UTF-8 `TEXT` entries (`8 KB`), `512` vectors (`32` dims), and `512V/2,048E` graphs, and runs its live `pgwire` TCP server as a single-accept `yantra-run` VM process (`294–1,786 TPS` over live TCP across repeated runs; wall time there is host I/O and varies `2×–3×` run to run).
 
 ---
 
@@ -276,7 +276,7 @@ make cli ARGS="graphrag 1 2 10,20,30,40"  # Run Hybrid GraphRAG (Vector -> Graph
 make serve-pg PGPORT=5432                 # Terminal 1: start live pgwire v3.0 TCP server
 psql -h 127.0.0.1 -p 5432 -U paramtatv -d kosha -c "SELECT * FROM graphrag('[10,20,30,40]', 1, 2);"
 make replay-pg                            # Deterministically replay the live psql session offline!
-make test && make postgresbench           # Run all 24 test groups & PostgresBench-style benchmark vs PG 17.12
+make test && make postgresbench           # Run all 26 test groups & PostgresBench-style benchmark vs PG 17.12
 ```
 
 ---
@@ -297,9 +297,10 @@ make test && make postgresbench           # Run all 24 test groups & PostgresBen
 - [x] **v0.8.3 — 256-Entry Inline-XOR Castagnoli CRC-32C + Unrolled `अष्टलेखः`/`अष्टपठनम्` (`15.0 ms` 1K `3.00×` & `24.0 ms` 4K `2.04×` vs PG 17.12), O(1) `UPDATE` Fast-Path, Zero-Alloc Decimal Formatter & Direct-MMIO Wire Framing (`22,278` insns/txn — `10.8×` fewer than `v0.8.1`, reaching `yantra-run`'s host I/O floor!)**
 - [x] **v0.9.0 — Enterprise Identity, Roles (`CREATE/ALTER/DROP ROLE`, `pg_roles`), IPv4 CIDR Ringfencing (`CREATE RINGFENCE RULE`), Live `psql 17.12` `SCRAM-SHA-256` (zero plaintext passwords), Passwordless `.pem` Key Auth (`keygen`, `./scripts/kosha-psql --key`), Tenant RLS + RBAC (`42501`), `kosha_master.pem` ChaCha20 TDE, and Hash-Chained `pg_audit_log` — 100% Pure `.t1`, ZERO OpenSSL!**
 - [x] **v0.9.1 — Security hardening of the v0.9.0 perimeter:** proxy-signed ringfence addresses, per-login `SCRAM` server nonce, single-use `.pem` tokens, keys derived from a caller-supplied secret, tenant RLS on every `UPDATE` path, keyword-position statement parsing, wrap-safe audit chain, and lockout that cannot take out the last admin. See [CHANGELOG.md](CHANGELOG.md).
+- [x] **v0.9.2 — Closing the v0.9.1 known limits:** default-strength (4096-iteration) verifiers that finish (`PBKDF2` cut from over 800M to 216M instructions), install-specific salts, timed lock expiry via a host clock file, single-use proxy signatures, keyed audit chain with `audit-head` / `audit-reseal`, tenant RLS on `INSERT`, own-row `pg_roles`, and department-owned dynamic tables. See [CHANGELOG.md](CHANGELOG.md).
 
 ### Next (`v0.9.x` → `v1.0 GA`)
-- Pure-`.t1` RFC 8032 asymmetric `Ed25519` `.pem` verification (`v0.9.2`), native Mach-O TCP socket execution + multi-client `pgbench -c N` connection pooling, HNSW multi-layer vector graph, and unbounded multi-GB `fdatasync` NVMe pages (`100K`–`1M+` accounts).
+- Pure-`.t1` RFC 8032 asymmetric `Ed25519` `.pem` verification (`v0.9.3`), native Mach-O TCP socket execution + multi-client `pgbench -c N` connection pooling, HNSW multi-layer vector graph, and unbounded multi-GB `fdatasync` NVMe pages (`100K`–`1M+` accounts).
 
 ### Join the Ecosystem
 KoshaDB is **100% open source** and commercial-friendly. Pairs zero-copy with **[Pravaha](https://github.com/paramtatv/pravah)** and **[Sassembly](https://github.com/paramtatv/sassembly)**.

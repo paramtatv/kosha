@@ -14,7 +14,7 @@ fi
 # Same source list as T1_SRCS in the Makefile (kosha.t1 imports crypto.t1 and auth_catalog.t1 since v0.9.0)
 ENGINE_SRCS="src/crc32c.t1 src/crypto.t1 src/btree.t1 src/locks.t1 src/security.t1 src/auth_catalog.t1 src/ha_raft.t1 src/complex_bench.t1 src/text_store.t1 src/vector_store.t1 src/graph_store.t1 src/schema_catalog.t1 src/kosha.t1"
 
-echo "=== कोषDB (KoshaDB) v0.9.1 vs PostgreSQL 17 Head-to-Head Benchmark ==="
+echo "=== कोषDB (KoshaDB) v0.9.2 vs PostgreSQL 17 Head-to-Head Benchmark ==="
 echo "Host             : $(uname -s) $(uname -m)"
 echo "Source           : $(cat $ENGINE_SRCS | wc -l | tr -d ' ') lines (13 engine modules) + $(wc -l < src/pgwire.t1 | tr -d ' ') lines pgwire v3.0 server"
 echo "Stage 1 ELF64    : $(wc -c < build/kosha_t1.elf | tr -d ' ') bytes (engine) | $(wc -c < build/kosha_pg.elf | tr -d ' ') bytes (pgwire v3.0 TCP server)"
@@ -41,34 +41,50 @@ ELF_SHA=$(shasum -a 256 < build/kosha_t1.elf | cut -d' ' -f1)
 NATIVE_BIN=$(ls -1 "$HOME/.cache/sassembly-native/$ELF_SHA"/*/image.native | head -n 1)
 
 echo ""
-echo "--- 2. KoshaDB v0.9.1 Native Mach-O arm64 (256-Table CRC-32C + 8 PG Types + 4K Pool + pgvector + Apache AGE) ---"
+echo "--- 2. KoshaDB v0.9.2 Native Mach-O arm64 (256-Table CRC-32C + 8 PG Types + 4K Pool + pgvector + Apache AGE) ---"
 echo "Native Mach-O    : $(du -h "$NATIVE_BIN" | cut -f1) ($NATIVE_BIN)"
-rm -rf "$KOSHA_DIR"/*
+rm -rf "${KOSHA_DIR:?}"/*
 /usr/bin/time -l sh -c "YANTRA_STEPS=100000000 YANTRA_FILES='$KOSHA_DIR' '$NATIVE_BIN' >/dev/null 2>&1" 2>&1 | grep -E "real|maximum resident set size|peak memory footprint"
 
+# Time a workload loop. A run that fails, or a timer that prints nothing, stops the benchmark with the
+# exit status and the raw output, instead of a bare "Error 1" (numbers from a partial loop are not results).
+run_timed() {
+    local label="$1" script="$2" out rc
+    set +e
+    out=$(/usr/bin/time -p sh -c "$script" 2>&1)
+    rc=$?
+    set -e
+    echo "$out" | grep -E "^(real|user|sys)" || true
+    if [ "$rc" -ne 0 ] || echo "$out" | grep -q "KOSHA_RUN_FAILED" || ! echo "$out" | grep -q "^real"; then
+        echo "bench: workload $label did not complete cleanly (timer exit status $rc). Raw output:" >&2
+        echo "$out" >&2
+        exit 1
+    fi
+}
+
 echo "A) 20 consecutive cold runs (2-table MVCC + JOIN + GROUP BY + ORDER BY + 8-page CRC-32C checkpoint):"
-/usr/bin/time -p sh -c '
+run_timed A '
   for i in $(seq 1 20); do
-    rm -rf "'"$KOSHA_DIR"'"/*
-    YANTRA_STEPS=100000000 YANTRA_FILES="'"$KOSHA_DIR"'" "'"$NATIVE_BIN"'" >/dev/null 2>&1
+    rm -rf "'"${KOSHA_DIR:?}"'"/*
+    YANTRA_STEPS=100000000 YANTRA_FILES="'"$KOSHA_DIR"'" "'"$NATIVE_BIN"'" >/dev/null 2>&1 || echo "KOSHA_RUN_FAILED iteration=$i status=$?"
   done
-' 2>&1 | grep -E "^(real|user|sys)"
+'
 
 echo "B) 10 consecutive runs of Sustained Scale Workload (1,000 MVCC inserts + B+Tree build + 10,000 O(log N) lookups + 8-page CRC-32C flush):"
-/usr/bin/time -p sh -c '
+run_timed B '
   for i in $(seq 1 10); do
-    rm -rf "'"$KOSHA_DIR"'"/*
-    YANTRA_STEPS=100000000 YANTRA_FILES="'"$KOSHA_DIR"'" "'"$NATIVE_BIN"'" bench-ops >/dev/null 2>&1
+    rm -rf "'"${KOSHA_DIR:?}"'"/*
+    YANTRA_STEPS=100000000 YANTRA_FILES="'"$KOSHA_DIR"'" "'"$NATIVE_BIN"'" bench-ops >/dev/null 2>&1 || echo "KOSHA_RUN_FAILED iteration=$i status=$?"
   done
-' 2>&1 | grep -E "^(real|user|sys)"
+'
 
 echo "C) 10 consecutive runs of 4K Scale Workload (4,000 MVCC inserts + B+Tree build + 20,000 O(log N) lookups + 8-page CRC-32C flush):"
-/usr/bin/time -p sh -c '
+run_timed C '
   for i in $(seq 1 10); do
-    rm -rf "'"$KOSHA_DIR"'"/*
-    YANTRA_STEPS=1000000000 YANTRA_FILES="'"$KOSHA_DIR"'" "'"$NATIVE_BIN"'" bench-ops 4000 >/dev/null 2>&1
+    rm -rf "'"${KOSHA_DIR:?}"'"/*
+    YANTRA_STEPS=1000000000 YANTRA_FILES="'"$KOSHA_DIR"'" "'"$NATIVE_BIN"'" bench-ops 4000 >/dev/null 2>&1 || echo "KOSHA_RUN_FAILED iteration=$i status=$?"
   done
-' 2>&1 | grep -E "^(real|user|sys)"
+'
 
 if [ -n "$PG_BIN" ]; then
     echo ""

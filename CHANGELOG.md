@@ -4,6 +4,49 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.2] — Closing the `v0.9.1` Known Limits: Full-Strength Verifiers, Timed Lockout, Single-Use Proxy Signatures, Keyed Audit Chain & Tenant Isolation on Write
+
+Addresses the limits listed under `v0.9.1` and four gaps found while fixing them. Two changes need action on upgrade; see **Upgrading**.
+
+### Fixed
+- **Default-strength passwords were unusable.** `auth-init` at its default of 4096 `PBKDF2` iterations needed more than 800M instructions and never finished inside the step ceilings the Makefile and tests used, so every working setup used 64 iterations. `SHA-256` compression is now one allocation-free routine with inline xor and rotate, and `PBKDF2` keeps the two `HMAC` pad blocks as midstates (two compressions per iteration, no allocation). 4096 iterations now cost `215.7M` instructions (`0.08 s` native, `1.0 s` in the emulator).
+- **`CREATE ROLE ... PASSWORD` used 64 iterations.** It now uses 4096, PostgreSQL's default.
+- **`make run` / `make cli` step ceiling.** Raised from 10M to `CLI_STEPS` (1,000M); `serve-pg` / `replay-pg` use `PG_STEPS` (4,000M) so a session can create several roles.
+- **`SCRAM` salt derived from the role name.** The salt is now `HMAC-SHA256(install secret, name || index || iterations || login counter || previous salt)`, where the install secret is the TDE master key and/or the host pool `.entropy`. It differs between installs and changes on every password change.
+- **`INSERT INTO t` ignored the row's department.** A non-`ADMIN` role can now insert only rows of its own department; anything else is `42501` and is audited.
+- **`pg_roles` listed every account to every role.** A non-`ADMIN` session now sees only its own row. (`pg_audit_log` was already `ADMIN`-only.)
+- **Dynamic tables had no tenant boundary.** `ALTER TABLE <name> DEPT <n>` gives a table to one department: other non-`ADMIN` roles cannot `SELECT` from it or `INSERT` into it and do not see it in `pg_tables`. Department `0` (the default) means shared, as before.
+- **Locks could not expire.** The launcher (`make serve-pg`) now writes epoch seconds to `.clock` in the data directory once a second, and the server reads it at login. An auto-lock records its time and expires after 900 s. A file that is absent or not a plausible time is ignored, so no expiry is granted on garbage.
+- **Unlimited online guessing against the last `ADMIN`.** With a clock, the last usable `ADMIN` is auto-locked too, for 60 s. Without a clock it is still never auto-locked.
+- **Reusable proxy signature.** The signature now covers a sequence number (`proxy_seq`) that the server accepts at most once (it keeps the highest accepted value in `कोषप्रतिनिधिगणकः`). With a clock, a microsecond-epoch sequence number more than 300 s from now is refused as well.
+- **Unkeyed audit chain.** With a TDE master key the chain is a MAC chain: `HMAC-SHA256(K, entry)` with `K = HMAC-SHA256(master key, "AUD1")`. Rewriting the file and recomputing plain hashes no longer yields a log that verifies. New `audit-head` prints `<entries> <hex digest>` so the head can be recorded outside the data directory.
+- **Old audit files stuck as "not intact".** New offline `audit-reseal` re-chains the retained entries under the current keying and records a `RESEAL` event (type 8). It covers `v0.9.0` logs that wrapped without an anchor, `v0.9.1` logs written before the chain was keyed, and a file that failed its checksum (which restarts empty).
+- **`make bench` could stop with a bare `Error 1`.** One run in nine failed that way during the `v0.9.1` re-measurement and it could not be reproduced. The workload loops now report the failing iteration, its exit status and the raw timer output. The cause of that one failure is still unknown.
+
+### Changed
+- A forwarding proxy now sends `options='-c client_ip=<ip> -c proxy_seq=<n> -c proxy_sig=<sig>'`, and `auth-proxy-sign <user> <ipv4> <seq>` takes the sequence number. Microseconds since the epoch is the convention for `<seq>`.
+- New CLI commands: `audit-reseal`, `audit-head`. New SQL: `ALTER TABLE <name> DEPT <n>`.
+- `भूमिकाताला` (lock state) now holds `0` open, `1` locked by an administrator (never expires), `2` auto-locked with no clock, or the epoch second of an auto-lock.
+
+### Upgrading from `v0.9.1`
+- **Audit log with TDE:** the existing chain was written unkeyed and now reports not intact. Inspect it, then run `audit-reseal` once.
+- **Proxies:** a `v0.9.1` signature without `proxy_seq` is refused.
+- Existing roles keep their old salt and iteration count until their password is set again.
+
+### Known limits
+- Lock expiry and proxy freshness depend on the host writing `.clock`. If the launcher does not, behaviour is as in `v0.9.1` (locks stay until cleared; the last `ADMIN` is not auto-locked).
+- With a clock, five bad passwords lock the only `ADMIN` for 60 s, so a remote peer can keep that account locked for as long as it keeps trying. `auth-unlock` (offline) still works.
+- The audit MAC key is derived from `kosha_master.pem`, which normally sits in the same data directory. The MAC chain protects against someone who can write the audit file but not read the key; against someone who has both, only a head recorded elsewhere (`audit-head`) detects a rewrite. Without TDE the chain is plain `SHA-256` as before.
+- With neither TDE nor `.entropy` provisioned, the salt key is zero and the salt is only as unpredictable as the login counter.
+- Vectors, `TEXT` values and graph data have no tenant boundary; only table `t` rows and dynamic tables do.
+- A replay (`--events`) reads `.clock` as it is at replay time; keep the file with the data directory snapshot when bit-exact replay of a login matters.
+
+### Verification
+- **26/26** test groups pass (`make test`). New checks: a default-strength (4096) role logs in over official `psql 17.12`; installs with different entropy pools store different verifiers for the same password and identical pools store identical ones; a lock expires at exactly 900 s (60 s for the last `ADMIN`) and not one second earlier, and an implausible clock file grants nothing; a forwarded login replayed with the same sequence number is refused, as is a signature presented with another or no sequence number; a tenant cannot insert a row of another department, sees only itself in `pg_roles`, and cannot read, write or list another department's dynamic table until it is reassigned; the audit chain does not verify without the master key; `audit-head` changes with every entry; a damaged log verifies again after `audit-reseal`.
+- All four benchmark tiers re-run on the new build: results are inside the run-to-run spread reported for `v0.9.1`.
+
+---
+
 ## [v0.9.1] — Security Hardening of the `v0.9.0` Perimeter (review fixes)
 
 Fixes ten defects found in review of `v0.9.0`. Three of them change how the CLI and clients are used; see **Changed**.
