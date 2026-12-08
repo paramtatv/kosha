@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# कोषDB (KoshaDB) pgwire launcher. The Sassembly machine has no clock, no entropy source and no file access
+# outside its data directory, so the host supplies those around each server run:
+#
+#   1. .entropy        created once from /dev/urandom if the data directory has none (password salts, key seeds)
+#   2. .clock          epoch seconds, rewritten every second while the server runs (lock expiry, proxy freshness)
+#   3. master key      --key-file PATH keeps kosha_master.pem OUTSIDE the data directory: it is copied in for
+#                      the run and removed afterwards, so it is not stored beside the data at rest
+#   4. audit anchor    --anchor FILE (also outside the data directory): before the server starts the audit log
+#                      is checked against the last head recorded there; after each session the new head is
+#                      appended. A log that was rewritten or rolled back between runs stops the launcher.
+#
+# Usage: scripts/kosha-serve [--data DIR] [--port N] [--key-file PATH] [--anchor FILE] [--steps N] [--loop] [--force]
+#   --loop   serve one client after another (the server process handles one session, then exits)
+#   --force  start even though the audit log does not match the anchor (the mismatch is still reported)
+# Environment defaults: KOSHA_DATA, PGPORT, KOSHA_KEY_FILE, KOSHA_AUDIT_ANCHOR, PG_STEPS, KOSHA_LOOP=1
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+VERSION="$(cat "$ROOT/VERSION" 2>/dev/null || echo unknown)"
+DATA="${KOSHA_DATA:-$ROOT/data}"
+PORT="${PGPORT:-5432}"
+KEY_FILE="${KOSHA_KEY_FILE:-}"
+ANCHOR="${KOSHA_AUDIT_ANCHOR:-}"
+STEPS="${PG_STEPS:-4000000000}"
+LOOP="${KOSHA_LOOP:-0}"
+FORCE=0
+PG_ELF="${KOSHA_PG_ELF:-$ROOT/build/kosha_pg.elf}"
+T1_ELF="${KOSHA_T1_ELF:-$ROOT/build/kosha_t1.elf}"
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --data)     DATA="$2"; shift 2 ;;
+        --port)     PORT="$2"; shift 2 ;;
+        --key-file) KEY_FILE="$2"; shift 2 ;;
+        --anchor)   ANCHOR="$2"; shift 2 ;;
+        --steps)    STEPS="$2"; shift 2 ;;
+        --loop)     LOOP=1; shift ;;
+        --force)    FORCE=1; shift ;;
+        -h|--help)  sed -n '4,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "kosha-serve: unknown argument: $1" >&2; exit 2 ;;
+    esac
+done
+
+[[ -f "$PG_ELF" && -f "$T1_ELF" ]] || { echo "kosha-serve: build/kosha_pg.elf or build/kosha_t1.elf is missing (run: make build)" >&2; exit 2; }
+mkdir -p "$DATA"
+DATA="$(cd "$DATA" && pwd)"
+MASTER="$DATA/kosha_master.pem"
+MARKER="$DATA/.external_key"
+STAGED=0
+CLOCK_PID=""
+
+cleanup() {
+    [[ -n "$CLOCK_PID" ]] && kill "$CLOCK_PID" 2>/dev/null || true
+    rm -f "$DATA/.clock" "$DATA/.clock.tmp"
+    if [[ "$STAGED" -eq 1 ]]; then rm -f "$MASTER"; fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+cli() { YANTRA_STEPS=1000000000 YANTRA_FILES="$DATA" sassembly-run "$T1_ELF" "$@" 2>/dev/null; }
+
+# 1. entropy pool
+if [[ ! -s "$DATA/.entropy" ]]; then
+    ( umask 077; head -c 64 /dev/urandom > "$DATA/.entropy" )
+    echo "kosha-serve: created $DATA/.entropy from /dev/urandom"
+fi
+
+# 3. master key kept outside the data directory
+if [[ -n "$KEY_FILE" ]]; then
+    [[ -r "$KEY_FILE" ]] || { echo "kosha-serve: key file not readable: $KEY_FILE" >&2; exit 2; }
+    case "$(cd "$(dirname "$KEY_FILE")" && pwd)/" in
+        "$DATA/"*) echo "kosha-serve: --key-file must be outside the data directory" >&2; exit 2 ;;
+    esac
+    if [[ -f "$MASTER" ]]; then
+        if cmp -s "$KEY_FILE" "$MASTER"; then
+            # left behind by an interrupted run, or still kept in place: take it over and remove it on exit
+            STAGED=1
+        else
+            echo "kosha-serve: $MASTER exists and differs from --key-file; refusing to overwrite it" >&2; exit 2
+        fi
+    else
+        ( umask 077; cp "$KEY_FILE" "$MASTER" )
+        STAGED=1
+    fi
+    : > "$MARKER"
+elif [[ -f "$MARKER" && ! -f "$MASTER" ]]; then
+    echo "kosha-serve: this data directory uses a master key kept elsewhere; pass --key-file (or KOSHA_KEY_FILE)" >&2
+    exit 2
+fi
+
+# 4. audit anchor: compare the log with the last recorded head
+anchor_check() {
+    [[ -n "$ANCHOR" && -s "$ANCHOR" ]] || return 0
+    local last entries hex out verdict
+    last="$(grep -E '^[^ ]+ [0-9]+ [0-9a-f]{64}$' "$ANCHOR" | tail -1 || true)"
+    [[ -n "$last" ]] || return 0
+    entries="$(echo "$last" | awk '{print $2}')"
+    hex="$(echo "$last" | awk '{print $3}')"
+    out="$(cli audit-verify "$entries" "$hex" | grep 'लेखपरीक्षा' | tail -1 || true)"
+    verdict="$(echo "$out" | awk -F' [|] ' '{print $4}')"
+    case "$verdict" in
+        1) echo "kosha-serve: audit log matches the anchored head ($entries entries)" ;;
+        2) echo "kosha-serve: WARNING: more than 64 audit entries were written since the last anchored head; the log is intact but cannot be compared with it" >&2 ;;
+        *) echo "kosha-serve: ALERT: the audit log does NOT match the head anchored in $ANCHOR (entries=$entries): [$out]" >&2
+           if [[ "$FORCE" -ne 1 ]]; then echo "kosha-serve: not starting (use --force to start anyway)" >&2; exit 3; fi ;;
+    esac
+}
+anchor_record() {
+    [[ -n "$ANCHOR" ]] || return 0
+    local head
+    head="$(cli audit-head | grep -E '^[0-9]+ [0-9a-f]{64}$' | tail -1 || true)"
+    [[ -n "$head" && "${head%% *}" != "0" ]] || return 0
+    mkdir -p "$(dirname "$ANCHOR")"
+    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $head" >> "$ANCHOR"
+}
+if [[ -n "$ANCHOR" ]]; then
+    case "$(mkdir -p "$(dirname "$ANCHOR")" && cd "$(dirname "$ANCHOR")" && pwd)/" in
+        "$DATA/"*) echo "kosha-serve: --anchor must be outside the data directory" >&2; exit 2 ;;
+    esac
+fi
+anchor_check
+
+# 2. host clock
+( while :; do date +%s > "$DATA/.clock.tmp" && mv -f "$DATA/.clock.tmp" "$DATA/.clock"; sleep 1; done ) &
+CLOCK_PID=$!
+date +%s > "$DATA/.clock"
+
+echo "KoshaDB v$VERSION pgwire v3.0 listening on 127.0.0.1:$PORT (data: $DATA, log: $DATA/pg.log)..."
+while :; do
+    STATUS=0
+    YANTRA_STEPS="$STEPS" yantra-run --files "$DATA" --record-events "$DATA/pg.log" --listen "127.0.0.1:$PORT" "$PG_ELF" || STATUS=$?
+    anchor_record
+    if [[ "$LOOP" != "1" ]]; then exit "$STATUS"; fi
+done

@@ -4,6 +4,53 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.4] — Closing the `v0.9.3` Known Limits: Tenant Boundary for Vectors & Graph Data, Per-Address Admin Throttle, Host Launcher
+
+### Fixed
+- **Vectors and graph data had no tenant boundary.** Every vector, graph vertex and graph edge now has an owning department (`0` = shared). A non-ADMIN session reads shared items and its own department's, creates items in its own department, and can overwrite only its own. Vector searches (exact and IVFFlat), `MATCH` traversals and both shortest-path queries skip what the session may not see; an edge counts only if it and both its endpoints are visible. A refused write is audited and answers `access denied`.
+- **`graphrag()` returned the text of any row.** The text for a key is now sent only if the session may read the row of table `t` with that key; otherwise the column is `NULL`.
+- **`cypher()` `CREATE` did not check the write level.** It arrives inside a `SELECT`, so a READER could create vertices and edges. It now needs WRITER, like `INSERT`.
+- **Guessing the last ADMIN's password locked the ADMIN out.** With a host clock, failures against the last usable ADMIN are counted per client address: five failures lock that address for 60 s, and the administrator still logs in from any other address or from the loopback. Only an ADMIN login clears an address's count.
+- **`SELECT 1` returned table `t`'s columns with zero rows.** `SELECT <integer>` with nothing after it now returns the literal in one column.
+- **Roles created before `v0.9.2` kept a 64-iteration verifier with no way to list or fix them.** `auth-weak` lists every role below 4096 iterations, and `ALTER ROLE <name> PASSWORD '<pw>'` (ADMIN) sets a new verifier at 4096 iterations under a fresh salt.
+
+### Added
+- **`scripts/kosha-serve`** — the host launcher behind `make serve-pg`. It creates `.entropy` from `/dev/urandom` if the data directory has none, writes `.clock` every second while the server runs, and optionally:
+  - `--key-file PATH` keeps `kosha_master.pem` outside the data directory: copied in for the run, removed afterwards. A data directory used this way refuses to start without the key.
+  - `--anchor FILE` checks the audit log against the last head recorded in that file before the server starts, and appends the new head after each session. A log that was rewritten or rolled back between runs stops the launcher (exit 3; `--force` overrides).
+  - `--loop` serves one client after another.
+- **`ALTER VECTOR <id> DEPT <n>`** and **`ALTER NODE <id> DEPT <n>`** (ADMIN) move an item to a department; `0` makes it shared again.
+- **`VERSION`** — one file holds the release number. The benchmark scripts and the launcher read it, and the test suite fails if the README title, the newest CHANGELOG section or any script names a different release.
+
+### Changed
+- Vector and graph files that contain owned items use new formats (`कोषसदिशः` magic `1447379797`, `कोषआलेखः` magic `1196576841`) that append the departments. A store in which everything is shared is still written in the previous format, byte for byte.
+- `make serve-pg` now needs both images (it uses the CLI for the audit check) and runs `scripts/kosha-serve`.
+- The test `ALTER ROLE carol PASSWORD 'ignored'` (which used to be a no-op) now changes the password, so that test uses a different unrecognised word.
+
+### Upgrading from `v0.9.3`
+- Existing vectors, vertices and edges are **shared** after the upgrade: every role can still read them. Assign them with `ALTER VECTOR` / `ALTER NODE` where they belong to one tenant.
+- Run `make cli ARGS="auth-weak"` and reset each listed role with `ALTER ROLE <name> PASSWORD '<pw>'`.
+- A `v0.9.3` binary cannot read a vector or graph file once it contains owned items: it treats the file as absent and would overwrite it on the next write. Do not run older binaries on a data directory after tenants have written vectors or graph data.
+
+### Known limits
+- **The master key is inside the data directory while the server runs.** The runtime cannot open files outside `YANTRA_FILES`, so `--key-file` protects the key at rest only. An interrupted launcher (`kill -9`) leaves the staged copy behind; the next start with the same `--key-file` removes it on exit.
+- **Anchoring happens between sessions.** A rewrite made while one session is open is caught at the next start, not immediately, and only if the anchor file is somewhere the attacker cannot write.
+- **Lock expiry and proxy-signature freshness still depend on the launcher writing `.clock`.** A server started some other way has no clock and applies neither.
+- **The per-address throttle has 8 slots.** If more than 8 addresses are guessing at the last ADMIN at once, the role-wide 60 s lock applies again. Without a proxy every client is `127.0.0.1`, so the throttle is then one shared lock, as before.
+- **Shared items are writable only by ADMIN and by department-0 roles.** A non-ADMIN that tries to attach an edge to another department's vertex is refused, which tells it that the vertex id exists.
+- **The IVFFlat centroids are trained on all vectors**, so one tenant's data slightly influences which lists another tenant's search probes. Results are still filtered per tenant.
+- **Edges keep their creator's department**; there is no statement to reassign an edge.
+- **`पृच्छानिष्पादनम्` (the query dispatcher) is at a compiler limit**: adding one more local variable to it makes `sassembly-build` reject the module (status 1601). New statement handlers must go into their own routines, as the ones in this release do.
+- Not attempted, still on the roadmap: asymmetric `Ed25519` keys, more than one client per server process, TLS, and tables beyond the 4,096-row pool. The first is a feature of its own; the others are limits of the runtime or of the storage design.
+- The one unexplained `make bench` failure reported for `v0.9.2` has not recurred and is still unexplained.
+
+### Verification
+- **29/29** test groups pass (`make test`) on the final build. New groups: tenant boundary for vectors, graph vertices, edges and `graphrag` text (Test 24); `auth-weak`, `ALTER ROLE … PASSWORD` and the per-address throttle for the last ADMIN (Test 25); the `kosha-serve` launcher, including external key staging and the audit anchor check (Test 26); and a release-label check that fails when a script or document names a different version than `VERSION`.
+- All four benchmark scripts were run `3` times each on this build; all `12` runs exited `0` and the verified checksums are unchanged. `BENCHMARKS.md` and the README tables now carry these `v0.9.4` figures.
+- The intermittent benchmark failure seen once on `v0.9.3` did not recur in those `12` runs; its cause was not found.
+
+---
+
 ## [v0.9.3] — Audit Log Verification Against an Externally Recorded Head
 
 ### Added

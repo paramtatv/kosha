@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+KOSHA_VERSION="$(cat "$(dirname "$0")/../VERSION")"
 
 cd "$(dirname "$0")/.."
 export YANTRA_STEPS=1000000000
@@ -28,7 +29,7 @@ YANTRA_FILES="$KDIR" sassembly-run build/kosha_t1.elf bench-ops >/dev/null 2>&1
 ELF_SHA=$(shasum -a 256 < build/kosha_t1.elf | cut -d' ' -f1)
 NAT=$(ls -1 "$HOME/.cache/sassembly-native/$ELF_SHA"/*/image.native | head -n 1)
 
-echo "=== कोषDB (KoshaDB) v0.9.2 vs PostgreSQL 17.12 — Complex SQL Query Benchmark (1,000 rows x 5 depts) ==="
+echo "=== कोषDB (KoshaDB) v$KOSHA_VERSION vs PostgreSQL 17.12 — Complex SQL Query Benchmark (1,000 rows x 5 depts) ==="
 echo "Host : $(uname -s) $(uname -m)"
 echo ""
 

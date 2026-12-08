@@ -1,4 +1,4 @@
-# कोषDB (KoshaDB) v0.9.3 — 100% Pure Sassembly v1.2.1 (.t1)
+# कोषDB (KoshaDB) — 100% Pure Sassembly v1.2.1 (.t1). The release number lives in the file VERSION.
 # Unified Relational (Dynamic CREATE TABLE + 8 PG Types + JSONB) + pgvector + Apache AGE
 # + Hybrid GraphRAG + SCRAM-SHA-256 / .pem Auth / IPv4 Ringfence / TDE + Extended Query pgwire v3.0
 
@@ -42,15 +42,12 @@ cli: $(T1_ELF)
 	@mkdir -p $(DATA_DIR)
 	YANTRA_STEPS=$(CLI_STEPS) YANTRA_FILES=$(PWD)/$(DATA_DIR) sassembly-run $(T1_ELF) $(ARGS)
 
-# Live PostgreSQL pgwire v3.0 TCP Server (pure Sassembly — zero Python!) + deterministic replay log
-serve-pg: $(PG_ELF)
-	@mkdir -p $(DATA_DIR)
-	@echo "KoshaDB pgwire v3.0 listening on 127.0.0.1:$(PGPORT) (data: $(DATA_DIR), log: $(DATA_DIR)/pg.log)..."
-	@# The machine has no clock. The host writes epoch seconds to $(DATA_DIR)/.clock once a second while the
-	@# server runs; the server reads it at login (auto-lock expiry, proxy-signature freshness).
-	@( while :; do date +%s > $(DATA_DIR)/.clock.tmp && mv -f $(DATA_DIR)/.clock.tmp $(DATA_DIR)/.clock; sleep 1; done ) & \
-	CLOCK_PID=$$!; trap 'kill $$CLOCK_PID 2>/dev/null; rm -f $(DATA_DIR)/.clock $(DATA_DIR)/.clock.tmp' EXIT INT TERM; \
-	YANTRA_STEPS=$(PG_STEPS) yantra-run --files $(PWD)/$(DATA_DIR) --record-events $(DATA_DIR)/pg.log --listen 127.0.0.1:$(PGPORT) $(PG_ELF)
+# Live PostgreSQL pgwire v3.0 TCP Server (pure Sassembly — zero Python!) + deterministic replay log.
+# scripts/kosha-serve supplies what the machine lacks: the .clock file, the .entropy pool, and optionally a
+# master key kept outside the data directory (KOSHA_KEY_FILE=...) and an audit anchor (KOSHA_AUDIT_ANCHOR=...).
+# KOSHA_LOOP=1 serves one client after another.
+serve-pg: $(PG_ELF) $(T1_ELF)
+	@./scripts/kosha-serve --data $(PWD)/$(DATA_DIR) --port $(PGPORT) --steps $(PG_STEPS)
 
 replay-pg: $(PG_ELF)
 	YANTRA_STEPS=$(PG_STEPS) yantra-run --files $(PWD)/$(DATA_DIR) --events $(DATA_DIR)/pg.log $(PG_ELF)

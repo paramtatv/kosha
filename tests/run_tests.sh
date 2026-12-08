@@ -443,7 +443,7 @@ EXTEOF
         -c "SELECT * FROM pg_tables;" \
         -c "SELECT * FROM pg_roles;" \
         -c "SELECT id, val1, name FROM t WHERE name = 'current';" \
-        -c "ALTER ROLE carol PASSWORD 'ignored';" \
+        -c "ALTER ROLE carol NOTE 'LOCK PASSWORD';" \
         -c "DROP TABLE user_roles;" \
         -c "SELECT * FROM pg_roles;" 2>&1)
     wait "$SEC_PID"
@@ -706,7 +706,170 @@ EXTEOF
     [ "$SALT_A" != "$SALT_B" ] && [ "$SALT_A" != "$SALT_C" ] && [ "$SALT_C" = "$SALT_D" ]
     echo "✓ Test 23: default 4096-iteration verifier logs in over psql; salts are install-specific!"
     echo "✓ Test 21-22: ChaCha20 kosha_master.pem TDE, keyed hash-chained pg_audit_log, audit-head & audit-reseal verified!"
+
+    # Test 24: tenant boundary for vectors, graph data and row text (fresh data directory, three departments)
+    TEN_DIR="$TEST_DIR/sec_tenant"
+    mkdir -p "$TEN_DIR"
+    YANTRA_STEPS=20000000 YANTRA_FILES="$TEN_DIR" sassembly-run build/kosha_t1.elf >/dev/null 2>&1
+    YANTRA_STEPS=100000000 YANTRA_FILES="$TEN_DIR" sassembly-run build/kosha_t1.elf auth-init root 'Tenant-Root-1' 64 2>&1 | grep -q "अधिकारप्रारम्भः | 1"
+    psess() {
+        local port="$1" user="$2" pw="$3"; shift 3
+        run_sec_pg "$TEN_DIR" "$port" "$TEST_DIR/ten.log" "$TEST_DIR/ten.err"
+        PGPASSWORD="$pw" "$PG_BIN/psql" "host=127.0.0.1 port=$port user=$user dbname=kosha sslmode=disable" "$@" 2>&1 || true
+        wait "$SEC_PID" || true
+    }
+    CY() { printf "SELECT * FROM cypher('g', \$\$ %s \$\$) AS (v agtype);" "$1"; }
+    KNN="SELECT id, dist FROM vecs ORDER BY emb <-> '[10, 20, 30, 40]' LIMIT 5;"
+    T24_ADM=$(psess 15601 root 'Tenant-Root-1' \
+        -c "CREATE ROLE dan WRITER DEPT 1 PASSWORD 'dan-pass-1';" -c "CREATE ROLE eve WRITER DEPT 2 PASSWORD 'eve-pass-2';" \
+        -c "CREATE ROLE rex READER DEPT 2 PASSWORD 'rex-pass-2';" \
+        -c "INSERT INTO t VALUES (601, 1, 1);" -c "INSERT INTO t VALUES (701, 1, 2);" \
+        -c "UPDATE t SET name = 'dept-one-note' WHERE id = 601;" -c "UPDATE t SET name = 'dept-two-note' WHERE id = 701;" \
+        -c "INSERT INTO vecs VALUES (501, '[1, 1, 1, 1]');" -c "SELECT 1;" -c "SELECT 42 ;")
+    # `SELECT <integer>` answers the literal (it used to return table t's columns with zero rows)
+    echo "$T24_ADM" | grep -q "?column?"
+    echo "$T24_ADM" | grep -qE "^ +42$"
+    [ "$(echo "$T24_ADM" | grep -c "(1 row)")" -eq 2 ]
+    T24_DAN=$(psess 15602 dan 'dan-pass-1' -c "INSERT INTO vecs VALUES (601, '[10, 20, 30, 40]');" \
+        -c "$(CY 'CREATE (:N {id: 601, val: 7})')" -c "$(CY 'CREATE (601)-[:KNOWS {w: 2}]->(602)')")
+    ! echo "$T24_DAN" | grep -q "ERROR"
+    echo "$T24_DAN" | grep -q "601 |  602"
+    # department 2 sees the shared vector and its own, never department 1's; it can neither overwrite department 1's
+    # vector or vertex nor attach an edge to it, and department 1's subgraph does not exist for it
+    T24_EVE=$(psess 15603 eve 'eve-pass-2' -c "INSERT INTO vecs VALUES (701, '[10, 20, 30, 41]');" -c "$KNN" \
+        -c "INSERT INTO vecs VALUES (601, '[0, 0, 0, 0]');" \
+        -c "$(CY 'MATCH (a {id: 601})-[:KNOWS*1..2]->(b) RETURN b')" \
+        -c "$(CY 'MATCH p = shortestPath((a {id: 601})-[*]->(b {id: 602})) RETURN p')" \
+        -c "$(CY 'CREATE (:N {id: 601, val: 9})')" -c "$(CY 'CREATE (601)-[:KNOWS {w: 1}]->(702)')" \
+        -c "$(CY 'CREATE (701)-[:KNOWS {w: 1}]->(702)')" -c "SELECT * FROM graphrag('[10, 20, 30, 40]', 3, 1);")
+    echo "$T24_EVE" | grep -q "^ 701 | 1$"
+    echo "$T24_EVE" | grep -q "^ 501 | "
+    ! echo "$T24_EVE" | grep -q "^ 601 "
+    ! echo "$T24_EVE" | grep -q "602"
+    echo "$T24_EVE" | grep -q "999999"
+    [ "$(echo "$T24_EVE" | grep -c "ERROR:  access denied")" -eq 3 ]
+    echo "$T24_EVE" | grep -q "dept-two-note"
+    ! echo "$T24_EVE" | grep -q "dept-one-note"
+    # ...and the mirror image for department 1 (its own vector, path and row text; nothing of department 2)
+    T24_DAN2=$(psess 15604 dan 'dan-pass-1' -c "$KNN" -c "$(CY 'MATCH (a {id: 601})-[:KNOWS*1..2]->(b) RETURN b')" \
+        -c "$(CY 'MATCH (a {id: 701})-[:KNOWS*1..2]->(b) RETURN b')" \
+        -c "$(CY 'MATCH p = shortestPath((a {id: 601})-[*]->(b {id: 602})) RETURN p')" -c "SELECT * FROM graphrag('[10, 20, 30, 40]', 3, 1);")
+    echo "$T24_DAN2" | grep -q "^ 601 | 0$"
+    ! echo "$T24_DAN2" | grep -q "^ 701 "
+    ! echo "$T24_DAN2" | grep -q "702"
+    echo "$T24_DAN2" | grep -q "601->602"
+    echo "$T24_DAN2" | grep -q "dept-one-note"
+    ! echo "$T24_DAN2" | grep -q "dept-two-note"
+    # a READER cannot write graph data through cypher() (the statement arrives as a SELECT)
+    T24_REX=$(psess 15605 rex 'rex-pass-2' -c "$(CY 'CREATE (:N {id: 801, val: 1})')" -c "$KNN")
+    echo "$T24_REX" | grep -q "ERROR:  access denied"
+    echo "$T24_REX" | grep -q "^ 701 | 1$"
+    # the ADMIN sees everything and can hand an item to another department; an edge stays with its creator
+    T24_ADM2=$(psess 15606 root 'Tenant-Root-1' -c "$KNN" -c "ALTER VECTOR 601 DEPT 2;" -c "ALTER NODE 601 DEPT 0;")
+    echo "$T24_ADM2" | grep -q "^ 601 | 0$"
+    echo "$T24_ADM2" | grep -q "^ 701 | 1$"
+    T24_EVE2=$(psess 15607 eve 'eve-pass-2' -c "$KNN" -c "$(CY 'MATCH (a {id: 601})-[:KNOWS*1..2]->(b) RETURN b')")
+    echo "$T24_EVE2" | grep -q "^ 601 | 0$"
+    ! echo "$T24_EVE2" | grep -q "602"
+    # on disk: owned data uses the department-carrying file formats, which the offline CLI reads unfiltered;
+    # a store with no owned data keeps the older format byte for byte
+    [ "$(xxd -l 4 -p "$TEN_DIR/कोषसदिशः")" = "55434556" ]
+    [ "$(xxd -l 4 -p "$TEN_DIR/कोषआलेखः")" = "49505247" ]
+    [ "$(xxd -l 4 -p "$VEC_TEST/कोषसदिशः")" = "54434556" ]
+    [ "$(xxd -l 4 -p "$VEC_TEST/कोषआलेखः")" = "48505247" ]
+    T24_CLI=$(YANTRA_STEPS=100000000 YANTRA_FILES="$TEN_DIR" sassembly-run build/kosha_t1.elf vknn 5 0 "10,20,30,40" 2>&1)
+    echo "$T24_CLI" | grep -q "सदिशफलम् | 601 | 0"
+    echo "$T24_CLI" | grep -q "सदिशफलम् | 701 | 1"
+    echo "✓ Test 24: tenant boundary on vectors, graph vertices/edges, graphrag row text & cypher() write level verified!"
+
+    # Test 25: weak-verifier listing, ALTER ROLE .. PASSWORD, and the per-address throttle for the last ADMIN
+    T25_WEAK=$(YANTRA_STEPS=100000000 YANTRA_FILES="$TEN_DIR" sassembly-run build/kosha_t1.elf auth-weak 2>&1)
+    echo "$T25_WEAK" | grep -q "^root 64$"
+    echo "$T25_WEAK" | grep -q "दुर्बलकूटाः | 1"
+    psess 15610 root 'Tenant-Root-1' -c "ALTER ROLE root PASSWORD 'Tenant-Root-2';" -c "ALTER ROLE dan PASSWORD 'dan-new-pass-9';" >/dev/null
+    YANTRA_STEPS=100000000 YANTRA_FILES="$TEN_DIR" sassembly-run build/kosha_t1.elf auth-weak 2>&1 | grep -q "दुर्बलकूटाः | 0"
+    psess 15611 dan 'dan-pass-1' -c "SELECT current_user;" | grep -q "FATAL:  access denied"
+    psess 15612 dan 'dan-new-pass-9' -c "SELECT current_user;" | grep -q "dan"
+    psess 15613 root 'Tenant-Root-1' -c "SELECT current_user;" | grep -q "FATAL:  access denied"
+    # with a clock, failures against the last ADMIN are counted per client address: five from 10.0.0.1 lock
+    # that address for 60 s while the administrator still gets in from another address and from the loopback
+    YANTRA_STEPS=50000000 YANTRA_FILES="$TEN_DIR" sassembly-run build/kosha_t1.elf auth-proxy-init "$(rand_secret)" >/dev/null 2>&1
+    tsig() { YANTRA_STEPS=50000000 YANTRA_FILES="$TEN_DIR" sassembly-run build/kosha_t1.elf auth-proxy-sign root "$1" "$2" 2>/dev/null | grep -E '^[A-Za-z0-9+/]{43}=$' | head -1; }
+    root_from() {   # <port> <address> <seq> <password>
+        local sig; sig=$(tsig "$2" "$3")
+        run_sec_pg "$TEN_DIR" "$1" "$TEST_DIR/ten.log" "$TEST_DIR/ten.err"
+        PGPASSWORD="$4" "$PG_BIN/psql" "host=127.0.0.1 port=$1 user=root dbname=kosha sslmode=disable options='-c client_ip=$2 -c proxy_seq=$3 -c proxy_sig=$sig'" -c "SELECT current_user;" 2>&1 || true
+        wait "$SEC_PID" || true
+    }
+    echo 1800000000 > "$TEN_DIR/.clock"
+    for i in 1 2 3 4 5; do root_from $((15620 + i)) 10.0.0.1 $i wrong-password >/dev/null; done
+    root_from 15626 10.0.0.1 6 'Tenant-Root-2' | grep -q "FATAL:  access denied"
+    root_from 15627 10.0.0.2 7 'Tenant-Root-2' | grep -q "root"
+    psess 15628 root 'Tenant-Root-2' -c "SELECT current_user;" | grep -q "root"
+    echo 1800000059 > "$TEN_DIR/.clock"
+    root_from 15629 10.0.0.1 8 'Tenant-Root-2' | grep -q "FATAL:  access denied"
+    echo 1800000060 > "$TEN_DIR/.clock"
+    root_from 15630 10.0.0.1 9 'Tenant-Root-2' | grep -q "root"
+    # the offline unlock also clears the per-address table
+    for i in 1 2 3 4 5; do root_from $((15630 + i)) 10.0.0.3 $((9 + i)) wrong-password >/dev/null; done
+    root_from 15636 10.0.0.3 15 'Tenant-Root-2' | grep -q "FATAL:  access denied"
+    YANTRA_STEPS=50000000 YANTRA_FILES="$TEN_DIR" sassembly-run build/kosha_t1.elf auth-unlock root 2>&1 | grep -q "भूमिकामोचनम् | 1"
+    root_from 15637 10.0.0.3 16 'Tenant-Root-2' | grep -q "root"
+    rm -f "$TEN_DIR/.clock"
+    echo "✓ Test 25: auth-weak, ALTER ROLE .. PASSWORD & per-address throttle for the last ADMIN verified!"
+
+    # Test 26: scripts/kosha-serve (entropy pool, clock, master key kept outside the data directory, audit anchor)
+    LCH_DIR="$TEST_DIR/sec_launch"
+    LCH_OUT="$TEST_DIR/launch_outside"
+    mkdir -p "$LCH_DIR" "$LCH_OUT"
+    YANTRA_STEPS=20000000 YANTRA_FILES="$LCH_DIR" sassembly-run build/kosha_t1.elf >/dev/null 2>&1
+    YANTRA_STEPS=50000000 YANTRA_FILES="$LCH_DIR" sassembly-run build/kosha_t1.elf tde-init "$(rand_secret)" >/dev/null 2>&1
+    [ -s "$LCH_DIR/kosha_master.pem" ]
+    YANTRA_STEPS=100000000 YANTRA_FILES="$LCH_DIR" sassembly-run build/kosha_t1.elf auth-init root 'Launch-Root-1' 64 2>&1 | grep -q "अधिकारप्रारम्भः | 1"
+    mv "$LCH_DIR/kosha_master.pem" "$LCH_OUT/master.pem"
+    launch() {   # <port> [extra kosha-serve args]; leaves LCH_PID
+        local port="$1"; shift
+        ./scripts/kosha-serve --data "$LCH_DIR" --port "$port" "$@" > "$TEST_DIR/launch.out" 2> "$TEST_DIR/launch.err" &
+        LCH_PID=$!
+        for _ in $(seq 1 150); do grep -q "socket: listening" "$TEST_DIR/launch.err" 2>/dev/null && break; kill -0 "$LCH_PID" 2>/dev/null || break; sleep 0.02; done
+        sleep 0.12
+    }
+    lch_psql() { PGPASSWORD='Launch-Root-1' "$PG_BIN/psql" "host=127.0.0.1 port=$1 user=root dbname=kosha sslmode=disable" -c "SELECT current_user;" 2>&1 || true; }
+    launch 15640 --key-file "$LCH_OUT/master.pem" --anchor "$LCH_OUT/audit.anchor"
+    [ -s "$LCH_DIR/.clock" ] && [ -s "$LCH_DIR/kosha_master.pem" ]
+    [ "$(wc -c < "$LCH_DIR/.entropy" | tr -d ' ')" -eq 64 ]
+    lch_psql 15640 | grep -q "root"
+    wait "$LCH_PID" || true
+    # after the run: no key and no clock left in the data directory, and one head recorded outside it
+    [ ! -e "$LCH_DIR/kosha_master.pem" ] && [ ! -e "$LCH_DIR/.clock" ]
+    [ "$(grep -cE '^[^ ]+ [0-9]+ [0-9a-f]{64}$' "$LCH_OUT/audit.anchor")" -eq 1 ]
+    cp "$LCH_DIR/कोषसुरक्षालेखः" "$TEST_DIR/launch_audit.old"
+    # the next start checks the log against that head, and records the new one afterwards
+    launch 15641 --key-file "$LCH_OUT/master.pem" --anchor "$LCH_OUT/audit.anchor"
+    lch_psql 15641 | grep -q "root"
+    wait "$LCH_PID" || true
+    grep -q "audit log matches the anchored head" "$TEST_DIR/launch.out"
+    [ "$(grep -cE '^[^ ]+ [0-9]+ [0-9a-f]{64}$' "$LCH_OUT/audit.anchor")" -eq 2 ]
+    # a rolled-back audit log (the older file put back) stops the launcher before it listens
+    cp "$TEST_DIR/launch_audit.old" "$LCH_DIR/कोषसुरक्षालेखः"
+    LCH_RC=0
+    ./scripts/kosha-serve --data "$LCH_DIR" --port 15642 --key-file "$LCH_OUT/master.pem" --anchor "$LCH_OUT/audit.anchor" > "$TEST_DIR/launch.out" 2> "$TEST_DIR/launch.err" || LCH_RC=$?
+    [ "$LCH_RC" -eq 3 ]
+    grep -q "ALERT: the audit log does NOT match" "$TEST_DIR/launch.err"
+    [ ! -e "$LCH_DIR/kosha_master.pem" ]
+    # a data directory whose key lives elsewhere does not start without it
+    LCH_RC=0
+    ./scripts/kosha-serve --data "$LCH_DIR" --port 15643 > "$TEST_DIR/launch.out" 2> "$TEST_DIR/launch.err" || LCH_RC=$?
+    [ "$LCH_RC" -eq 2 ]
+    grep -q "pass --key-file" "$TEST_DIR/launch.err"
+    echo "✓ Test 26: kosha-serve launcher (.entropy, .clock, external master key, audit anchoring & rollback alert) verified!"
+
+    # Release labels: everything that names the current release agrees with the file VERSION
+    KOSHA_VERSION="$(cat VERSION)"
+    grep -q "^# कोषDB (KoshaDB) v$KOSHA_VERSION " README.md
+    grep -q "^## \[v$KOSHA_VERSION\] " CHANGELOG.md
+    ! grep -n "KoshaDB) v[0-9]" Makefile scripts/* tests/*.sh
 fi
 
 echo ""
-echo "ALL 26 KOSHADB v0.9.3 SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"
+echo "ALL 29 KOSHADB v$(cat VERSION) SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"
