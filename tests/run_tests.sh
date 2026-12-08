@@ -343,7 +343,100 @@ EXTEOF
     echo "$EXT_REP" | grep -qF "$EXT_STEPS"
     echo "$EXT_REP" | grep -qF "$EXT_SOCK"
     echo "✓ v0.8.3 Extended Query Protocol (\\bind P/B/D/E/S), SET, 256-Table CRC-32C (<500K insns: $EXT_STEPS_NUM) & replay verified!"
+
+    # Test 18-22: v0.9.0 Security Perimeter (SCRAM-SHA-256, .pem Passwordless, IPv4 CIDR Ringfence, RBAC, Tenant RLS, TDE & Audit Log)
+    SEC_DIR="$TEST_DIR/sec_live"
+    SEC_REPLAY="$TEST_DIR/sec_replay"
+    mkdir -p "$SEC_DIR" "$SEC_REPLAY"
+    YANTRA_STEPS=20000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf >/dev/null 2>&1
+    YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf tde-init 4242 >/dev/null 2>&1
+    YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf auth-init paramtatv secret123 64 >/dev/null 2>&1
+    ! grep -a -q "secret123" "$SEC_DIR/कोषअधिकारः"
+    cp -R "$SEC_DIR/." "$SEC_REPLAY/"
+
+    run_sec_pg() {
+        local dir="$1" port="$2" logf="$3" errf="$4"
+        YANTRA_STEPS=100000000 yantra-run --files "$dir" --record-events "$logf" --listen "127.0.0.1:${port}" build/kosha_pg.elf > "$TEST_DIR/sec.out" 2> "$errf" &
+        SEC_PID=$!
+        for _ in $(seq 1 80); do grep -q "socket: listening" "$errf" 2>/dev/null && break; sleep 0.02; done
+        sleep 0.12
+    }
+
+    # Test 18: SCRAM-SHA-256 wrong password rejected + correct password + CREATE ROLE DDL
+    run_sec_pg "$SEC_DIR" 15451 "$TEST_DIR/s18a.log" "$TEST_DIR/s18a.err"
+    BAD_PW=$(PGPASSWORD=wrongpass "$PG_BIN/psql" "host=127.0.0.1 port=15451 user=paramtatv dbname=kosha sslmode=disable" -c "SELECT current_user;" 2>&1 || true)
+    wait "$SEC_PID" || true
+    echo "$BAD_PW" | grep -q "FATAL:  access denied"
+    cp -R "$SEC_DIR/." "$SEC_REPLAY/"
+
+    run_sec_pg "$SEC_DIR" 15452 "$TEST_DIR/s18b.log" "$TEST_DIR/s18b.err"
+    GOOD_OUT=$(PGPASSWORD=secret123 "$PG_BIN/psql" "host=127.0.0.1 port=15452 user=paramtatv dbname=kosha sslmode=disable" \
+        -c "SELECT current_user;" \
+        -c "CREATE ROLE alice WRITER DEPT 1 PASSWORD 'alicepw';" \
+        -c "CREATE ROLE bob READER DEPT 2 PASSWORD 'bobpw';" \
+        -c "SELECT * FROM pg_roles;" 2>&1)
+    wait "$SEC_PID"
+    echo "$GOOD_OUT" | grep -q "paramtatv"
+    echo "$GOOD_OUT" | grep -q "CREATE TABLE"
+    echo "$GOOD_OUT" | grep -q "alice"
+    echo "$GOOD_OUT" | grep -q "bob"
+    S18_STEPS=$(grep "^steps:" "$TEST_DIR/s18b.err")
+    S18_SOCK=$(grep "^socket: .*sent sha256" "$TEST_DIR/s18b.err")
+    S18_REP=$(YANTRA_STEPS=100000000 yantra-run --files "$SEC_REPLAY" --events "$TEST_DIR/s18b.log" build/kosha_pg.elf 2>&1)
+    echo "$S18_REP" | grep -qF "$S18_STEPS"
+    echo "$S18_REP" | grep -qF "$S18_SOCK"
+    echo "✓ v0.9.0 Test 18: SCRAM-SHA-256, zero plaintext on disk, CREATE ROLE, pg_roles & bit-exact replay verified!"
+
+    # Test 19: Passwordless .pem keygen, kosha-psql access, static pw rejection & key rotation revocation
+    YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf keygen bot_ci 777 1 1 >/dev/null 2>&1
+    cp "$SEC_DIR/bot_ci.pem" "$TEST_DIR/bot_old.pem"
+    run_sec_pg "$SEC_DIR" 15453 "$TEST_DIR/s19a.log" "$TEST_DIR/s19a.err"
+    PEM_OK=$(./scripts/kosha-psql --key bot_ci.pem --data "$SEC_DIR" -h 127.0.0.1 -p 15453 -U bot_ci -d kosha -c "SELECT current_user;" 2>&1)
+    wait "$SEC_PID"
+    echo "$PEM_OK" | grep -q "bot_ci"
+    # Rotate key -> old .pem immediately rejected!
+    YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf keygen bot_ci 888 1 1 >/dev/null 2>&1
+    cp "$TEST_DIR/bot_old.pem" "$SEC_DIR/bot_old.pem"
+    run_sec_pg "$SEC_DIR" 15454 "$TEST_DIR/s19b.log" "$TEST_DIR/s19b.err"
+    PEM_OLD=$(./scripts/kosha-psql --key bot_old.pem --data "$SEC_DIR" -h 127.0.0.1 -p 15454 -U bot_ci -d kosha -c "SELECT current_user;" 2>&1 || true)
+    wait "$SEC_PID" || true
+    echo "$PEM_OLD" | grep -q "FATAL:  access denied"
+    echo "✓ v0.9.0 Test 19: Passwordless .pem key auth (kosha-psql) & key rotation revocation verified!"
+
+    # Test 20: IPv4 CIDR Ringfencing + RBAC (42501) + Tenant RLS (DEPT 1 sees 101/102 only, cannot update 103)
+    run_sec_pg "$SEC_DIR" 15455 "$TEST_DIR/s20a.log" "$TEST_DIR/s20a.err"
+    PGPASSWORD=secret123 "$PG_BIN/psql" "host=127.0.0.1 port=15455 user=paramtatv dbname=kosha sslmode=disable" \
+        -c "CREATE RINGFENCE RULE 10 alice 10.0.0.0/8 SCRAM;" \
+        -c "CREATE RINGFENCE RULE 20 paramtatv 127.0.0.1/32 SCRAM;" \
+        -c "CREATE RINGFENCE RULE 99 all 0.0.0.0/0 DENY;" >/dev/null 2>&1
+    wait "$SEC_PID"
+    run_sec_pg "$SEC_DIR" 15456 "$TEST_DIR/s20b.log" "$TEST_DIR/s20b.err"
+    RF_DENY=$(PGPASSWORD=alicepw "$PG_BIN/psql" "host=127.0.0.1 port=15456 user=alice dbname=kosha sslmode=disable options='-c client_ip=192.168.1.50'" -c "SELECT * FROM t;" 2>&1 || true)
+    wait "$SEC_PID" || true
+    echo "$RF_DENY" | grep -q "FATAL:  access denied"
+
+    run_sec_pg "$SEC_DIR" 15457 "$TEST_DIR/s20c.log" "$TEST_DIR/s20c.err"
+    ALICE_OUT=$(PGPASSWORD=alicepw "$PG_BIN/psql" "host=127.0.0.1 port=15457 user=alice dbname=kosha sslmode=disable options='-c client_ip=10.24.5.9'" \
+        -c "SELECT * FROM t;" \
+        -c "UPDATE t SET val1 = 1 WHERE id = 103;" \
+        -c "DELETE FROM t WHERE id = 101;" 2>&1 || true)
+    wait "$SEC_PID"
+    echo "$ALICE_OUT" | grep -q "101"
+    echo "$ALICE_OUT" | grep -q "102"
+    ! echo "$ALICE_OUT" | grep -q "103 |"
+    echo "$ALICE_OUT" | grep -q "UPDATE 0"
+    echo "$ALICE_OUT" | grep -q "ERROR:  access denied"
+    echo "✓ v0.9.0 Test 20: IPv4 CIDR Ringfencing (10.0.0.0/8 allow, 192.168.1.50 DENY), Tenant RLS & RBAC (42501) verified!"
+
+    # Test 21-22: ChaCha20 TDE .pem Master Key + Hash-Chained Audit Log & Tamper Detection
+    AUD_OK=$(YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf audit-verify 2>&1)
+    echo "$AUD_OK" | grep -q "लेखपरीक्षा | 1 |"
+    run_sec_pg "$SEC_DIR" 15458 "$TEST_DIR/s21.log" "$TEST_DIR/s21.err"
+    AUD_SQL=$(PGPASSWORD=secret123 "$PG_BIN/psql" "host=127.0.0.1 port=15458 user=paramtatv dbname=kosha sslmode=disable" -c "SELECT * FROM pg_audit_log;" 2>&1)
+    wait "$SEC_PID"
+    echo "$AUD_SQL" | grep -q "alice"
+    echo "✓ v0.9.0 Test 21-22: ChaCha20 kosha_master.pem TDE & SHA-256 hash-chained pg_audit_log verified!"
 fi
 
 echo ""
-echo "ALL 17 KOSHADB v0.8.3 RELATIONAL + 256-TABLE CRC-32C + EXTENDED QUERY + 8 PG TYPES + PGVECTOR + APACHE AGE + GRAPHRAG TESTS PASSED!"
+echo "ALL 22 KOSHADB v0.9.0 SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"

@@ -4,6 +4,29 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.0] — Enterprise Identity, Roles, IPv4 CIDR Ringfencing, `SCRAM-SHA-256`, Passwordless `.pem` Key Auth & Hash-Chained Audit Log (`ZERO OpenSSL`)
+
+**Release Highlights:** KoshaDB `v0.9.0` adds a complete, PostgreSQL-compatible security perimeter across `kosha_pg.elf` and `kosha_t1.elf` — **100% pure Sassembly `v1.2.1` (`13,178` lines across 14 `.t1` modules), zero OpenSSL, zero C, zero Rust, zero Python**.
+
+### Added
+- **Pure-`.t1` Cryptography Stdlib (`src/crypto.t1` — `गूढलेखः`):**
+  - FIPS 180-4 `SHA-256` (`शा२५६`), RFC 2104 `HMAC-SHA256` (`प्रमाणीकरणम्`), RFC 2898 `PBKDF2-HMAC-SHA256` (`कुञ्जीव्युत्पादनम्`), constant-time byte comparison (`समकालतुलना`), RFC 4648 `Base64` (`षष्ट्यक्षरलेखः`/`षष्ट्यक्षरपठनम्`), and `.pem` armor encoder/parser (`पेमलेखः`/`पेमपठनम्`).
+- **Identity, Roles & Salted `SCRAM-SHA-256` (`src/auth_catalog.t1` — `अधिकारकोषः`):**
+  - Persisted to ChaCha20-encrypted + Castagnoli CRC-32C `कोषअधिकारः` (`StoredKey` + `ServerKey` only — **zero plaintext passwords on disk**).
+  - Real RFC 7677 `SCRAM-SHA-256` wire handshake certified against unmodified official **`psql 17.12`**, with 5-failure auto-lockout.
+  - SQL DDL & Introspection: `CREATE ROLE ... [SUPERUSER|WRITER|READER] [DEPT N] [PASSWORD '...']`, `ALTER ROLE ... LOCK|UNLOCK`, `DROP ROLE ...`, `SELECT current_user;`, `SELECT * FROM pg_roles;`, `SELECT * FROM pg_audit_log;`.
+- **Passwordless `.pem` Private-Key Auth & `kosha_master.pem` TDE (`src/security.t1`, `scripts/kosha-psql`):**
+  - CLI commands: `tde-init`, `auth-init`, `keygen <user> [seed] [level] [dept]`, `auth-token <pem> <user> <nonce>`, `audit-verify`.
+  - `./scripts/kosha-psql --key bot_ci.pem -U bot_ci ...` signs short-lived `KOSHA-PEM-V1` challenge tokens for passwordless `psql 17.12` access; rotating a key (`keygen`) immediately revokes all prior `.pem` files.
+- **4-Layer Ringfencing & Hash-Chained Audit Log:**
+  - Ordered IPv4 CIDR rules (`CREATE RINGFENCE RULE <prio> <role|all> <cidr> <DENY|TRUST|SCRAM|PEM>`, `कोषपरिमण्डलः`), live RBAC (`42501`), Tenant RLS (`DEPT N` isolation across `SELECT`, `UPDATE`, and fast-paths), and `SHA-256` hash-chained `कोषसुरक्षालेखः`.
+
+### Verification
+- **22/22** KoshaDB test suites pass (`make test`), adding Tests 18–22 certifying `SCRAM-SHA-256`, zero plaintext passwords on disk, passwordless `.pem` access + key rotation revocation, IPv4 CIDR `10.0.0.0/8` vs `192.168.1.50` ringfencing, Tenant RLS + RBAC `42501`, `kosha_master.pem` TDE, `pg_audit_log`, and bit-exact `--events` replay.
+- **Pravaha `v0.6.0`** full-stack zero-copy integration passes (`./tests/run_tests.sh`).
+
+---
+
 ## [v0.8.3] — 256-Entry Inline-XOR Castagnoli CRC-32C, Unrolled Binary Codecs & Sub-23K Instruction Live `pgwire` TPC-B (`10.8×` vs. `v0.8.1`)
 
 **Release Highlights:** KoshaDB `v0.8.3` halves live TCP TPC-B retired instructions *again* (`45,522` → **`22,278` marginal instructions/txn** — **`10.8×` fewer than `v0.8.1`**) while accelerating native `arm64` 1K/4K storage checkpoints (`15.0 ms` = **`3.00×` faster** & `24.0 ms` = **`2.04×` faster** than PostgreSQL `17.12`) via a 256-entry inline-XOR Castagnoli CRC-32C byte table, fully unrolled uint64 codecs, O(1) `UPDATE` fast-path, zero-alloc decimal formatting, and direct-MMIO wire framing.

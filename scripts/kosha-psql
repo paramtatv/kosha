@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# कोषDB (KoshaDB) v0.9.0 Passwordless .pem Access Helper for Official psql 17.12
+# Usage: ./scripts/kosha-psql --key <user.pem> [--data <dir>] -U <user> [psql args...]
+
+KEY_FILE=""
+DATA_DIR="${YANTRA_FILES:-data}"
+USER_NAME=""
+PSQL_ARGS=()
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --key)
+            KEY_FILE="$2"
+            shift 2
+            ;;
+        --data)
+            DATA_DIR="$2"
+            shift 2
+            ;;
+        -U|--username)
+            USER_NAME="$2"
+            PSQL_ARGS+=("$1" "$2")
+            shift 2
+            ;;
+        *)
+            PSQL_ARGS+=("$1")
+            shift
+            ;;
+    esac
+done
+
+PSQL_BIN="${PSQL_BIN:-/opt/homebrew/opt/postgresql@17/bin/psql}"
+if [[ ! -x "$PSQL_BIN" ]]; then
+    PSQL_BIN="$(command -v psql)"
+fi
+
+if [[ -n "$KEY_FILE" ]]; then
+    if [[ -z "$USER_NAME" ]]; then
+        echo "Error: -U <username> is required with --key" >&2
+        exit 1
+    fi
+    SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+    NONCE="$(date +%s)$$"
+    TOK="$(YANTRA_STEPS=50000000 YANTRA_FILES="$DATA_DIR" sassembly-run "$SCRIPT_DIR/build/kosha_t1.elf" auth-token "$KEY_FILE" "$USER_NAME" "$NONCE" | awk '/^KOSHA-PEM-V1:/{print; exit}')"
+    if [[ -z "$TOK" ]]; then
+        echo "Error: failed to sign passwordless token from $KEY_FILE" >&2
+        exit 1
+    fi
+    export PGPASSWORD="$TOK"
+fi
+
+exec "$PSQL_BIN" "${PSQL_ARGS[@]}"
