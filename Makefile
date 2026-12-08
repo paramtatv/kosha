@@ -1,65 +1,65 @@
-# कोषDB (KoshaDB) v0.2 — 100% Sanskrit-Native Makefile (Sassembly v1.2.1 .t1 + T0 .sas)
-# Zero Python! Uses native `sassembly-build` + `sassembly-run` (arm64 Mach-O, no emulator!)
+# कोषDB (KoshaDB) v0.3 — 100% Pure Sassembly v1.2.1 (.t1) Multi-Page + CRC-32C WAL + ARIES + B-Tree
+# Zero Python, Zero C, Zero Rust runtime, Zero Emulator
 
-SAS_BUILD  ?= sassembly-build
-SAS_RUN    ?= sassembly-run
-SADHANA    ?= sadhana
-YANTRA     ?= yantra-run
-DATA_DIR   ?= data
-QUERY_FILE ?= examples/company_payroll.ssql
+T1_SRCS  := src/crc32c.t1 src/kosha.t1
+T1_ELF   := build/kosha_t1.elf
+DATA_DIR := data
 
-BUILD_DIR  := build
-T1_ELF     := $(BUILD_DIR)/kosha_t1.elf
-T0_SAS     := $(BUILD_DIR)/kosha_db_full.sas
-T0_ELF     := $(BUILD_DIR)/kosha_db.elf
-QUERY_SAS  := $(BUILD_DIR)/query_buf.sas
+# Legacy T0 (.sas) modules (still supported via make build-t0 / run-t0 / query)
+T0_SRCS  := src/main.sas src/io.sas src/wal.sas src/mvcc.sas src/parser.sas src/data_layout.sas
+T0_FULL  := build/kosha_db_full.sas
+T0_ELF   := build/kosha_db.elf
 
-.PHONY: all build run reset test bench build-t0 run-t0 test-t0 clean
+.PHONY: all build run cli reset test bench build-t0 run-t0 query clean
 
 all: build
 
-# --- Primary Native Sassembly v1.2.1 (.t1) Target (Apple Silicon / x86_64 Native, Real SSD Persistence) ---
-build:
-	@mkdir -p $(BUILD_DIR)
-	@$(SAS_BUILD) -o $(T1_ELF) src/kosha.t1
+build: $(T1_ELF)
 
-run: build
+$(T1_ELF): $(T1_SRCS)
+	@mkdir -p build
+	sassembly-build --entry कोषः मुख्यम् -o $(T1_ELF) $(T1_SRCS)
+
+run: $(T1_ELF)
 	@mkdir -p $(DATA_DIR)
-	@YANTRA_FILES=$(CURDIR)/$(DATA_DIR) $(SAS_RUN) $(T1_ELF)
+	YANTRA_FILES=$(PWD)/$(DATA_DIR) sassembly-run $(T1_ELF)
+
+cli: $(T1_ELF)
+	@mkdir -p $(DATA_DIR)
+	YANTRA_FILES=$(PWD)/$(DATA_DIR) sassembly-run $(T1_ELF) $(ARGS)
 
 reset:
-	@rm -rf $(DATA_DIR)
+	rm -rf $(DATA_DIR)
 
-test: build
-	@sh tests/run_tests.sh
+test: $(T1_ELF)
+	./tests/run_tests.sh
 
-bench: build
-	@sh tests/bench.sh
+bench: $(T1_ELF)
+	./tests/bench.sh
 
-# --- T0 Bare-Metal RV64I Assembly (.sas) Target (with Native SSQL Parser) ---
-$(QUERY_SAS): $(QUERY_FILE)
-	@mkdir -p $(BUILD_DIR)
-	@printf 'पृच्छापत्रम्ॱॱ\n' > $(QUERY_SAS)
-	@od -An -tu1 -v $(QUERY_FILE) | tr -s ' \n' '\n' | awk ' \
-	  BEGIN { split("० १ २ ३ ४ ५ ६ ७ ८ ९", d, " "); n=0; line="" } \
-	  /^[0-9]+$$/ { \
-	    s = $$1; out = ""; \
-	    for (i=1; i<=length(s); i++) out = out d[substr(s,i,1)+1]; \
-	    line = (n==0 ? out : line " " out); n++; \
-	    if (n==24) { print "॥ अष्टकाः " line " ॥"; n=0; line="" } \
-	  } \
-	  END { \
-	    if (n>0) print "॥ अष्टकाः " line " ० ॥"; \
-	    else print "॥ अष्टकाः ० ॥"; \
-	  }' >> $(QUERY_SAS)
+# Legacy T0 (.sas) targets using sadhana + yantra-run
+build-t0: $(T0_ELF)
 
-build-t0: $(QUERY_SAS)
-	@mkdir -p $(BUILD_DIR)
-	@cat src/main.sas src/io.sas src/wal.sas src/mvcc.sas src/parser.sas src/data_layout.sas $(QUERY_SAS) > $(T0_SAS)
-	@$(SADHANA) $(T0_SAS) $(T0_ELF)
+$(T0_ELF): $(T0_SRCS)
+	@mkdir -p build
+	cat $(T0_SRCS) > $(T0_FULL)
+	sadhana $(T0_FULL) -o $(T0_ELF)
 
-run-t0: build-t0
-	@$(YANTRA) $(T0_ELF)
+run-t0: $(T0_ELF)
+	yantra-run $(T0_ELF)
+
+query:
+	@if [ -z "$(FILE)" ]; then echo "Usage: make query FILE=examples/company_payroll.ssql"; exit 1; fi
+	@mkdir -p build
+	@printf 'पृच्छापाठः:\n' > build/query_buf.sas
+	@od -An -tx1 -v "$(FILE)" | tr -s ' \n' '\n' | sed '/^$$/d; s/^/    ॥ अष्टकाः 0x/; s/$$/ ॥/' >> build/query_buf.sas
+	@printf '    ॥ अष्टकाः 0x00 ॥\n' >> build/query_buf.sas
+	@sed '/^पृच्छापाठः:$$/,$$d' src/data_layout.sas > build/data_layout_custom.sas
+	@cat build/query_buf.sas >> build/data_layout_custom.sas
+	@cat src/main.sas src/io.sas src/wal.sas src/mvcc.sas src/parser.sas build/data_layout_custom.sas > build/kosha_query.sas
+	@sadhana build/kosha_query.sas -o build/kosha_query.elf
+	@yantra-run build/kosha_query.elf
+	@rm -f build/query_buf.sas build/data_layout_custom.sas build/kosha_query.sas build/kosha_query.elf
 
 clean:
-	@rm -rf $(DATA_DIR) $(QUERY_SAS) $(T1_ELF) $(T0_SAS) $(T0_ELF)
+	rm -rf $(DATA_DIR) build/query_buf.sas build/data_layout_custom.sas build/kosha_query.sas build/kosha_query.elf

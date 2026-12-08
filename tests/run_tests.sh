@@ -1,40 +1,55 @@
-#!/bin/sh
-# कोषDB (KoshaDB) v0.2 — Native Sassembly v1.2.1 (.t1) Verification Suite (ZERO Python!)
-set -e
+#!/usr/bin/env bash
+set -euo pipefail
 
-ELF="build/kosha_t1.elf"
-TDIR="/tmp/kosha_v02_test_$$"
-trap 'rm -rf "$TDIR"' EXIT
-mkdir -p "$TDIR"
+cd "$(dirname "$0")/.."
 
-# 1. Verify genuine ELF64 built by native Stage 1
-MAGIC=$(od -An -tx1 -N4 "$ELF" | tr -d ' \n')
+# 1. Verify ELF64 magic from native Stage 1
+MAGIC=$(xxd -p -l 4 build/kosha_t1.elf)
 if [ "$MAGIC" != "7f454c46" ]; then
-  echo "FAIL: expected ELF64 magic 7f454c46, got $MAGIC" >&2
-  exit 1
+    echo "FAIL: build/kosha_t1.elf is not ELF64 ($MAGIC)"
+    exit 1
 fi
-echo "✓ Native Stage 1 ELF64 header verified ($MAGIC)"
+echo "✓ Native Stage 1 multi-module ELF64 header verified (7f454c46)"
 
-# 2. Run 1: Fresh DB -> 4 ACID MVCC tx + VACUUM -> Persist to real SSD file (कोषदत्तम्)
-OUT1=$(YANTRA_FILES="$TDIR" sassembly-run "$ELF" 2>&1)
-echo "$OUT1" | grep -q "halt: Finisher { value: 21845, status: Some(0) }"
-echo "$OUT1" | grep -q "101 | 25000 | 1 | 1"
-echo "$OUT1" | grep -q "102 | 26500 | 1 | 2"
-echo "$OUT1" | grep -q "पङ्क्तिगणः: 3 | योगफलम्: 75500"
-echo "$OUT1" | grep -q "शोधनम्: 3"
-echo "$OUT1" | grep -q "अग्रलेखक्रमः: 18 | कुलपङ्क्तयः: 3 | लेनदेन: 4"
-echo "$OUT1" | grep -q "पत्ररक्षितम्: 192"
-[ -f "$TDIR/कोषदत्तम्" ]
-echo "✓ Run 1 (native arm64): 4 MVCC tx, O(1) rollback, VACUUM & 192B SSD write verified"
+TEST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kosha_v03_test.XXXXXX")
+trap 'rm -rf "$TEST_DIR"' EXIT
 
-# 3. Run 2: Brand-new cold OS process -> Reloads कोषदत्तम् from SSD & commits TX 5!
-OUT2=$(YANTRA_FILES="$TDIR" sassembly-run "$ELF" 2>&1)
-echo "$OUT2" | grep -q "पत्रपुनर्प्राप्तम्"
-echo "$OUT2" | grep -q "105 | 31000 | 1 | 5"
-echo "$OUT2" | grep -q "पङ्क्तिगणः: 4 | योगफलम्: 106500"
-echo "$OUT2" | grep -q "अग्रलेखक्रमः: 21 | कुलपङ्क्तयः: 4 | लेनदेन: 5"
-echo "$OUT2" | grep -q "पत्ररक्षितम्: 240"
-echo "✓ Run 2 (cold OS process): SSD reload + TX 5 commit (106500) + 240B persist verified"
+# 2. Run 1: Fresh multi-page DB (4 MVCC tx, O(1) rollback, VACUUM, B-Tree, CRC-32C checkpoint)
+OUT1=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf 2>&1)
+echo "$OUT1" | grep -q "शोधनम् 3"
+echo "$OUT1" | grep -q "पङ्क्तिगणः 3 | योगफलम् 75500"
+echo "$OUT1" | grep -q "वृक्षप्राप्तम् 102 | पृष्ठम् 2 | मानम् 26500"
+echo "$OUT1" | grep -q "लिखितपृष्ठानि 4"
+[ -s "$TEST_DIR/कोषसूची" ] && [ -s "$TEST_DIR/कोषपृष्ठम्०" ] && [ -s "$TEST_DIR/कोषपृष्ठम्१" ] && [ -s "$TEST_DIR/कोषपृष्ठम्२" ] && [ -s "$TEST_DIR/कोषपृष्ठम्३" ]
+echo "✓ Run 1 (native arm64): 4 MVCC tx, VACUUM, B-Tree lookup & 4-page CRC-32C flush verified"
+
+# 3. Run 2: Cold OS process reload + TX 5 commit
+OUT2=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf 2>&1)
+echo "$OUT2" | grep -q "बहुपृष्ठपुनर्प्राप्तम्"
+echo "$OUT2" | grep -q "पङ्क्तिगणः 4 | योगफलम् 106500"
+echo "$OUT2" | grep -q "वृक्षप्राप्तम् 105 | पृष्ठम् 1 | मानम् 31000"
+echo "✓ Run 2 (cold OS process): 4-page CRC-32C reload + TX 5 (106500) verified"
+
+# 4. Native CLI insert + selective dirty-page flush + B-Tree O(log N) find
+OUT3=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf insert 300 50000 7 2>&1)
+echo "$OUT3" | grep -q "निवेशःसफलः 300"
+echo "$OUT3" | grep -q "लिखितपृष्ठानि1"
+OUT4=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf find 300 2>&1)
+echo "$OUT4" | grep -q "वृक्षप्राप्तम् 300 | पृष्ठम् 0 | मानम् 50000"
+echo "✓ Native CLI (SASARGV): insert (1 dirty page flushed) & B-Tree O(log N) find verified"
+
+# 5. Fault-injection crash-sim + 3-pass ARIES Recovery (Analysis/CRC-32C -> Redo -> Undo)
+OUT5=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf crash-sim 2>&1)
+echo "$OUT5" | grep -q "दुर्घटनाप्रयोगः"
+OUT6=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf recover 2>&1)
+echo "$OUT6" | grep -q "पुनर्प्राप्तिः | पुनःकृतम् 1 | प्रत्यावर्तितम् 1 | दोषखण्डाः 1"
+echo "$OUT6" | grep -q "पङ्क्तिः 201 | 99000 | 5"
+echo "$OUT6" | grep -q "पङ्क्तिगणः 6 | योगफलम् 255500"
+if echo "$OUT6" | grep -q "पङ्क्तिः 202"; then
+    echo "FAIL: Uncommitted TX (id=202) leaked after ARIES recovery!"
+    exit 1
+fi
+echo "✓ Fault-injection ARIES recovery: Redo(1 committed=201), Undo(1 uncommitted=202), Torn-Tail CRC-32C(1) verified"
 
 echo ""
-echo "ALL KOSHADB v0.2 NATIVE (.t1) TESTS PASSED!"
+echo "ALL KOSHADB v0.3 NATIVE (.t1) TESTS PASSED!"
