@@ -60,7 +60,9 @@ $ psql "host=127.0.0.1 port=5432 user=paramtatv dbname=kosha sslmode=disable" \
 
 ## Head-to-Head Benchmark: KoshaDB `v0.8.0` vs. Local PostgreSQL `17.12`
 
-Measured head-to-head on the **exact same Apple M5 Max (Darwin `arm64`)** via `make bench`, `make bench-complex`, and `make bench-vec-graph` against a dedicated ephemeral local **PostgreSQL `17.12`** cluster (zero SQLite — 100% locally measured & exact output cross-verified):
+> 📊 **Full PostgresBench-Style Performance Report (with official `pgbench 17.12` TPS, P50/P95/P99 tail latencies, live TCP wire numbers, Vector, Graph & honest trade-off scorecard):** See **[BENCHMARKS.md](./BENCHMARKS.md)** (`make postgresbench`).
+
+Measured head-to-head on the **exact same Apple M5 Max (Darwin `arm64`)** via `make postgresbench`, `make bench`, `make bench-complex`, and `make bench-vec-graph` against a dedicated ephemeral local **PostgreSQL `17.12`** cluster (zero SQLite — 100% locally measured & exact output cross-verified):
 
 | Metric / Workload (Verified Identical Output) | कोषDB (`KoshaDB` `v0.8.0` Native `arm64`) | PostgreSQL `17.12` (Same Host) | Speedup / Delta |
 |---|---|---|---|

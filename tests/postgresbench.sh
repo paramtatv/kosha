@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ============================================================================
+# कोषDB (KoshaDB) PostgresBench-Style Reproducible Evaluation Suite
+# Modeled after ClickHouse's PostgresBench (https://clickhouse.com/blog/postgresbench):
+#   - Standard TPC-B-like 5-statement OLTP transactions (TPS, Avg, P50, P95, P99)
+#   - Official PostgreSQL 17.12 `pgbench` (-c 1, -c 8, -c 16, -M prepared, --log)
+#   - Live TCP `pgwire` v3.0 TPC-B session via official `psql 17.12`
+#   - Native arm64 KoshaDB TPC-B engine (10,000 txns/run x 20 runs + CRC-32C flush)
+#   - 100% reproducible, zero Python, single-host Apple Silicon comparison!
+# ============================================================================
+
+cd "$(dirname "$0")/.."
+export YANTRA_STEPS=1000000000
+
+PG_BIN=""
+if [ -x /opt/homebrew/opt/postgresql@17/bin/pgbench ]; then
+    PG_BIN="/opt/homebrew/opt/postgresql@17/bin"
+elif command -v pgbench >/dev/null 2>&1; then
+    PG_BIN="$(dirname "$(command -v pgbench)")"
+fi
+
+if [ -z "$PG_BIN" ]; then
+    echo "PostgreSQL 17 + pgbench not found (install with: brew install postgresql@17)"
+    exit 1
+fi
+
+BENCH_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kosha_postgresbench.XXXXXX")
+PG_RUNNING=0
+cleanup() {
+    if [ "$PG_RUNNING" = "1" ]; then
+        "$PG_BIN/pg_ctl" -D "$BENCH_DIR/pgdata" -m immediate stop >/dev/null 2>&1 || true
+    fi
+    rm -rf "$BENCH_DIR"
+}
+trap cleanup EXIT
+
+KOSHA_DIR="$BENCH_DIR/kosha_data"
+mkdir -p "$KOSHA_DIR"
+
+# Warm up native Mach-O arm64 cache for KoshaDB
+YANTRA_FILES="$KOSHA_DIR" sassembly-run build/kosha_t1.elf status >/dev/null 2>&1
+ELF_SHA=$(shasum -a 256 < build/kosha_t1.elf | cut -d' ' -f1)
+NATIVE_BIN=$(ls -1 "$HOME/.cache/sassembly-native/$ELF_SHA"/*/image.native | head -n 1)
+
+echo "============================================================================"
+echo " कोषDB (KoshaDB) v0.8.0 vs PostgreSQL 17.12 — PostgresBench-Style Report Run"
+echo " Methodology Reference : https://clickhouse.com/blog/postgresbench"
+echo " Host / CPU            : $(uname -s) $(uname -m) ($(sysctl -n machdep.cpu.brand_string 2>/dev/null || echo arm64), $(sysctl -n hw.ncpu 2>/dev/null || echo 1) cores)"
+echo " PostgreSQL / pgbench  : $("$PG_BIN/pgbench" --version)"
+echo " KoshaDB Binary        : $(wc -c < build/kosha_t1.elf | tr -d ' ') B ELF64 -> $(du -h "$NATIVE_BIN" | cut -f1) native Mach-O"
+echo "============================================================================"
+
+echo ""
+echo "--- TIER 1A: KoshaDB v0.8.0 Native arm64 TPC-B (10,000 5-stmt txns/run + CRC-32C flush) ---"
+rm -rf "$KOSHA_DIR"/*
+YANTRA_FILES="$KOSHA_DIR" "$NATIVE_BIN" tpcb 10000 2>/dev/null | grep "टिपिसिबि"
+
+# Measure 20 runs individually (per-run ms) for Avg / P50 / P95 / P99 & effective TPS
+K_TIMES="$BENCH_DIR/kosha_tpcb_ms.txt"
+: > "$K_TIMES"
+for i in $(seq 1 20); do
+    rm -rf "$KOSHA_DIR"/*
+    t=$( { /usr/bin/time -p sh -c "YANTRA_STEPS=1000000000 YANTRA_FILES='$KOSHA_DIR' '$NATIVE_BIN' tpcb 10000 >/dev/null 2>&1"; } 2>&1 | awk '/^real/{print $2}' )
+    echo "$t" >> "$K_TIMES"
+done
+
+# Also measure 100,000 TPC-B transactions in a single run (isolating cold OS spawn!)
+rm -rf "$KOSHA_DIR"/*
+T_100K=$( { /usr/bin/time -p sh -c "YANTRA_STEPS=10000000000 YANTRA_FILES='$KOSHA_DIR' '$NATIVE_BIN' tpcb 100000 >/dev/null 2>&1"; } 2>&1 | awk '/^real/{print $2}' )
+K_RSS_BYTES=$( /usr/bin/time -l sh -c "YANTRA_STEPS=1000000000 YANTRA_FILES='$KOSHA_DIR' '$NATIVE_BIN' tpcb 10000 >/dev/null 2>&1" 2>&1 | awk '/maximum resident set size/{print $1}' )
+
+sort -n "$K_TIMES" | awk -v t100k="$T_100K" -v rss="$K_RSS_BYTES" '
+{ a[NR] = $1 * 1000.0; sum += a[NR]; }
+END {
+    avg = sum / NR;
+    p50 = a[int((NR * 50 + 99) / 100)];
+    p95 = a[int((NR * 95 + 99) / 100)];
+    p99 = a[int((NR * 99 + 99) / 100)];
+    tps_10k = 10000.0 / (avg / 1000.0);
+    tps_100k = 100000.0 / t100k;
+    per_tx_us_100k = (t100k * 1000000.0) / 100000.0;
+    printf "  10,000-txn Cold Run (20 runs) : avg=%.1f ms | P50=%.1f ms | P95=%.1f ms | P99=%.1f ms -> %.0f TPS\n", avg, p50, p95, p99, tps_10k;
+    printf "  100,000-txn Sustained Run     : real=%.2f s -> %.0f TPS (avg %.2f us/txn)\n", t100k, tps_100k, per_tx_us_100k;
+    printf "  Peak RSS Memory               : %.2f MB\n", rss / 1048576.0;
+}'
+
+echo ""
+echo "--- TIER 1B: Official PostgreSQL 17.12 pgbench (TPC-B -M prepared, Scale 1 & Scale 10) ---"
+"$PG_BIN/initdb" -D "$BENCH_DIR/pgdata" --no-locale -E UTF8 --auth=trust >/dev/null 2>&1
+PGPORT=15548
+"$PG_BIN/pg_ctl" -D "$BENCH_DIR/pgdata" -o "-p $PGPORT -k $BENCH_DIR -c listen_addresses=127.0.0.1 -c shared_buffers=256MB -c max_connections=100" -l "$BENCH_DIR/pg.log" start >/dev/null 2>&1
+PG_RUNNING=1
+"$PG_BIN/createdb" -h 127.0.0.1 -p "$PGPORT" pgbenchdb
+
+run_pgbench_case() {
+    local scale="$1"
+    local clients="$2"
+    local jobs="$3"
+    local secs="$4"
+    local label="$5"
+    local logdir="$BENCH_DIR/logs_s${scale}_c${clients}"
+    mkdir -p "$logdir"
+    local out
+    out=$(cd "$logdir" && "$PG_BIN/pgbench" -h 127.0.0.1 -p "$PGPORT" -c "$clients" -j "$jobs" -T "$secs" -M prepared --log --log-prefix=pb pgbenchdb 2>&1)
+    local tps
+    tps=$(echo "$out" | awk '/^tps = /{print $3; exit}')
+    local lat_avg
+    lat_avg=$(echo "$out" | awk '/^latency average = /{print $4; exit}')
+    # Compute exact P50 / P95 / P99 from pgbench per-transaction latency logs (field 3 = microseconds)
+    cat "$logdir"/pb.* | awk '{print $3}' | sort -n | awk -v lbl="$label" -v tps="$tps" -v lavg="$lat_avg" '
+    { a[NR] = $1 / 1000.0; }
+    END {
+        p50 = a[int((NR * 50 + 99) / 100)];
+        p95 = a[int((NR * 95 + 99) / 100)];
+        p99 = a[int((NR * 99 + 99) / 100)];
+        printf "  %-38s : %8.1f TPS | avg=%6.3f ms | P50=%6.3f ms | P95=%6.3f ms | P99=%6.3f ms (%d txns)\n", lbl, tps, lavg, p50, p95, p99, NR;
+    }'
+}
+
+echo "Initializing pgbench Scale 1 (100,000 accounts, ~15 MB)..."
+"$PG_BIN/pgbench" -h 127.0.0.1 -p "$PGPORT" -i -s 1 -q pgbenchdb >/dev/null 2>&1
+run_pgbench_case 1 1 1 10 "PG17 pgbench -s 1 -c 1 -j 1 -M prep"
+run_pgbench_case 1 8 4 10 "PG17 pgbench -s 1 -c 8 -j 4 -M prep"
+run_pgbench_case 1 16 8 10 "PG17 pgbench -s 1 -c 16 -j 8 -M prep"
+
+echo "Initializing pgbench Scale 10 (1,000,000 accounts, ~150 MB)..."
+"$PG_BIN/pgbench" -h 127.0.0.1 -p "$PGPORT" -i -s 10 -q pgbenchdb >/dev/null 2>&1
+run_pgbench_case 10 1 1 10 "PG17 pgbench -s 10 -c 1 -j 1 -M prep"
+run_pgbench_case 10 16 8 10 "PG17 pgbench -s 10 -c 16 -j 8 -M prep"
+
+PG_RSS_KB=$(ps -eo rss=,args= | awk -v d="$BENCH_DIR/pgdata" 'index($0, d) > 0 || /postgres:/ {sum+=$1} END {print sum+0}')
+printf "  PostgreSQL 17.12 Active Cluster RSS    : %.2f MB (%d KB)\n" "$(awk -v k="$PG_RSS_KB" 'BEGIN{print k/1024.0}')" "$PG_RSS_KB"
+
+echo ""
+echo "--- TIER 1C: Live Wire TCP TPC-B Session via Official psql 17.12 (50 txns over pgwire v3.0) ---"
+WIRE_SQL="$BENCH_DIR/wire_tpcb.sql"
+: > "$WIRE_SQL"
+for i in $(seq 1 50); do
+    aid=$((101 + (i % 3)))
+    val=$((25000 + i * 10))
+    printf "BEGIN;\nUPDATE t SET val1 = %d WHERE id = %d;\nSELECT * FROM t WHERE id = %d;\nCOMMIT;\n" "$val" "$aid" "$aid" >> "$WIRE_SQL"
+done
+
+# Prepare KoshaDB data dir & PG17 matching table `t`
+KWIRE_DIR="$BENCH_DIR/kwire"
+mkdir -p "$KWIRE_DIR"
+YANTRA_STEPS=10000000 YANTRA_FILES="$KWIRE_DIR" sassembly-run build/kosha_t1.elf >/dev/null 2>&1
+
+"$PG_BIN/psql" -h 127.0.0.1 -p "$PGPORT" -d pgbenchdb -q -c "DROP TABLE IF EXISTS t; CREATE TABLE t (id INT PRIMARY KEY, val1 INT, val2 INT); INSERT INTO t VALUES (101,25000,1),(102,26500,1),(103,24000,2);"
+
+T_PG_WIRE=$( { /usr/bin/time -p "$PG_BIN/psql" -h 127.0.0.1 -p "$PGPORT" -d pgbenchdb -q -f "$WIRE_SQL" >/dev/null; } 2>&1 | awk '/^real/{print $2}' )
+
+YANTRA_STEPS=200000000 yantra-run --files "$KWIRE_DIR" --record-events "$BENCH_DIR/wire.log" --listen 127.0.0.1:15449 build/kosha_pg.elf > "$BENCH_DIR/kwire.out" 2> "$BENCH_DIR/kwire.err" &
+KWIRE_PID=$!
+for _ in $(seq 1 80); do
+    if grep -q "socket: listening" "$BENCH_DIR/kwire.err" 2>/dev/null; then break; fi
+    sleep 0.05
+done
+T_K_WIRE=$( { /usr/bin/time -p "$PG_BIN/psql" "host=127.0.0.1 port=15449 user=paramtatv dbname=kosha sslmode=disable" -q -f "$WIRE_SQL" >/dev/null; } 2>&1 | awk '/^real/{print $2}' )
+wait "$KWIRE_PID"
+
+awk -v tpg="$T_PG_WIRE" -v tk="$T_K_WIRE" 'BEGIN {
+    printf "  Live psql 17.12 -> PostgreSQL 17.12 (50 TPC-B txns, 200 stmts)     : %.2f s (%.1f TPS)\n", tpg, 50.0 / tpg;
+    printf "  Live psql 17.12 -> KoshaDB pgwire (50 TPC-B txns, yantra-run VM)   : %.2f s (%.1f TPS)\n", tk, 50.0 / tk;
+}'

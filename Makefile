@@ -14,7 +14,7 @@ T0_SRCS  := src/main.sas src/io.sas src/wal.sas src/mvcc.sas src/parser.sas src/
 T0_FULL  := build/kosha_db_full.sas
 T0_ELF   := build/kosha_db.elf
 
-.PHONY: all build run cli serve-pg replay-pg reset test bench bench-complex bench-vec-graph build-t0 run-t0 query clean
+.PHONY: all build run cli serve-pg replay-pg reset test bench bench-complex bench-vec-graph postgresbench build-t0 run-t0 query clean
 
 all: build
 
@@ -59,6 +59,9 @@ bench-complex: $(T1_ELF)
 
 bench-vec-graph: $(T1_ELF)
 	./tests/bench_vec_graph.sh
+
+postgresbench: $(T1_ELF) $(PG_ELF)
+	./tests/postgresbench.sh
 
 build-t0: $(T0_ELF)
 
