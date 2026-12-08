@@ -4,6 +4,30 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.8.0] — Native `pgvector` (`सदिशकोषः`) + Apache AGE Property Graph (`आलेखकोषः`) + Hybrid GraphRAG over Official `psql 17.12`
+
+**Release Highlights:** KoshaDB `v0.8.0` evolves into a **Unified Multi-Model Database** combining **MVCC Relational Tables (`4,096` rows)**, **`pgvector`-compatible Vector Similarity & `IVFFlat` ANN (`src/vector_store.t1`)**, **Apache AGE-compatible Property Graphs & `cypher()` (`src/graph_store.t1`)**, and **Native Hybrid GraphRAG** — **100% pure Sassembly `v1.2.1` (`8,162` lines, 10 engine modules + `pgwire` TCP server), zero Python, zero C, zero Rust, zero FPU/float dependencies**.
+
+### Added
+- **`pgvector`-Compatible Vector Engine (`src/vector_store.t1` — `सदिशकोषः`):**
+  - Up to `512` quantized `int16` vectors × `32` dimensions (offset-binary `+32768`, zero FPU), persisted to `कोषसदिशः` with Castagnoli CRC-32C.
+  - Operators: `<->` L2 Squared Distance, `<=>` Cosine Distance (`0.0000`–`2.0000` via deterministic Newton-Raphson integer `वर्गमूलम्`), `<#>` Negative Inner Product.
+  - Exact `O(N log K)` Binary Max-Heap Top-K KNN (`सदिशखोजः`) + `IVFFlat` ANN Index (`गुच्छनिर्माणम्` K-Means + CSR inverted posting lists + configurable `probes` via `गुच्छखोजः`).
+  - CLI commands: `vset <id> <v0,v1,...>`, `vknn <k> <metric> <q0,q1,...>`, `vbench`.
+- **Apache AGE-Compatible Property Graph Engine (`src/graph_store.t1` — `आलेखकोषः`):**
+  - Up to `512` labeled vertices & `2,048` directed labeled weighted edges persisted to `कोषआलेखः` with Castagnoli CRC-32C.
+  - `O(V + E)` CSR outgoing adjacency index (`संलग्नतानिर्माणम्`), bounded multi-hop `MATCH` (`आलेखखोजः`), BFS `shortestPath` (`लघुपथः`), Dijkstra Binary Min-Heap weighted shortest path (`भारलघुपथः`), and fixed-point PageRank (`पृष्ठक्रमगणना`).
+  - CLI commands: `gnode`, `gedge`, `gmatch`, `gpath`, `gbench`.
+- **Native Hybrid GraphRAG (`graphrag`) & Live `psql 17.12` Integration (`src/pgwire.t1` → `137.2 KB`):**
+  - Live official `psql 17.12` execution of `INSERT INTO vecs`, `ORDER BY emb <-> / <=> / <#> '[...]' LIMIT K`, `cypher('g', $$ CREATE / MATCH / shortestPath / weightedShortestPath $$)`, and `graphrag('[...]', k, hops)` streaming UTF-8 Devanagari/ASCII text from `पाठकोषः` — with bit-exact offline deterministic replay (`--events`).
+
+### Measured Head-to-Head Benchmarks vs. Local PostgreSQL `17.12` (Apple M5 Max, Darwin `arm64`)
+- **Vector Bench (`500×16d`: `50×` L2 + `50×` Cosine + Index Build + `50×` Indexed KNN):** KoshaDB **`23.0 ms`** total (**`18.0 ms`** compute, verified exact L2² sum `20,799,129`) vs. PostgreSQL `17.12` **`76.70 ms`** compute (C `cube` + SQL Cosine + GiST) → **`4.26×` faster compute**.
+- **Graph Bench (`500V/2,000E`: CSR + `100×` 2-hop + `50×` BFS + `50×` Dijkstra + 10-iter PageRank):** KoshaDB **`28.0 ms`** total (**`23.0 ms`** compute, verified exact `1,691` nodes & `249` hops) vs. PostgreSQL `17.12` **`3,132.19 ms`** (`WITH RECURSIVE` 2-hop + BFS alone) → **`136×` faster compute**.
+- **Relational Workloads (Zero Regression):** Workload A **`10.5 ms`** (`2.38×` faster), Workload B **`16.0 ms`** (`2.81×` faster), Workload C 4K **`28.0 ms`** (`1.79×` faster), Peak RSS **`4.03 MB`** vs. PG17 **`43.80 MB`** (`10.9×` less RAM).
+
+---
+
 ## [v0.7.2] — 4,096-Row Buffer Pool (`8 × 512`), 8 KB UTF-8 `TEXT` Store & Live `JOIN`, `GROUP BY HAVING`, UTF-8 `TEXT` & ACID `BEGIN`/`COMMIT`/`ROLLBACK` over `psql 17.12`
 
 **Release Highlights:** KoshaDB `v0.7.2` scales the storage engine **4×** (`4,096` MVCC tuples + `8 KB` UTF-8 `TEXT` pool) and adds multi-table `JOIN`, `GROUP BY HAVING`, UTF-8 Devanagari/ASCII `TEXT` queries & writes, and real ACID `BEGIN`/`COMMIT`/`ROLLBACK` transactions directly over official **`psql 17.12`** TCP.

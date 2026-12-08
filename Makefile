@@ -1,10 +1,10 @@
-# कोषDB (KoshaDB) v0.7.2 — 100% Pure Sassembly v1.2.1 (.t1)
-# 4,096-Row Pool, Live Dynamic-SQL PostgreSQL pgwire v3.0 (JOIN, GROUP BY, UTF-8 TEXT, ACID TX),
-# Binary Min-Heap Top-K, Snapshot Isolation, WFG Deadlock Detector, 8-Page CRC-32C ARIES Engine
+# कोषDB (KoshaDB) v0.8.0 — 100% Pure Sassembly v1.2.1 (.t1)
+# Unified Relational (4,096 MVCC rows) + pgvector (IVFFlat/KNN) + Apache AGE (Property Graph/Cypher)
+# + Hybrid GraphRAG + Live Dynamic-SQL PostgreSQL pgwire v3.0 TCP Server
 
-T1_SRCS  := src/crc32c.t1 src/btree.t1 src/locks.t1 src/security.t1 src/ha_raft.t1 src/complex_bench.t1 src/text_store.t1 src/kosha.t1
+T1_SRCS  := src/crc32c.t1 src/btree.t1 src/locks.t1 src/security.t1 src/ha_raft.t1 src/complex_bench.t1 src/text_store.t1 src/vector_store.t1 src/graph_store.t1 src/kosha.t1
 T1_ELF   := build/kosha_t1.elf
-PG_SRCS  := src/crc32c.t1 src/text_store.t1 src/pgwire.t1
+PG_SRCS  := src/crc32c.t1 src/text_store.t1 src/vector_store.t1 src/graph_store.t1 src/pgwire.t1
 PG_ELF   := build/kosha_pg.elf
 DATA_DIR := data
 PGPORT   ?= 5432
@@ -14,7 +14,7 @@ T0_SRCS  := src/main.sas src/io.sas src/wal.sas src/mvcc.sas src/parser.sas src/
 T0_FULL  := build/kosha_db_full.sas
 T0_ELF   := build/kosha_db.elf
 
-.PHONY: all build run cli serve-pg replay-pg reset test bench bench-complex build-t0 run-t0 query clean
+.PHONY: all build run cli serve-pg replay-pg reset test bench bench-complex bench-vec-graph build-t0 run-t0 query clean
 
 all: build
 
@@ -56,6 +56,9 @@ bench: $(T1_ELF)
 
 bench-complex: $(T1_ELF)
 	./tests/bench_complex.sh
+
+bench-vec-graph: $(T1_ELF)
+	./tests/bench_vec_graph.sh
 
 build-t0: $(T0_ELF)
 

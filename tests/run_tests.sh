@@ -173,5 +173,87 @@ OUT_4K=$(YANTRA_STEPS=1000000000 YANTRA_FILES="$BENCH4K" sassembly-run build/kos
 echo "$OUT_4K" | grep -q "वेगपरीक्षा | निवेशाः 4000 | अन्वेषणानि 20000 | योगफलम् 800150000 | लिखितपृष्ठानि 8"
 echo "✓ Binary Min-Heap Top-20 (Q4) & 4,000-row × 20,000-lookup scale pool verified"
 
+# 13. pgvector-Compatible Vector Engine (`सदिशकोषः` — <-> L2, <=> Cosine, IVFFlat, CRC-32C `कोषसदिशः`)
+VEC_TEST="$TEST_DIR/vecgraph"
+mkdir -p "$VEC_TEST"
+YANTRA_STEPS=100000000 YANTRA_FILES="$VEC_TEST" sassembly-run build/kosha_t1.elf tset 101 "पाणिनिः" >/dev/null 2>&1
+YANTRA_STEPS=100000000 YANTRA_FILES="$VEC_TEST" sassembly-run build/kosha_t1.elf tset 102 "अष्टाध्यायी" >/dev/null 2>&1
+YANTRA_STEPS=100000000 YANTRA_FILES="$VEC_TEST" sassembly-run build/kosha_t1.elf tset 103 "आर्यभटः" >/dev/null 2>&1
+YANTRA_STEPS=100000000 YANTRA_FILES="$VEC_TEST" sassembly-run build/kosha_t1.elf vset 101 "10,20,30,40" >/dev/null 2>&1
+YANTRA_STEPS=100000000 YANTRA_FILES="$VEC_TEST" sassembly-run build/kosha_t1.elf vset 102 "12,19,31,38" >/dev/null 2>&1
+YANTRA_STEPS=100000000 YANTRA_FILES="$VEC_TEST" sassembly-run build/kosha_t1.elf vset 103 "-30,-20,5,10" >/dev/null 2>&1
+OUT_VL2=$(YANTRA_STEPS=100000000 YANTRA_FILES="$VEC_TEST" sassembly-run build/kosha_t1.elf vknn 3 0 "11,20,30,39" 2>&1)
+echo "$OUT_VL2" | grep -q "सदिशफलम् | 101 | 2"
+echo "$OUT_VL2" | grep -q "सदिशफलम् | 103 | 4747"
+OUT_VCOS=$(YANTRA_STEPS=100000000 YANTRA_FILES="$VEC_TEST" sassembly-run build/kosha_t1.elf vknn 3 1 "11,20,30,39" 2>&1)
+echo "$OUT_VCOS" | grep -q "सदिशफलम् | 103 | 10950"
+OUT_VB=$(YANTRA_STEPS=1000000000 YANTRA_FILES="$VEC_TEST" sassembly-run build/kosha_t1.elf vbench 2>&1)
+echo "$OUT_VB" | grep -q "सदिशवेगः | 20799129 | 1969806 | 22152977"
+echo "✓ pgvector Engine verified (<-> L2, <=> Cosine, IVFFlat 500x16d exact checksum 20799129 & CRC-32C कोषसदिशः)"
+
+# 14. Apache AGE Property Graph Engine (`आलेखकोषः`) + Hybrid GraphRAG (`कोषआलेखः` CRC-32C)
+YANTRA_STEPS=100000000 YANTRA_FILES="$VEC_TEST" sassembly-run build/kosha_t1.elf gnode 101 1 500 >/dev/null 2>&1
+YANTRA_STEPS=100000000 YANTRA_FILES="$VEC_TEST" sassembly-run build/kosha_t1.elf gedge 101 102 1 3 >/dev/null 2>&1
+YANTRA_STEPS=100000000 YANTRA_FILES="$VEC_TEST" sassembly-run build/kosha_t1.elf gedge 102 103 1 4 >/dev/null 2>&1
+YANTRA_STEPS=100000000 YANTRA_FILES="$VEC_TEST" sassembly-run build/kosha_t1.elf gedge 101 103 2 15 >/dev/null 2>&1
+OUT_GP=$(YANTRA_STEPS=100000000 YANTRA_FILES="$VEC_TEST" sassembly-run build/kosha_t1.elf gpath 101 103 2>&1)
+echo "$OUT_GP" | grep -q "लघुपथफलम् | 1 | 7"
+OUT_GRAG=$(YANTRA_STEPS=100000000 YANTRA_FILES="$VEC_TEST" sassembly-run build/kosha_t1.elf graphrag 1 2 "10,20,30,40" 2>&1)
+echo "$OUT_GRAG" | grep -q "बीजम् 101 | 0 | पाणिनिः"
+echo "$OUT_GRAG" | grep -q "सन्दर्भः 102 | 1 | अष्टाध्यायी"
+OUT_GB=$(YANTRA_STEPS=1000000000 YANTRA_FILES="$VEC_TEST" sassembly-run build/kosha_t1.elf gbench 2>&1)
+echo "$OUT_GB" | grep -q "आलेखवेगः | 1691 | 249 | 982 | 1"
+echo "✓ Apache AGE Property Graph (CSR, MATCH, BFS=1, Dijkstra=7, PageRank, 500V/2000E) & Hybrid GraphRAG verified"
+
+# 15. Live Official psql 17.12 Certification of pgvector + Apache AGE cypher() + GraphRAG + Deterministic Replay
+if [ -n "$PG_BIN" ]; then
+    VG_INIT="$TEST_DIR/vg_init"
+    VG_LIVE="$TEST_DIR/vg_live"
+    VG_REPLAY="$TEST_DIR/vg_replay"
+    mkdir -p "$VG_INIT" "$VG_LIVE" "$VG_REPLAY"
+    cp "$PG_INIT"/कोष* "$VG_INIT"/
+    cp "$PG_INIT"/कोष* "$VG_LIVE"/
+    cp "$PG_INIT"/कोष* "$VG_REPLAY"/
+    VG_LOG="$TEST_DIR/vg.log"
+    VG_OUT="$TEST_DIR/vg.out"
+    VG_ERR="$TEST_DIR/vg.err"
+
+    YANTRA_STEPS=80000000 yantra-run --files "$VG_LIVE" --record-events "$VG_LOG" --listen 127.0.0.1:15433 build/kosha_pg.elf > "$VG_OUT" 2> "$VG_ERR" &
+    VG_PID=$!
+    for _ in $(seq 1 80); do
+        if grep -q "socket: listening" "$VG_ERR" 2>/dev/null; then break; fi
+        sleep 0.05
+    done
+    VG_PSQL=$("$PG_BIN/psql" "host=127.0.0.1 port=15433 user=paramtatv dbname=kosha sslmode=disable" \
+        -c "UPDATE t SET name = 'पाणिनिः' WHERE id = 101;" \
+        -c "UPDATE t SET name = 'अष्टाध्यायी' WHERE id = 102;" \
+        -c "UPDATE t SET name = 'आर्यभटः' WHERE id = 103;" \
+        -c "INSERT INTO vecs VALUES (101, '[10, 20, 30, 40]');" \
+        -c "INSERT INTO vecs VALUES (102, '[12, 19, 31, 38]');" \
+        -c "INSERT INTO vecs VALUES (103, '[-30, -20, 5, 10]');" \
+        -c "SELECT id, dist FROM vecs ORDER BY emb <-> '[11, 20, 30, 39]' LIMIT 3;" \
+        -c "SELECT id, dist FROM vecs ORDER BY emb <=> '[11, 20, 30, 39]' LIMIT 3;" \
+        -c "SELECT * FROM cypher('g', \$\$ CREATE (:Scholar {id: 101, val: 500}) \$\$) AS (v agtype);" \
+        -c "SELECT * FROM cypher('g', \$\$ CREATE (101)-[:KNOWS {w: 3}]->(102) \$\$) AS (e agtype);" \
+        -c "SELECT * FROM cypher('g', \$\$ CREATE (102)-[:KNOWS {w: 4}]->(103) \$\$) AS (e agtype);" \
+        -c "SELECT * FROM cypher('g', \$\$ CREATE (101)-[:CITES {w: 15}]->(103) \$\$) AS (e agtype);" \
+        -c "SELECT * FROM cypher('g', \$\$ MATCH (a {id: 101})-[:KNOWS*1..2]->(b) RETURN b \$\$) AS (v agtype);" \
+        -c "SELECT * FROM cypher('g', \$\$ MATCH p = shortestPath((a {id: 101})-[*]->(b {id: 103})) RETURN p \$\$) AS (p agtype);" \
+        -c "SELECT * FROM cypher('g', \$\$ MATCH p = weightedShortestPath((a {id: 101})-[*]->(b {id: 103})) RETURN p \$\$) AS (p agtype);" \
+        -c "SELECT * FROM graphrag('[10, 20, 30, 40]', 1, 2);")
+    wait "$VG_PID"
+    echo "$VG_PSQL" | grep -q "4747"
+    echo "$VG_PSQL" | grep -q "1.0950"
+    echo "$VG_PSQL" | grep -q "101->103"
+    echo "$VG_PSQL" | grep -q "101->102->103"
+    echo "$VG_PSQL" | grep -q "अष्टाध्यायी"
+    VG_STEPS=$(grep "^steps:" "$VG_ERR")
+    VG_SOCK=$(grep "^socket: .*sent sha256" "$VG_ERR")
+    VG_REP=$(YANTRA_STEPS=80000000 yantra-run --files "$VG_REPLAY" --events "$VG_LOG" build/kosha_pg.elf 2>&1)
+    echo "$VG_REP" | grep -qF "$VG_STEPS"
+    echo "$VG_REP" | grep -qF "$VG_SOCK"
+    echo "✓ Live official psql 17.12 pgvector + Apache AGE cypher() + GraphRAG + bit-exact offline replay verified!"
+fi
+
 echo ""
-echo "ALL 12 KOSHADB v0.7.2 NATIVE (.t1) + 4K POOL + LIVE PSQL JOIN/GROUP BY/TEXT/ACID TX TESTS PASSED!"
+echo "ALL 15 KOSHADB v0.8.0 UNIFIED RELATIONAL + PGVECTOR + APACHE AGE GRAPH + GRAPHRAG TESTS PASSED!"
