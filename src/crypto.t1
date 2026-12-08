@@ -1,7 +1,7 @@
 मण्डलम् गूढलेखः ॥
 
 ॰ ============================================================================
-॰ गूढलेखः (crypto.t1) — KoshaDB v0.9.0 Zero-Dependency Pure Sassembly Crypto
+॰ गूढलेखः (crypto.t1) — KoshaDB v0.9.1 Zero-Dependency Pure Sassembly Crypto
 ॰   - FIPS 180-4 SHA-256 (cached K[0..63], up to 1024-byte messages)
 ॰   - RFC 2104 HMAC-SHA256
 ॰   - RFC 2898 PBKDF2-HMAC-SHA256 (32-byte DK for PostgreSQL SCRAM-SHA-256)

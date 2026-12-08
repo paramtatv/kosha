@@ -11,14 +11,17 @@ elif command -v postgres >/dev/null 2>&1; then
     PG_BIN="$(dirname "$(command -v postgres)")"
 fi
 
-echo "=== कोषDB (KoshaDB) v0.8.3 vs PostgreSQL 17 Head-to-Head Benchmark ==="
+# Same source list as T1_SRCS in the Makefile (kosha.t1 imports crypto.t1 and auth_catalog.t1 since v0.9.0)
+ENGINE_SRCS="src/crc32c.t1 src/crypto.t1 src/btree.t1 src/locks.t1 src/security.t1 src/auth_catalog.t1 src/ha_raft.t1 src/complex_bench.t1 src/text_store.t1 src/vector_store.t1 src/graph_store.t1 src/schema_catalog.t1 src/kosha.t1"
+
+echo "=== कोषDB (KoshaDB) v0.9.1 vs PostgreSQL 17 Head-to-Head Benchmark ==="
 echo "Host             : $(uname -s) $(uname -m)"
-echo "Source           : $(cat src/crc32c.t1 src/btree.t1 src/locks.t1 src/security.t1 src/ha_raft.t1 src/complex_bench.t1 src/text_store.t1 src/vector_store.t1 src/graph_store.t1 src/schema_catalog.t1 src/kosha.t1 | wc -l | tr -d ' ') lines (11 engine modules) + $(wc -l < src/pgwire.t1 | tr -d ' ') lines pgwire v3.0 server"
+echo "Source           : $(cat $ENGINE_SRCS | wc -l | tr -d ' ') lines (13 engine modules) + $(wc -l < src/pgwire.t1 | tr -d ' ') lines pgwire v3.0 server"
 echo "Stage 1 ELF64    : $(wc -c < build/kosha_t1.elf | tr -d ' ') bytes (engine) | $(wc -c < build/kosha_pg.elf | tr -d ' ') bytes (pgwire v3.0 TCP server)"
 
 echo ""
-echo "--- 1. Native Stage 1 11-Module Compile (sassembly-build) ---"
-/usr/bin/time -p sassembly-build --entry कोषः मुख्यम् -o build/kosha_t1.elf src/crc32c.t1 src/btree.t1 src/locks.t1 src/security.t1 src/ha_raft.t1 src/complex_bench.t1 src/text_store.t1 src/vector_store.t1 src/graph_store.t1 src/schema_catalog.t1 src/kosha.t1 2>&1 | grep -E "^(real|user|sys)"
+echo "--- 1. Native Stage 1 13-Module Compile (sassembly-build) ---"
+/usr/bin/time -p sassembly-build --entry कोषः मुख्यम् -o build/kosha_t1.elf $ENGINE_SRCS 2>&1 | grep -E "^(real|user|sys)"
 
 BENCH_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kosha_v07_pgbench.XXXXXX")
 PG_RUNNING=0
@@ -38,7 +41,7 @@ ELF_SHA=$(shasum -a 256 < build/kosha_t1.elf | cut -d' ' -f1)
 NATIVE_BIN=$(ls -1 "$HOME/.cache/sassembly-native/$ELF_SHA"/*/image.native | head -n 1)
 
 echo ""
-echo "--- 2. KoshaDB v0.8.3 Native Mach-O arm64 (256-Table CRC-32C + 8 PG Types + 4K Pool + pgvector + Apache AGE) ---"
+echo "--- 2. KoshaDB v0.9.1 Native Mach-O arm64 (256-Table CRC-32C + 8 PG Types + 4K Pool + pgvector + Apache AGE) ---"
 echo "Native Mach-O    : $(du -h "$NATIVE_BIN" | cut -f1) ($NATIVE_BIN)"
 rm -rf "$KOSHA_DIR"/*
 /usr/bin/time -l sh -c "YANTRA_STEPS=100000000 YANTRA_FILES='$KOSHA_DIR' '$NATIVE_BIN' >/dev/null 2>&1" 2>&1 | grep -E "real|maximum resident set size|peak memory footprint"

@@ -1,4 +1,4 @@
-# कोषDB (KoshaDB) v0.9.0 — 100% Pure Sassembly v1.2.1 (.t1)
+# कोषDB (KoshaDB) v0.9.1 — 100% Pure Sassembly v1.2.1 (.t1)
 # Unified Relational (Dynamic CREATE TABLE + 8 PG Types + JSONB) + pgvector + Apache AGE
 # + Hybrid GraphRAG + SCRAM-SHA-256 / .pem Auth / IPv4 Ringfence / TDE + Extended Query pgwire v3.0
 
@@ -8,6 +8,9 @@ PG_SRCS  := src/crc32c.t1 src/crypto.t1 src/security.t1 src/auth_catalog.t1 src/
 PG_ELF   := build/kosha_pg.elf
 DATA_DIR := data
 PGPORT   ?= 5432
+# Step budget for the pgwire server. An authenticated login alone costs 15-30M instructions
+# (PBKDF2/HMAC + encrypted catalog writes), so the old 10M budget stopped secured sessions mid-login.
+PG_STEPS ?= 100000000
 
 # Legacy T0 (.sas) modules
 T0_SRCS  := src/main.sas src/io.sas src/wal.sas src/mvcc.sas src/parser.sas src/data_layout.sas
@@ -40,10 +43,10 @@ cli: $(T1_ELF)
 serve-pg: $(PG_ELF)
 	@mkdir -p $(DATA_DIR)
 	@echo "KoshaDB pgwire v3.0 listening on 127.0.0.1:$(PGPORT) (data: $(DATA_DIR), log: $(DATA_DIR)/pg.log)..."
-	YANTRA_STEPS=10000000 yantra-run --files $(PWD)/$(DATA_DIR) --record-events $(DATA_DIR)/pg.log --listen 127.0.0.1:$(PGPORT) $(PG_ELF)
+	YANTRA_STEPS=$(PG_STEPS) yantra-run --files $(PWD)/$(DATA_DIR) --record-events $(DATA_DIR)/pg.log --listen 127.0.0.1:$(PGPORT) $(PG_ELF)
 
 replay-pg: $(PG_ELF)
-	YANTRA_STEPS=10000000 yantra-run --files $(PWD)/$(DATA_DIR) --events $(DATA_DIR)/pg.log $(PG_ELF)
+	YANTRA_STEPS=$(PG_STEPS) yantra-run --files $(PWD)/$(DATA_DIR) --events $(DATA_DIR)/pg.log $(PG_ELF)
 
 reset:
 	rm -rf $(DATA_DIR)

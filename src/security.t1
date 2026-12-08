@@ -4,7 +4,7 @@
 आयातः गूढलेखः ।
 
 ॰ ============================================================================
-॰ सुरक्षा (security.t1) — KoshaDB v0.9.0 Enterprise Security & ChaCha20 TDE
+॰ सुरक्षा (security.t1) — KoshaDB v0.9.1 Enterprise Security & ChaCha20 TDE
 ॰   1. Role-Based Access Control (RBAC): ADMIN(3), WRITER(2), READER(1)
 ॰   2. Row-Level Security (RLS): per-tenant/department row isolation
 ॰   3. RFC 8439 ChaCha20 Quarter-Round At-Rest Page Encryption (pure .t1,

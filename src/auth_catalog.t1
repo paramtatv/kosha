@@ -5,7 +5,7 @@
 आयातः सुरक्षा ।
 
 ॰ ============================================================================
-॰ अधिकारकोषः (auth_catalog.t1) — KoshaDB v0.9.0 Identity, Roles, Ringfencing,
+॰ अधिकारकोषः (auth_catalog.t1) — KoshaDB v0.9.1 Identity, Roles, Ringfencing,
 ॰ Salted SCRAM-SHA-256 Verifiers, Passwordless .pem Keys & Hash-Chained Audit
 ॰
 ॰ 100% Pure Sassembly v1.2.1 (.t1) — ZERO Python, ZERO C, ZERO OpenSSL!

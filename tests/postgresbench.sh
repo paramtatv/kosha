@@ -45,7 +45,7 @@ ELF_SHA=$(shasum -a 256 < build/kosha_t1.elf | cut -d' ' -f1)
 NATIVE_BIN=$(ls -1 "$HOME/.cache/sassembly-native/$ELF_SHA"/*/image.native | head -n 1)
 
 echo "============================================================================"
-echo " कोषDB (KoshaDB) v0.8.3 vs PostgreSQL 17.12 — PostgresBench-Style Report Run"
+echo " कोषDB (KoshaDB) v0.9.1 vs PostgreSQL 17.12 — PostgresBench-Style Report Run"
 echo " Methodology Reference : https://clickhouse.com/blog/postgresbench"
 echo " Host / CPU            : $(uname -s) $(uname -m) ($(sysctl -n machdep.cpu.brand_string 2>/dev/null || echo arm64), $(sysctl -n hw.ncpu 2>/dev/null || echo 1) cores)"
 echo " PostgreSQL / pgbench  : $("$PG_BIN/pgbench" --version)"
@@ -53,7 +53,7 @@ echo " KoshaDB Binary        : $(wc -c < build/kosha_t1.elf | tr -d ' ') B ELF64
 echo "============================================================================"
 
 echo ""
-echo "--- TIER 1A: KoshaDB v0.8.3 Native arm64 TPC-B (10,000 5-stmt txns/run + CRC-32C flush) ---"
+echo "--- TIER 1A: KoshaDB v0.9.1 Native arm64 TPC-B (10,000 5-stmt txns/run + CRC-32C flush) ---"
 rm -rf "$KOSHA_DIR"/*
 YANTRA_FILES="$KOSHA_DIR" "$NATIVE_BIN" tpcb 10000 2>/dev/null | grep "टिपिसिबि"
 
