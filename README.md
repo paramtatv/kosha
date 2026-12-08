@@ -42,9 +42,8 @@ Measured on **Apple M5 Max (macOS arm64)** running the reproducible 4-transactio
 
 ### Architectural Scope & Fairness Note
 To keep comparisons apples-to-apples for systems engineers:
-- **What KoshaDB excels at today:** Ultra-compact embedded footprint (`15 KB` ELF64), sub-second from-source builds (`~170 ms`), microsecond warm execution (`0.17 ms`), zero external dependencies, and authentic PostgreSQL MVCC semantics (`xmin`/`xmax`, `pg_xact` `O(1)` rollback, WAL ordering, and `VACUUM`) written in pure Sassembly.
-- **What PostgreSQL does that KoshaDB v0.1 does not yet implement:** Disk-durable `fsync` storage across terabytes, multi-client TCP wire protocol, B-Tree/GIN/GiST indexes, cost-based SQL query planner, multi-table `JOIN`s, and crash-safe recovery after power loss.
-- **Next on the KoshaDB Roadmap:** B-Tree primary-key indexing (`वृक्षसूची`), multi-page heap manager, multi-table `JOIN` (`संयोगः`), and persistent disk/WAL checkpointing.
+- **Guest vs. Host Measurement:** KoshaDB's `4.60 ms` cold start and `~7.6 KB` static RAM measure the **RV64I ELF64 guest inside an already-running Python + `wasmtime` host process** (`postgresql` is not installed on this test host, so the PostgreSQL column lists standard documented reference ranges).
+- **Current v0.1 Scope:** KoshaDB v0.1 is an **in-memory, single-page (`4 KB`) embedded MVCC engine** with UART I/O — it does **not yet** implement SSD `fsync` durability, multi-page buffer pools, B-Trees, a TCP server, or multi-user concurrency. Closing each of those gaps step by step is the core focus of Phases 0.2–0.6 in the Enterprise Roadmap below.
 
 ---
 
@@ -127,32 +126,49 @@ kosha_db/
 
 ---
 
-## Future Roadmap: Reimagining Databases for the Agentic & AI-Native Era
+## Future Roadmap: Stepwise Enterprise Readiness → Agentic & AI-Native Scale
 
-Traditional relational databases were designed in the 1970s–1990s for **human-authored, static CRUD workloads** over slow spinning disks. In the 2026+ era of autonomous AI coding agents, multi-agent swarms, and real-time semantic reasoning, the database industry needs a foundational paradigm shift — not just bolt-on extensions.
+KoshaDB **v0.1** proves core PostgreSQL MVCC semantics (`xmin`/`xmax`, `pg_xact` `O(1)` rollback, WAL ordering, `VACUUM`) in a `15 KB` pure-Sassembly ELF64 binary — but today it is strictly an **in-memory, single-page engine without disk `fsync`, B-Trees, or a TCP server**.
 
-**KoshaDB** aims to pioneer an **Agentic, AI-Native, Zero-Ambiguity Database Architecture** across four phases:
+To become a truly scalable, enterprise-ready database — and then push the database industry into the **Agentic & AI-Native** era — development follows a strict, milestone-gated engineering ladder:
 
-### Phase 1 — Core Relational Scale & Postgres Interoperability
-- **Multi-Page Storage & Persistent WAL (`स्थायीअग्रलेखः`):** Durable disk/NVMe page pool, crash-safe ARIES-style WAL replay, and background checkpointing.
-- **Indexing & Query Execution (`वृक्षसूची` & `संयोगः`):** B-Tree primary/secondary indexes, hash/merge multi-table `JOIN`s, `GROUP BY`, `ORDER BY`, and a zero-overhead native query compiler.
-- **`pgwire` Protocol Bridge:** Native PostgreSQL wire-protocol compatibility so existing drivers (`psycopg`, `pg`, JDBC, ORMs) and BI tools can connect to KoshaDB with zero migration friction.
+### Milestone v0.2 — Multi-Page Buffer Pool & Slotted Heap Storage (`पृष्ठ-सञ्चयः`)
+- **8 KB Slotted Pages & Free Space Map (FSM):** Replace the single fixed 4 KB heap page with variable-length PostgreSQL-style slotted pages, line pointers, and dynamic page allocation across gigabytes/terabytes.
+- **Buffer Pool Manager:** Fixed-frame page cache with Clock-Sweep / LRU-K eviction, pin counts, and dirty-page tracking.
+- **TOAST / Overflow Storage:** Out-of-line compressed storage for wide UTF-8 text and binary blobs exceeding single-tuple size.
 
-### Phase 2 — Unified Relational + Vector / Matrix Engine (AI-Native Compute)
-- **Native `VECTOR` & Tensor Columns (`सदिश-कोषः`):** First-class embeddings stored contiguously inside MVCC heap pages — eliminating split-brain architectures between a relational DB and a separate vector store.
-- **C/Rust-Speed In-Database Matrix Multiplication:** Powered directly by Sassembly's upcoming SIMD vector & matrix multiplication library for sub-millisecond cosine similarity, HNSW/IVF-Flat ANN search, and in-engine neural scoring without marshaling gigabytes over the network to Python.
-- **Transactional Hybrid Queries:** Run ACID MVCC updates across structured business rows *and* vector indexes atomically inside the same transaction (`आरम्भः` → `स्थिरीकरणम्`).
+### Milestone v0.3 — Crash-Safe Disk Persistence & ARIES WAL Recovery (`स्थायी-अग्रलेखः`)
+- **Direct OS Storage Syscalls:** Native `pread`/`pwrite`/`fsync`/`fdatasync` persistence (removing Python/Wasmtime from the storage path).
+- **Durable Write-Ahead Log & Group Commit:** Checksummed (CRC32C) WAL segments, group-commit batching for high-throughput SSD/NVMe writes, and non-blocking fuzzy checkpoints.
+- **Verified Crash Recovery (ARIES):** Redo/Undo recovery passes validated by automated fault-injection (`SIGKILL` mid-transaction → zero committed data loss, zero corrupted pages).
 
-### Phase 3 — The Agentic Database Paradigm (Built for Autonomous AI Agents)
-- **Native MCP-First Database Interface (`संपर्क-सेतु`):** Every KoshaDB instance exposes a first-class **Model Context Protocol (MCP)** endpoint alongside SQL — allowing AI agents to inspect schemas, foreign keys, query cost estimates, and row-level policies deterministically instead of brittle text-to-SQL guessing.
-- **O(1) Speculative MVCC Branches for Agents (`शाखा-लेनदेन`):** Extending KoshaDB's `O(1)` `pg_xact` MVCC model so an autonomous agent can fork an isolated, zero-copy database branch in microseconds, run schema migrations or destructive experiments safely, verify invariants, and either `COMMIT` or `ROLLBACK` with zero production blast radius.
-- **First-Class Agent Memory Tiers (`स्मृति-कोषः`):** Native table types for **Working Memory**, **Episodic History**, and **Long-Term Semantic Memory** — with built-in TTL decay, causal provenance (`agent_id` + `txid` lineage), and shared multi-agent state synchronization.
-- **Grammar-Enforced Security Against Prompt Injection & Rogue Queries:** Because every Sassembly instruction binds explicit Pāṇinian Kāraka roles (`त्` read-only source vs `य्` write target), read-only agent sandboxes, capability tokens, and tenant boundaries are verified at compile time — closing entire classes of SQL injection and memory-corruption exploits before execution.
+### Milestone v0.4 — B+Tree Indexing, Query Planner & Native SQL/SSQL Engine (`वृक्षसूची` + `योजनाकारः`)
+- **Concurrent B+Tree Indexes:** Latch-crabbing B+Tree primary & secondary indexes (`O(log N)` point and range lookups) + composite indexes.
+- **Native Query Parser & Cost-Based Optimizer:** Move the SSQL/SQL parser out of Python into native Sassembly; implement Hash Join, Merge Join, Nested Loop Join (`संयोगः`), `GROUP BY`, `ORDER BY`, `LIMIT`, and histogram-driven cost planning.
+- **Background Auto-Vacuum Worker:** Non-blocking dead-tuple reclamation and index cleanup under live write load.
 
-### Phase 4 — Autonomous Zero-Ops & Edge-to-Cloud Paradigms
-- **Deterministic Time-Travel & Replayable AI Audits (`कालयात्रा`):** Replay any historical LSN or `txid` deterministically on `Yantra` to audit exactly what data an AI agent saw when making a decision — essential for finance, healthcare, and enterprise governance.
-- **Self-Tuning & Autonomous Operations (`स्वयं-शोधनम्`):** Built-in query telemetry automatically promotes hot predicates into indexes, compacts cold pages, and schedules non-blocking MVCC `VACUUM` without manual DBA tuning.
-- **Single-Binary Edge-to-Cloud Execution:** Deploy the exact same memory-safe KoshaDB ELF64/WASM core inside a browser tab, a local AI agent sandbox, an edge IoT device, or a Raft-replicated cloud cluster.
+### Milestone v0.5 — Multi-User Concurrency, Isolation & `pgwire` TCP Server (`बहुउपयोक्तृ-जालम्`)
+- **Native Network Server:** High-concurrency TCP/Unix-socket server using `io_uring` (Linux) / `kqueue` (macOS) with built-in connection pooling.
+- **Full Transaction Isolation:** Snapshot Isolation (SI), Serializable Snapshot Isolation (SSI), row-level lock manager, and wait-for-graph deadlock detection.
+- **PostgreSQL `pgwire` v3 Wire Compatibility:** Drop-in support for `psql`, `psycopg`, `node-postgres`, JDBC, Prisma, and BI tools without custom drivers.
+
+### Milestone v0.6 — Enterprise Security, High Availability & Observability (`उद्यम-सुरक्षा`)
+- **Security & Governance:** TLS 1.3 transport encryption, SCRAM-SHA-256 authentication, Role-Based Access Control (RBAC), Row-Level Security (RLS), and encrypted-at-rest pages.
+- **HA Replication & Backup:** Streaming physical & logical WAL replication (Primary → Read Replicas), automatic failover (Raft consensus), and Point-in-Time Recovery (PITR).
+- **Production Telemetry:** Live `pg_stat`-equivalent views, slow-query profiling, and Prometheus/OpenTelemetry metrics.
+
+### Milestone v1.0 (Enterprise GA) — Production Certification
+- Full ACID & Jepsen-style fault-tolerance suite, TPC-C / pgbench reproducible benchmarks against PostgreSQL on identical NVMe hardware, and zero-downtime rolling upgrades.
+
+---
+
+### Post-v1.0 (v1.5+): Reimagining Databases for the Agentic & AI-Native Era
+Built *on top of* the durable, indexed, replicated v1.0 enterprise core:
+- **Unified Relational + Vector / Matrix Engine (`सदिश-कोषः`):** Contiguous `VECTOR` columns inside MVCC slotted pages paired with Sassembly's C/Rust-speed Matrix Multiplication for atomic hybrid SQL + HNSW/IVF-Flat semantic search.
+- **Native MCP-First Database Protocol (`संपर्क-सेतु`):** First-class Model Context Protocol endpoint alongside `pgwire` so AI agents inspect schemas, constraints, and query cost plans deterministically.
+- **O(1) Speculative MVCC Branches for Agents (`शाखा-लेनदेन`):** Zero-copy transactional forks so autonomous agents test migrations and writes safely before committing or rolling back in `O(1)`.
+- **First-Class Agent Memory Tiers (`स्मृति-कोषः`):** Native Working, Episodic, and Semantic memory tables with TTL decay, `agent_id` provenance, and Kāraka compile-time read/write capability guardrails against prompt-injection exfiltration.
+- **Deterministic Time-Travel Audits (`कालयात्रा`):** Replay any historical LSN/txid deterministically for verifiable AI decision audits.
 
 ### Join the Ecosystem
-KoshaDB is **100% open source** and commercial-friendly. Whether you are a database internals engineer, compiler researcher, or AI builder — open an issue, submit a PR, or share what you're building at [paramtatva.org](https://paramtatva.org)!
+KoshaDB is **100% open source** and commercial-friendly. Whether you work on storage engines, B+Trees, WAL recovery, query planners, or AI systems — contribute or share what you're building at [paramtatva.org](https://paramtatva.org)!
