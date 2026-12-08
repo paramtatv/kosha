@@ -2,7 +2,7 @@
 # Live PostgreSQL pgwire v3.0 TCP Server, Snapshot Isolation (SI), Row-Level
 # Lock Manager & Wait-For-Graph Deadlock Detector, 8-Page CRC-32C ARIES Engine
 
-T1_SRCS  := src/crc32c.t1 src/btree.t1 src/locks.t1 src/security.t1 src/ha_raft.t1 src/kosha.t1
+T1_SRCS  := src/crc32c.t1 src/btree.t1 src/locks.t1 src/security.t1 src/ha_raft.t1 src/complex_bench.t1 src/kosha.t1
 T1_ELF   := build/kosha_t1.elf
 PG_SRCS  := src/crc32c.t1 src/pgwire.t1
 PG_ELF   := build/kosha_pg.elf
@@ -14,7 +14,7 @@ T0_SRCS  := src/main.sas src/io.sas src/wal.sas src/mvcc.sas src/parser.sas src/
 T0_FULL  := build/kosha_db_full.sas
 T0_ELF   := build/kosha_db.elf
 
-.PHONY: all build run cli serve-pg replay-pg reset test bench build-t0 run-t0 query clean
+.PHONY: all build run cli serve-pg replay-pg reset test bench bench-complex build-t0 run-t0 query clean
 
 all: build
 
@@ -53,6 +53,9 @@ test: $(T1_ELF) $(PG_ELF)
 
 bench: $(T1_ELF)
 	./tests/bench.sh
+
+bench-complex: $(T1_ELF)
+	./tests/bench_complex.sh
 
 build-t0: $(T0_ELF)
 

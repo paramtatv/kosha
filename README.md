@@ -43,14 +43,30 @@ Measured head-to-head on the **exact same Apple M5 Max (Darwin `arm64`)** via `m
 | **Active Memory Footprint (RSS)** | **`2.89 MB`** peak RSS (`1.64 MB` footprint) | **`42.80 MB`** active cluster RSS (`23.09 MB` postmaster idle) | **`14.8×` less RAM** |
 | **Deterministic TCP Replay** | **Built-in (`--events`, bit-exact `572,653` steps)** | Not supported | Native |
 
+### Complex Analytical & Mixed OLTP/OLAP Query Benchmark (`make bench-complex`, 1,000 rows × 5 depts)
+Every query below is cross-checked for **exact identical integer output** against local **PostgreSQL `17.12`** on the same Apple M5 Max (`tests/bench_complex.sh`):
+
+| Complex Query Workload (Verified Identical Output) | KoshaDB Pure Compute (`Total − 8.0 ms` cold reload) | PostgreSQL `17.12` In-Engine (`clock_timestamp()`) | KoshaDB End-to-End (Cold OS + CRC-32C) | PostgreSQL `17.12` End-to-End (Warm Server) |
+|---|---:|---:|---:|---:|
+| **Q1 (`50×`): Hash `JOIN` + `WHERE` + Aggregate** (`401` / `8,516,605`) | **`~0.5–1.0 ms`** | `2.92 ms` | `8.0 ms` | — |
+| **Q2 (`50×`): `GROUP BY` + `HAVING AVG >= 17500` + Multi-Agg** (`3` / `10,513,500`) | **`~1.0 ms`** | `2.78 ms` | `9.0 ms` | — |
+| **Q3 (`200×`): B+Tree Range `BETWEEN 200 AND 700` + Filter** (`201` / `3,366,000`) | **`~1.0 ms`** | `3.44 ms` | `9.0 ms` | — |
+| **Q4 (`50×`): Top-20 `ORDER BY val1 DESC LIMIT 20`** (`20` / `497,150`) | `~7.0 ms` *(sorted insert)* | **`2.99 ms`** *(binary heap wins)* | `15.0 ms` | — |
+| **Q5a (`50×`): Correlated Above-Dept-Avg Subquery** (literal SQL, `500` / `10,628,750`) | **`~1.0 ms`** *(hash-decorrelated)* | `389.83 ms` *(SubPlan)* | `9.0 ms` | — |
+| **Q5b (`50×`): Decorrelated Above-Dept-Avg CTE/`JOIN`** (fair match, `500` / `10,628,750`) | **`~1.0 ms`** | `5.50 ms` | `9.0 ms` | — |
+| **Q1–Q5 Combined (`400` complex queries / run, decorrelated Q5b)** | **`12.0 ms`** | `17.63 ms` (`1.47×` faster) | **`20.0 ms`** | **`37.0 ms`** (**`1.85×` faster**) |
+| **Q6: Mixed OLTP+OLAP (`200` MVCC `UPDATE` + `100` `DELETE` + `VACUUM` + `JOIN`)** | — | — | **`9.0 ms`** | **`27.0 ms`** (**`3.0×` faster**) |
+
 ### Reproducing All 10 Tests & Head-to-Head PostgreSQL 17.12 Benchmarks
 ```bash
-make test   # Runs all 10 suites including REAL psql 17.12 -> kosha_pg.elf + deterministic replay + 1K-row bench-ops
-make bench  # Spins up ephemeral local PostgreSQL 17.12 and runs Workloads A & B head-to-head
+make test          # Runs all 10 suites including REAL psql 17.12 -> kosha_pg.elf + deterministic replay + 1K-row bench-ops
+make bench         # Spins up ephemeral local PostgreSQL 17.12 and runs Workloads A & B head-to-head
+make bench-complex # Runs all 6 verified complex analytical & OLTP/OLAP queries (Q1-Q6) vs PostgreSQL 17.12
 ```
 
 ### Architectural Scope & Fairness Note
-- **Wrapper vs. Direct Binary Timing:** `sassembly-run` adds ~`80 ms` POSIX shell `shasum` cache-lookup overhead; `10.0 ms` and `17.0 ms` measure direct cold execution of the translated Mach-O binary (`image.native`) with real multi-file Castagnoli CRC-32C SSD writes on every run.
+- **Compiled Operators vs. Dynamic SQL Planner:** On `make bench-complex`, PostgreSQL `17.12` dynamically parses/plans SQL inside PL/pgSQL, whereas KoshaDB executes pre-compiled `.t1` query operators directly on its B+Tree/heap arrays (and PostgreSQL's binary-heap Top-K planner beats KoshaDB on `Q4`: `2.99 ms` vs `~7.0 ms`).
+- **Wrapper vs. Direct Binary Timing:** `sassembly-run` adds ~`80 ms` POSIX shell `shasum` cache-lookup overhead; `10.0 ms`, `17.0 ms`, and `20.0 ms` measure direct cold execution of the translated Mach-O binary (`image.native`) with real multi-file Castagnoli CRC-32C SSD writes/reloads on every run.
 - **Where PostgreSQL 17 Still Leads Today (Tracked for `v1.0 GA`):** PostgreSQL 17 handles terabytes/billions of rows with unbounded 8 KB `fdatasync` NVMe pages, variable-length `TEXT`/`JSONB` columns, thousands of concurrent multi-core TCP/TLS connections, and a full ANSI SQL Cost-Based Optimizer. KoshaDB `v0.7.0` currently caps at `1,024` fixed-width integer tuples (`8 × 128`), uses capability-granted `YANTRA_FILES` I/O rather than raw `fdatasync`, and serves one loopback `psql` TCP client per run (`yantra-run --listen` per Sassembly `NETWORKING.md`).
 
 ---

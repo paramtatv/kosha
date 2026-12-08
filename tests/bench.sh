@@ -13,12 +13,12 @@ fi
 
 echo "=== कोषDB (KoshaDB) v0.7 vs PostgreSQL 17 Head-to-Head Benchmark ==="
 echo "Host             : $(uname -s) $(uname -m)"
-echo "Source           : $(cat src/crc32c.t1 src/btree.t1 src/locks.t1 src/security.t1 src/ha_raft.t1 src/kosha.t1 | wc -l | tr -d ' ') lines (6 engine modules) + $(wc -l < src/pgwire.t1 | tr -d ' ') lines pgwire v3.0 server"
+echo "Source           : $(cat src/crc32c.t1 src/btree.t1 src/locks.t1 src/security.t1 src/ha_raft.t1 src/complex_bench.t1 src/kosha.t1 | wc -l | tr -d ' ') lines (7 engine modules) + $(wc -l < src/pgwire.t1 | tr -d ' ') lines pgwire v3.0 server"
 echo "Stage 1 ELF64    : $(wc -c < build/kosha_t1.elf | tr -d ' ') bytes (engine) | $(wc -c < build/kosha_pg.elf | tr -d ' ') bytes (pgwire v3.0 TCP server)"
 
 echo ""
-echo "--- 1. Native Stage 1 6-Module Compile (sassembly-build) ---"
-/usr/bin/time -p sassembly-build --entry कोषः मुख्यम् -o build/kosha_t1.elf src/crc32c.t1 src/btree.t1 src/locks.t1 src/security.t1 src/ha_raft.t1 src/kosha.t1 2>&1 | grep -E "^(real|user|sys)"
+echo "--- 1. Native Stage 1 7-Module Compile (sassembly-build) ---"
+/usr/bin/time -p sassembly-build --entry कोषः मुख्यम् -o build/kosha_t1.elf src/crc32c.t1 src/btree.t1 src/locks.t1 src/security.t1 src/ha_raft.t1 src/complex_bench.t1 src/kosha.t1 2>&1 | grep -E "^(real|user|sys)"
 
 BENCH_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kosha_v07_pgbench.XXXXXX")
 PG_RUNNING=0
