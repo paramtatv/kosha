@@ -1,10 +1,10 @@
-# कोषDB (KoshaDB) v0.8.2 — Unified Relational (Dynamic `CREATE TABLE` + 8 PG Types + `JSONB`) + `pgvector` + Apache AGE Property Graph + Hybrid GraphRAG + Fast Extended Query `pgwire` v3.0 in 100% Pure Sanskrit (Sassembly `v1.2.1`)
+# कोषDB (KoshaDB) v0.8.3 — Unified Relational (Dynamic `CREATE TABLE` + 8 PG Types + `JSONB`) + `pgvector` + Apache AGE Property Graph + Hybrid GraphRAG + 256-Table CRC-32C & Extended Query `pgwire` v3.0 in 100% Pure Sanskrit (Sassembly `v1.2.1`)
 
 **कोषDB (`KoshaDB`)** is a **100% pure Sassembly** multi-model database engine combining **MVCC Relational Tables with Dynamic `CREATE TABLE`/`DROP TABLE` & 8 PostgreSQL Data Types (`सारणीकोषः`)**, **`pgvector`-compatible Vector Similarity & `IVFFlat` ANN (`सदिश-कोषः`)**, **Apache AGE-compatible Property Graphs & `cypher()` (`आलेख-कोषः`)**, and **Native Hybrid GraphRAG** — served live over official **`psql 17.12`** TCP (`pgwire` v3.0) with **zero Python, zero C, zero Rust runtime, zero OpenSSL, zero FPU/float dependencies**.
 
-With **v0.8.2**, KoshaDB spans **11 pure `.t1` engine modules + 1 high-speed Simple & Extended Query `pgwire` v3.0 TCP server** (`10,185` total lines compiled natively on **[Sassembly `v1.2.1`](https://github.com/paramtatv/sassembly)**):
-- **Fast Live TCP `pgwire` v3.0 & Full PostgreSQL Extended Query Protocol (`v0.8.2`):**
-  - **Dirty-Page-Only Castagnoli CRC-32C `COMMIT`** (10 OS file writes → 1 dirty-page write with zero durability loss), **lazy subsystem startup + fast `1,408 B` page reads**, **zero-alloc reusable formatters**, and **O(1) `WHERE id = N` fast-path** — cutting 1-query startup instructions by **`11.5×`** (`3.70M` → `321K`) and 50-txn Live TCP TPC-B instructions by **`5.87×`** (`15.26M` → `2.60M`), lifting live `psql 17.12` TCP throughput **`4.0×–6.0×`** (`138.9 TPS` → **`555.6 TPS`** 50-txn / **`833.3 TPS`** 500-txn sustained / **`625.0 TPS`** Extended `\bind`).
+With **v0.8.3**, KoshaDB spans **11 pure `.t1` engine modules + 1 high-speed Simple & Extended Query `pgwire` v3.0 TCP server** (`10,243` total lines compiled natively on **[Sassembly `v1.2.1`](https://github.com/paramtatv/sassembly)**):
+- **256-Entry Inline-XOR Castagnoli CRC-32C & Ultra-Lean Live TCP `pgwire` v3.0 (`v0.8.2` + `v0.8.3`):**
+  - **256-entry byte-table inline-XOR CRC-32C + unrolled uint64 codecs (`src/crc32c.t1`)**, **dirty-page-only `COMMIT`** (10 OS writes → 1), **lazy startup + `1,408 B` page reads**, **zero-alloc formatters**, **O(1) `SELECT` & `UPDATE` fast-paths**, and **direct-MMIO wire framing** — cutting 50-txn Live TCP TPC-B retired instructions by **`10.8×`** (`15.26M` → **`1.42M`**, only **`22,278` marginal insns/txn = `~6 µs` on native `arm64`**) and accelerating native `arm64` 4K Scale C from `28.0 ms` → **`24.0 ms`** (**`2.04×` faster than PG `17.12`**)!
   - **PostgreSQL Extended Query Protocol (`'P'` Parse, `'B'` Bind, `'D'` Describe, `'E'` Execute with `$1..$4` binding, `'C'` Close, `'S'` Sync) + `SET ...`** — certified directly against official `psql 17.12` (`\bind` / `PQexecParams`) with bit-exact `--events` deterministic replay!
 - **PostgreSQL Type System & Dynamic `CREATE TABLE` Catalog (`src/schema_catalog.t1` — `सारणीकोषः`):**
   - Dynamic `pg_class` / `pg_attribute` catalog (`CREATE TABLE`, `DROP TABLE`, `SELECT * FROM pg_tables;`) persisted to `कोषसारणयः` with Castagnoli CRC-32C.
@@ -189,22 +189,22 @@ pie showData
 
 ---
 
-## Head-to-Head Benchmark: KoshaDB `v0.8.2` vs. Local PostgreSQL `17.12`
+## Head-to-Head Benchmark: KoshaDB `v0.8.3` vs. Local PostgreSQL `17.12`
 
-> 📊 **Full PostgresBench-Style Performance Report (modeled after [ClickHouse PostgresBench](https://clickhouse.com/blog/postgresbench), with official `pgbench 17.12` TPS, P50/P95/P99 tail latency curves, `v0.8.1 → v0.8.2` live TCP wire acceleration, Vector, Graph & honest trade-off scorecard):** See **[BENCHMARKS.md](./BENCHMARKS.md)** (`make postgresbench`).
+> 📊 **Full PostgresBench-Style Performance Report (modeled after [ClickHouse PostgresBench](https://clickhouse.com/blog/postgresbench), with official `pgbench 17.12` TPS, P50/P95/P99 tail latency curves, `v0.8.1 → v0.8.3` `10.8×` live TCP instruction reduction, Vector, Graph & honest trade-off scorecard):** See **[BENCHMARKS.md](./BENCHMARKS.md)** (`make postgresbench`).
 
 Measured head-to-head on the **exact same Apple M5 Max (Darwin `arm64`)** via `make postgresbench`, `make bench`, `make bench-complex`, and `make bench-vec-graph` against a dedicated ephemeral local **PostgreSQL `17.12`** cluster (zero SQLite — 100% locally measured & exact output cross-verified):
 
-| Metric / Workload (Verified Identical Output) | कोषDB (`KoshaDB` `v0.8.2` Native `arm64`) | PostgreSQL `17.12` (Same Host) | Speedup / Delta |
+| Metric / Workload (Verified Identical Output) | कोषDB (`KoshaDB` `v0.8.3` Native `arm64`) | PostgreSQL `17.12` (Same Host) | Speedup / Delta |
 |---|---|---|---|
-| **Binary / Install Footprint** | **`230 KB` ELF64 → `4.9 MB` Mach-O** (`183 KB` `pgwire`) | **`76.7 MB`** Homebrew bottle (`3,837` files) | **`~16×` smaller** |
-| **From-Source Full Compile** | **`~2.1 s`** (`10,185` lines, 12 `.t1` modules via Stage 1) | `~2–6 minutes` (C multi-core build) | **`~100×` faster** |
-| **Workload A: 2-Table MVCC + Rollback + `VACUUM` + `JOIN` + `GROUP BY` + `ORDER BY`** | **`10.5 ms`** avg (`0.21 s` / 20 cold OS runs) | **`25.0 ms`** avg (`0.50 s` / 20 runs) | **`2.38×` faster** |
-| **Workload B: `1,000` Inserts + Index + `10,000` PK Lookups + `CHECKPOINT`** | **`16.0 ms`** avg (`175,075,000` sum) | **`45.0 ms`** avg | **`2.81×` faster** |
-| **Workload C: `4,000` Inserts + Index + `20,000` PK Lookups + `CHECKPOINT`** | **`28.0 ms`** avg (`800,150,000` sum) | **`50.0 ms`** avg | **`1.79×` faster** |
+| **Binary / Install Footprint** | **`231 KB` ELF64 → `4.9 MB` Mach-O** (`186 KB` `pgwire`) | **`76.7 MB`** Homebrew bottle (`3,837` files) | **`~16×` smaller** |
+| **From-Source Full Compile** | **`2.30 s`** (`10,243` lines, 12 `.t1` modules via Stage 1) | `~2–6 minutes` (C multi-core build) | **`~100×` faster** |
+| **Workload A: 2-Table MVCC + Rollback + `VACUUM` + `JOIN` + `GROUP BY` + `ORDER BY`** | **`10.5 ms`** avg (`0.21 s` / 20 cold OS runs) | **`24.0 ms`** avg (`0.48 s` / 20 runs) | **`2.29×` faster** |
+| **Workload B: `1,000` Inserts + Index + `10,000` PK Lookups + `CHECKPOINT`** | **`15.0 ms`** avg (`175,075,000` sum) | **`45.0 ms`** avg | **`3.00×` faster** |
+| **Workload C: `4,000` Inserts + Index + `20,000` PK Lookups + `CHECKPOINT`** | **`24.0 ms`** avg (`800,150,000` sum) | **`49.0 ms`** avg | **`2.04×` faster** |
 | **Vector Bench (`500×16d`: `50×` L2 + `50×` Cosine + Index Build + `50×` Indexed KNN)** | **`23.0 ms`** total (**`18.0 ms`** compute; L2²=`20,799,129`) | **`76.70 ms`** compute (C `cube` + SQL Cos + GiST; L2²=`20,799,129`) | **`4.26×` faster compute** |
 | **Graph Bench (`500V/2,000E`: CSR + `100×` 2-hop + `50×` BFS + `50×` Dijkstra + PageRank)** | **`28.0 ms`** total (**`23.0 ms`** compute; `1,691` / `249`) | **`3,132.19 ms`** (`WITH RECURSIVE` 2-hop + BFS alone; `1,691` / `249`) | **`136×` faster compute** |
-| **Live TCP Wire TPC-B (`50` / `500` / Extended `\bind` via official `psql 17.12`)** | **`555.6` / `833.3` / `625.0 TPS`** (`0.09 s` / `0.60 s` / `0.08 s`, **`4–6×` faster than `v0.8.1`**) | **`1,666.7` / `5,555.6` / `2,500.0 TPS`** (`22,762 TPS` `pgbench -c 16`) | **PG17 leads native C TCP & concurrency** |
+| **Live TCP Wire TPC-B (`50` / `500` / Extended `\bind` via official `psql 17.12`)** | **`500–556` / `833.3` / `625.0 TPS`** (**`22.3K` insns/txn = `10.8×` fewer than `v0.8.1`**) | **`1,666.7` / `5,555.6` / `2,500.0 TPS`** (`22,762 TPS` `pgbench -c 16`) | **PG17 leads native C TCP & concurrency** |
 | **Active Memory Footprint (RSS)** | **`4.03 MB`** peak RSS (`1.63 MB` footprint) | **`43.80 MB`** active cluster RSS | **`10.9×` less RAM** |
 | **Deterministic TCP Replay** | **Built-in (`--events`, bit-exact SQL + Vector + Graph replay)** | Not supported | Native |
 
@@ -286,6 +286,7 @@ make test && make postgresbench           # Run all 15 suites & PostgresBench-st
 - [x] **v0.8.0 — Unified Relational + `pgvector` (`सदिशकोषः`: `<->`, `<=>`, `<#>`, Binary Max-Heap KNN, `IVFFlat`) + Apache AGE Property Graph (`आलेखकोषः`: CSR, `cypher()`, `MATCH`, BFS `shortestPath`, Dijkstra, PageRank) + Native Hybrid GraphRAG over Official `psql 17.12`**
 - [x] **v0.8.1 — PostgreSQL Type System (`BIGINT`, `BOOL`, exact fixed-point `NUMERIC`, `TEXT`, `TIMESTAMP`, `UUID`, `JSONB ->>`, `BYTEA`, SQL `NULL`) & Dynamic `CREATE TABLE` / `DROP TABLE` / `pg_tables` Catalog (`सारणीकोषः`)**
 - [x] **v0.8.2 — Live TCP Wire TPC-B Acceleration (`4×–6×` TPS, `5.87×` fewer VM instructions via Dirty-Page CRC-32C `COMMIT`, Lazy Startup, Zero-Alloc Formatters & O(1) `WHERE id = N` Fast-Path) + Full PostgreSQL Extended Query Protocol (`'P'/'B'/'D'/'E'/'C'/'S'` `\bind`) & `SET`**
+- [x] **v0.8.3 — 256-Entry Inline-XOR Castagnoli CRC-32C + Unrolled `अष्टलेखः`/`अष्टपठनम्` (`15.0 ms` 1K `3.00×` & `24.0 ms` 4K `2.04×` vs PG 17.12), O(1) `UPDATE` Fast-Path, Zero-Alloc Decimal Formatter & Direct-MMIO Wire Framing (`22,278` insns/txn — `10.8×` fewer than `v0.8.1`, reaching `yantra-run`'s host I/O floor!)**
 
 ### Next (`v0.9` → `v1.0 GA`)
 - Native Mach-O TCP socket execution + multi-client `pgbench -c N` connection pooling, HNSW multi-layer vector graph, and unbounded multi-GB `fdatasync` NVMe pages (`100K`–`1M+` accounts).

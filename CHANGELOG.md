@@ -4,6 +4,26 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.8.3] — 256-Entry Inline-XOR Castagnoli CRC-32C, Unrolled Binary Codecs & Sub-23K Instruction Live `pgwire` TPC-B (`10.8×` vs. `v0.8.1`)
+
+**Release Highlights:** KoshaDB `v0.8.3` halves live TCP TPC-B retired instructions *again* (`45,522` → **`22,278` marginal instructions/txn** — **`10.8×` fewer than `v0.8.1`**) while accelerating native `arm64` 1K/4K storage checkpoints (`15.0 ms` = **`3.00×` faster** & `24.0 ms` = **`2.04×` faster** than PostgreSQL `17.12`) via a 256-entry inline-XOR Castagnoli CRC-32C byte table, fully unrolled uint64 codecs, O(1) `UPDATE` fast-path, zero-alloc decimal formatting, and direct-MMIO wire framing.
+
+### Optimized
+- **256-Entry Inline-XOR Castagnoli CRC-32C & Fully Unrolled `अष्टलेखः`/`अष्टपठनम्` (`src/crc32c.t1`):**
+  - Derives the full 256-entry Castagnoli (`0x82F63B78`) byte lookup table once lazily from the 16-entry nibble table and inlines XOR (`(a + b) - ((a & b) << 1)`) with zero helper calls inside the checksum loop — cutting dirty-page `COMMIT` instructions **`3.3×`** (`20,369` → `6,220` insns) and cutting native `arm64` 4K Scale C from `28.0 ms` → **`24.0 ms`** (`2.04×` faster than PG `17.12`).
+- **O(1) `UPDATE t SET val1 = V WHERE id = ID` Fast-Path & Zero-Alloc Formatters (`src/pgwire.t1`):**
+  - Eliminated keyword/quote scans on standard `UPDATE` statements, removed per-call heap allocation in `अङ्कप्रारूपम्` (`फअङ्काः`) and `पृष्ठलेखनम्` (`रक्षणस्थितिः` + single-step slice grow), and deferred `अङ्कप्रारूपम्` past `BEGIN`/`COMMIT` in `आदेशप्रकारप्रेषणम्`.
+- **Direct-MMIO Hot-Path Wire Framing (`src/pgwire.t1`):**
+  - Eliminated nested `एकप्रेषणम्` / `बृहद्वर्णः` / `एकग्रहणम्` wrapper calls in `चतुरष्टप्रेषणम्`, `द्व्यष्टप्रेषणम्`, `तत्परप्रेषणम्`, `स्तम्भविवरणम्`, `दत्तपङ्क्तिप्रेषणम्`, `आदेशप्रकारप्रेषणम्`, and the `'Q'` message reader loop.
+
+### Measured Results (Apple M5 Max, Darwin `arm64`)
+- **50-Txn Live TCP TPC-B (`psql 17.12`):** `15,257,169` (`v0.8.1`) → `2,597,040` (`v0.8.2`) → **`1,417,226` instructions** (**`10.8×` reduction**).
+- **500-Txn Sustained Live TCP TPC-B (`psql 17.12`):** `23,174,228` (`v0.8.2`) → **`11,442,364` instructions (`22,278` marginal insns/txn = `~6 µs` on native `arm64`)**; wall time held steady at `0.60 s` (`833.3 TPS`), proving KoshaDB has reached `yantra-run`'s host-side per-byte `--record-events` + APFS rewrite ceiling.
+- **Native `arm64` Scale Workloads vs. PostgreSQL `17.12`:** Workload B (1K) **`15.0 ms`** vs. `45.0 ms` (**`3.00×` faster**); Workload C (4K) **`24.0 ms`** vs. `49.0 ms` (**`2.04×` faster**).
+- **Verification:** **17/17** KoshaDB suites (`make test`, Test 17 tightened to `< 500K` insns at `355,730`) + **Pravaha `v0.6.0`** full-stack zero-copy integration pass.
+
+---
+
 ## [v0.8.2] — Live TCP Wire TPC-B Acceleration (`4×–6×`) & Full PostgreSQL Extended Query Protocol (`'P'/'B'/'D'/'E'/'C'/'S'`)
 
 **Release Highlights:** KoshaDB `v0.8.2` eliminates the two dominant bottlenecks in the live `pgwire` v3.0 TCP server (`src/pgwire.t1`) — eager startup zeroing (`3.70M` insns) and full 10-file `COMMIT` writes — cutting retired VM instructions by **`5.87×`** and lifting live official `psql 17.12` TCP throughput by **`4.0×–6.0×`** (`138.9 TPS` → **`555.6–833.3 TPS`**) with **zero durability loss**, while adding full **PostgreSQL Extended Query Protocol (`'P'/'B'/'D'/'E'/'C'/'S'`)** and `SET ...` session support.

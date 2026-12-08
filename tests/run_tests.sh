@@ -336,14 +336,14 @@ EXTEOF
     echo "$COLD_EXT" | grep -q "पङ्क्तिः 102 | 29876 | 1"
     echo "$COLD_EXT" | grep -q "योगफलम् 78876"
     EXT_STEPS_NUM=$(awk '/^steps:/{print $2}' "$EXT_ERR")
-    [ "$EXT_STEPS_NUM" -lt 1000000 ]
+    [ "$EXT_STEPS_NUM" -lt 500000 ]
     EXT_STEPS=$(grep "^steps:" "$EXT_ERR")
     EXT_SOCK=$(grep "^socket: .*sent sha256" "$EXT_ERR")
     EXT_REP=$(YANTRA_STEPS=50000000 yantra-run --files "$EXT_REPLAY" --events "$EXT_LOG" build/kosha_pg.elf 2>&1)
     echo "$EXT_REP" | grep -qF "$EXT_STEPS"
     echo "$EXT_REP" | grep -qF "$EXT_SOCK"
-    echo "✓ v0.8.2 Extended Query Protocol (\\bind P/B/D/E/S), SET, Dirty-Page COMMIT (<1M insns: $EXT_STEPS_NUM) & replay verified!"
+    echo "✓ v0.8.3 Extended Query Protocol (\\bind P/B/D/E/S), SET, 256-Table CRC-32C (<500K insns: $EXT_STEPS_NUM) & replay verified!"
 fi
 
 echo ""
-echo "ALL 17 KOSHADB v0.8.2 RELATIONAL + EXTENDED QUERY + 8 PG TYPES + PGVECTOR + APACHE AGE + GRAPHRAG TESTS PASSED!"
+echo "ALL 17 KOSHADB v0.8.3 RELATIONAL + 256-TABLE CRC-32C + EXTENDED QUERY + 8 PG TYPES + PGVECTOR + APACHE AGE + GRAPHRAG TESTS PASSED!"
