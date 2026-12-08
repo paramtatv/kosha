@@ -81,11 +81,29 @@ echo "$REPLAY_OUT" | grep -qF "$LIVE_STEPS"
 echo "$REPLAY_OUT" | grep -qF "$LIVE_SOCK"
 echo "✓ Deterministic offline replay of live pgwire v3.0 TCP session verified (identical steps & SHA-256)"
 
-# 7. Fault-injection ARIES Crash Recovery
+# 7. Enterprise Security (RBAC, RLS, RFC 8439 ChaCha20 At-Rest Page Encryption + CRC-32C)
+OUT_SEC=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf sec-test 2>&1)
+echo "$OUT_SEC" | grep -q "सुरक्षापरीक्षा | भूमिकाः 10101 | पङ्क्तिसुरक्षा 101 | गुप्तपृष्ठम् 1/1"
+echo "✓ Enterprise Security verified (RBAC matrix, RLS tenant isolation & RFC 8439 ChaCha20 page encryption)"
+
+# 8. HA Raft Failover, Split-Brain Fencing, Replica WAL & PITR Time-Travel + pg_stat
+OUT_HA=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf ha-test 2>&1)
+echo "$OUT_HA" | grep -q "स्थायित्वपरीक्षा | सत्रम् 2 | नेता 1 | बाधितम् 0 | स्थिरीकृतम् 21 | प्रतिकृतिः 40"
+[ -s "$TEST_DIR/प्रतिकृतिलेखः" ]
+
+# Run 2 commits TX 5 (id=105, 31000) -> total 4 rows / 106500; PITR at TX 2 sees historical 3 rows / 75500!
+YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf >/dev/null 2>&1
+OUT_PITR=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf pitr 2 2>&1)
+echo "$OUT_PITR" | grep -q "कालयात्रा | लक्ष्यम् 2 | पङ्क्तिगणः 3 | योगफलम् 75500"
+OUT_STAT=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf pgstat 2>&1)
+echo "$OUT_STAT" | grep -q "कोषस्थितिदर्शनम् | स्थिरीकृतानि 4 | प्रत्यावर्तितानि 1"
+echo "✓ HA Raft Failover (Term 2 Leader 1, Split-Brain fenced), Replica WAL, PITR time-travel & pg_stat verified"
+
+# 9. Fault-injection ARIES Crash Recovery
 YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf crash-sim >/dev/null 2>&1
 OUT_REC=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf recover 2>&1)
 echo "$OUT_REC" | grep -q "पुनर्प्राप्तिः | पुनःकृतम् 1 | प्रत्यावर्तितम् 1 | दोषखण्डाः 1"
 echo "✓ Fault-injection ARIES 3-pass recovery verified"
 
 echo ""
-echo "ALL KOSHADB v0.5 NATIVE (.t1) + PGWIRE v3.0 TCP TESTS PASSED!"
+echo "ALL KOSHADB v0.6 ENTERPRISE SECURITY + HA RAFT + PITR + PGWIRE v3.0 TESTS PASSED!"

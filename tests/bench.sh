@@ -4,14 +4,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export YANTRA_STEPS=10000000
 
-echo "=== कोषDB (KoshaDB) v0.5 Native Sassembly v1.2.1 (.t1) Benchmark ==="
+echo "=== कोषDB (KoshaDB) v0.6 Native Sassembly v1.2.1 (.t1) Benchmark ==="
 echo "Host             : $(uname -s) $(uname -m)"
-echo "Source           : $(cat src/crc32c.t1 src/btree.t1 src/locks.t1 src/kosha.t1 | wc -l | tr -d ' ') lines (4 engine modules) + $(wc -l < src/pgwire.t1 | tr -d ' ') lines pgwire v3.0 server"
+echo "Source           : $(cat src/crc32c.t1 src/btree.t1 src/locks.t1 src/security.t1 src/ha_raft.t1 src/kosha.t1 | wc -l | tr -d ' ') lines (6 engine modules) + $(wc -l < src/pgwire.t1 | tr -d ' ') lines pgwire v3.0 server"
 echo "Stage 1 ELF64    : $(wc -c < build/kosha_t1.elf | tr -d ' ') bytes (engine) | $(wc -c < build/kosha_pg.elf | tr -d ' ') bytes (pgwire v3.0 TCP server)"
 
 echo ""
-echo "--- 1. Native Stage 1 4-Module Compile (sassembly-build) ---"
-/usr/bin/time -p sassembly-build --entry कोषः मुख्यम् -o build/kosha_t1.elf src/crc32c.t1 src/btree.t1 src/locks.t1 src/kosha.t1 2>&1 | grep -E "^(real|user|sys)"
+echo "--- 1. Native Stage 1 6-Module Compile (sassembly-build) ---"
+/usr/bin/time -p sassembly-build --entry कोषः मुख्यम् -o build/kosha_t1.elf src/crc32c.t1 src/btree.t1 src/locks.t1 src/security.t1 src/ha_raft.t1 src/kosha.t1 2>&1 | grep -E "^(real|user|sys)"
 
 BENCH_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kosha_v05_bench.XXXXXX")
 trap 'rm -rf "$BENCH_DIR"' EXIT
@@ -21,7 +21,7 @@ ELF_SHA=$(shasum -a 256 < build/kosha_t1.elf | cut -d' ' -f1)
 NATIVE_BIN=$(ls -1 "$HOME/.cache/sassembly-native/$ELF_SHA"/*/image.native | head -n 1)
 
 echo ""
-echo "--- 2. KoshaDB v0.5 Native Mach-O arm64 (8-Page CRC-32C + B+Tree + JOIN + GROUP BY + SI/Locks) ---"
+echo "--- 2. KoshaDB v0.6 Native Mach-O arm64 (8-Page CRC-32C + B+Tree + JOIN + Security + Raft HA) ---"
 echo "Native Mach-O    : $(du -h "$NATIVE_BIN" | cut -f1) ($NATIVE_BIN)"
 rm -rf "$BENCH_DIR"/*
 /usr/bin/time -l sh -c "YANTRA_STEPS=10000000 YANTRA_FILES='$BENCH_DIR' '$NATIVE_BIN' >/dev/null 2>&1" 2>&1 | grep -E "real|maximum resident set size|peak memory footprint"

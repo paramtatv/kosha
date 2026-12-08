@@ -2,7 +2,7 @@
 # Live PostgreSQL pgwire v3.0 TCP Server, Snapshot Isolation (SI), Row-Level
 # Lock Manager & Wait-For-Graph Deadlock Detector, 8-Page CRC-32C ARIES Engine
 
-T1_SRCS  := src/crc32c.t1 src/btree.t1 src/locks.t1 src/kosha.t1
+T1_SRCS  := src/crc32c.t1 src/btree.t1 src/locks.t1 src/security.t1 src/ha_raft.t1 src/kosha.t1
 T1_ELF   := build/kosha_t1.elf
 PG_SRCS  := src/crc32c.t1 src/pgwire.t1
 PG_ELF   := build/kosha_pg.elf

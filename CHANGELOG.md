@@ -4,6 +4,23 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.6.0] — Enterprise Security (RBAC, RLS, RFC 8439 ChaCha20 Encryption), 3-Node Raft Failover, Replica WAL, PITR & `pg_stat`
+
+**Release Highlights:** KoshaDB v0.6.0 completes the **Enterprise Security, High Availability & Observability (`उद्यम-सुरक्षा`)** milestone across 6 pure `.t1` engine modules (`src/security.t1`, `src/ha_raft.t1`, `src/locks.t1`, `src/btree.t1`, `src/crc32c.t1`, `src/kosha.t1`) plus the live binary `pgwire` v3.0 TCP server — **100% pure Sassembly `v1.2.1`, zero Python, zero C, zero Rust, zero OpenSSL**.
+
+### Added
+- **Role-Based Access Control (RBAC) & Row-Level Security (RLS) (`src/security.t1`):** Enforces `ADMIN(3)` / `WRITER(2)` / `READER(1)` privileges and per-department row isolation (`make cli ARGS="sec-test"`).
+- **RFC 8439 ChaCha20 At-Rest Page Encryption (`src/security.t1`):** Pure-Sassembly 20-round ChaCha20 quarter-round stream cipher paired with Castagnoli CRC-32C (`0x82F63B78`) Encrypt-then-MAC verification.
+- **3-Node Raft Consensus, Automatic Failover & Split-Brain Fencing (`src/ha_raft.t1`):** Elects a new Leader (`Term 1 → Term 2`) on primary crash with `2/3` quorum, fences stale Term 1 zombie leaders, and persists CRC-32C replica WAL checkpoints (`प्रतिकृतिलेखः`) to SSD (`make cli ARGS="ha-test"`).
+- **Point-in-Time Recovery (`PITR` — `कालयात्रा`) & `pg_stat` Telemetry:** Historical snapshot queries (`make cli ARGS="pitr 2"`) and live `pg_stat` transaction/WAL/index counters (`make cli ARGS="pgstat"`).
+
+### Measured Benchmarks (Apple M5 Max, Darwin `arm64`, Real SSD Writes)
+- **Source / Binary:** `3,176` lines (6 engine modules) + `576` lines `pgwire` server → `98.3 KB` ELF64 (`0.89 s` compile) → `2.0 MB` native Mach-O arm64.
+- **Cold OS Process + Full 2-Table MVCC + JOIN + GROUP BY + SSD Checkpoint:** **`13.0 ms`** avg (`0.26 s` / 20 runs) vs. **`12.5 ms`** avg for local disk-backed `sqlite3` WAL.
+- **Peak RSS:** **`2.73 MB`** (`1.64 MB` footprint) vs. **`3.28 MB`** (`1.94 MB` footprint) for `sqlite3` WAL (**`17%`** less RAM).
+
+---
+
 ## [v0.5.0] — Live PostgreSQL `pgwire` v3.0 TCP Server, Snapshot Isolation (`SI`), Row-Level Lock Manager & Wait-For-Graph Deadlock Detector
 
 **Release Highlights:** KoshaDB v0.5.0 introduces a **live binary PostgreSQL `pgwire` v3.0 TCP server (`src/pgwire.t1`)** with deterministic offline session replay, plus **Snapshot Isolation (`SI`)** and a **Row-Level Lock Manager with Wait-For-Graph DFS Deadlock Detection (`src/locks.t1`)** — 100% pure **Sassembly `v1.2.1` (`.t1`)**, **zero Python, zero C, zero Rust**.
