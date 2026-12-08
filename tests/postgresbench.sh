@@ -45,7 +45,7 @@ ELF_SHA=$(shasum -a 256 < build/kosha_t1.elf | cut -d' ' -f1)
 NATIVE_BIN=$(ls -1 "$HOME/.cache/sassembly-native/$ELF_SHA"/*/image.native | head -n 1)
 
 echo "============================================================================"
-echo " कोषDB (KoshaDB) v0.8.0 vs PostgreSQL 17.12 — PostgresBench-Style Report Run"
+echo " कोषDB (KoshaDB) v0.8.2 vs PostgreSQL 17.12 — PostgresBench-Style Report Run"
 echo " Methodology Reference : https://clickhouse.com/blog/postgresbench"
 echo " Host / CPU            : $(uname -s) $(uname -m) ($(sysctl -n machdep.cpu.brand_string 2>/dev/null || echo arm64), $(sysctl -n hw.ncpu 2>/dev/null || echo 1) cores)"
 echo " PostgreSQL / pgbench  : $("$PG_BIN/pgbench" --version)"
@@ -53,7 +53,7 @@ echo " KoshaDB Binary        : $(wc -c < build/kosha_t1.elf | tr -d ' ') B ELF64
 echo "============================================================================"
 
 echo ""
-echo "--- TIER 1A: KoshaDB v0.8.0 Native arm64 TPC-B (10,000 5-stmt txns/run + CRC-32C flush) ---"
+echo "--- TIER 1A: KoshaDB v0.8.2 Native arm64 TPC-B (10,000 5-stmt txns/run + CRC-32C flush) ---"
 rm -rf "$KOSHA_DIR"/*
 YANTRA_FILES="$KOSHA_DIR" "$NATIVE_BIN" tpcb 10000 2>/dev/null | grep "टिपिसिबि"
 
@@ -134,13 +134,27 @@ PG_RSS_KB=$(ps -eo rss=,args= | awk -v d="$BENCH_DIR/pgdata" 'index($0, d) > 0 |
 printf "  PostgreSQL 17.12 Active Cluster RSS    : %.2f MB (%d KB)\n" "$(awk -v k="$PG_RSS_KB" 'BEGIN{print k/1024.0}')" "$PG_RSS_KB"
 
 echo ""
-echo "--- TIER 1C: Live Wire TCP TPC-B Session via Official psql 17.12 (50 txns over pgwire v3.0) ---"
+echo "--- TIER 1C: Live Wire TCP TPC-B Session via Official psql 17.12 (Simple + Extended Query) ---"
 WIRE_SQL="$BENCH_DIR/wire_tpcb.sql"
+WIRE500_SQL="$BENCH_DIR/wire_tpcb_500.sql"
+WIRE_EXT_SQL="$BENCH_DIR/wire_tpcb_ext.sql"
 : > "$WIRE_SQL"
 for i in $(seq 1 50); do
     aid=$((101 + (i % 3)))
     val=$((25000 + i * 10))
     printf "BEGIN;\nUPDATE t SET val1 = %d WHERE id = %d;\nSELECT * FROM t WHERE id = %d;\nCOMMIT;\n" "$val" "$aid" "$aid" >> "$WIRE_SQL"
+done
+: > "$WIRE500_SQL"
+for i in $(seq 1 500); do
+    aid=$((101 + (i % 3)))
+    val=$((25000 + i * 10))
+    printf "BEGIN;\nUPDATE t SET val1 = %d WHERE id = %d;\nSELECT * FROM t WHERE id = %d;\nCOMMIT;\n" "$val" "$aid" "$aid" >> "$WIRE500_SQL"
+done
+: > "$WIRE_EXT_SQL"
+for i in $(seq 1 50); do
+    aid=$((101 + (i % 3)))
+    val=$((25000 + i * 10))
+    printf 'BEGIN;\nUPDATE t SET val1 = $1 WHERE id = $2 \\bind %d %d \\g\nSELECT * FROM t WHERE id = $1 \\bind %d \\g\nCOMMIT;\n' "$val" "$aid" "$aid" >> "$WIRE_EXT_SQL"
 done
 
 # Prepare KoshaDB data dir & PG17 matching table `t`
@@ -151,17 +165,40 @@ YANTRA_STEPS=10000000 YANTRA_FILES="$KWIRE_DIR" sassembly-run build/kosha_t1.elf
 "$PG_BIN/psql" -h 127.0.0.1 -p "$PGPORT" -d pgbenchdb -q -c "DROP TABLE IF EXISTS t; CREATE TABLE t (id INT PRIMARY KEY, val1 INT, val2 INT); INSERT INTO t VALUES (101,25000,1),(102,26500,1),(103,24000,2);"
 
 T_PG_WIRE=$( { /usr/bin/time -p "$PG_BIN/psql" -h 127.0.0.1 -p "$PGPORT" -d pgbenchdb -q -f "$WIRE_SQL" >/dev/null; } 2>&1 | awk '/^real/{print $2}' )
+T_PG_500=$( { /usr/bin/time -p "$PG_BIN/psql" -h 127.0.0.1 -p "$PGPORT" -d pgbenchdb -q -f "$WIRE500_SQL" >/dev/null; } 2>&1 | awk '/^real/{print $2}' )
+T_PG_EXT=$( { /usr/bin/time -p "$PG_BIN/psql" -h 127.0.0.1 -p "$PGPORT" -d pgbenchdb -q -f "$WIRE_EXT_SQL" >/dev/null; } 2>&1 | awk '/^real/{print $2}' )
 
-YANTRA_STEPS=200000000 yantra-run --files "$KWIRE_DIR" --record-events "$BENCH_DIR/wire.log" --listen 127.0.0.1:15449 build/kosha_pg.elf > "$BENCH_DIR/kwire.out" 2> "$BENCH_DIR/kwire.err" &
-KWIRE_PID=$!
-for _ in $(seq 1 80); do
-    if grep -q "socket: listening" "$BENCH_DIR/kwire.err" 2>/dev/null; then break; fi
-    sleep 0.05
-done
-T_K_WIRE=$( { /usr/bin/time -p "$PG_BIN/psql" "host=127.0.0.1 port=15449 user=paramtatv dbname=kosha sslmode=disable" -q -f "$WIRE_SQL" >/dev/null; } 2>&1 | awk '/^real/{print $2}' )
-wait "$KWIRE_PID"
+run_kosha_wire() {
+    local port="$1"
+    local sqlf="$2"
+    local tag="$3"
+    YANTRA_STEPS=200000000 yantra-run --files "$KWIRE_DIR" --record-events "$BENCH_DIR/${tag}.log" --listen "127.0.0.1:${port}" build/kosha_pg.elf > "$BENCH_DIR/${tag}.out" 2> "$BENCH_DIR/${tag}.err" &
+    local kpid=$!
+    for _ in $(seq 1 80); do
+        if grep -q "socket: listening" "$BENCH_DIR/${tag}.err" 2>/dev/null; then break; fi
+        sleep 0.02
+    done
+    sleep 0.15
+    local t
+    t=$( { /usr/bin/time -p "$PG_BIN/psql" "host=127.0.0.1 port=${port} user=paramtatv dbname=kosha sslmode=disable" -q -f "$sqlf" >/dev/null; } 2>&1 | awk '/^real/{print $2}' )
+    wait "$kpid"
+    echo "$t"
+}
 
-awk -v tpg="$T_PG_WIRE" -v tk="$T_K_WIRE" 'BEGIN {
-    printf "  Live psql 17.12 -> PostgreSQL 17.12 (50 TPC-B txns, 200 stmts)     : %.2f s (%.1f TPS)\n", tpg, 50.0 / tpg;
-    printf "  Live psql 17.12 -> KoshaDB pgwire (50 TPC-B txns, yantra-run VM)   : %.2f s (%.1f TPS)\n", tk, 50.0 / tk;
+T_K_WIRE=$(run_kosha_wire 15449 "$WIRE_SQL" "kwire50")
+K50_STEPS=$(awk '/^steps:/{print $2}' "$BENCH_DIR/kwire50.err")
+T_K_500=$(run_kosha_wire 15450 "$WIRE500_SQL" "kwire500")
+K500_STEPS=$(awk '/^steps:/{print $2}' "$BENCH_DIR/kwire500.err")
+T_K_EXT=$(run_kosha_wire 15451 "$WIRE_EXT_SQL" "kwireext")
+KEXT_STEPS=$(awk '/^steps:/{print $2}' "$BENCH_DIR/kwireext.err")
+
+awk -v tpg="$T_PG_WIRE" -v tk="$T_K_WIRE" -v s50="$K50_STEPS" \
+    -v tpg500="$T_PG_500" -v tk500="$T_K_500" -v s500="$K500_STEPS" \
+    -v tpgext="$T_PG_EXT" -v tkext="$T_K_EXT" -v sext="$KEXT_STEPS" 'BEGIN {
+    printf "  Live psql 17.12 -> PG 17.12  ( 50 TPC-B txns, Simple Query)        : %.2f s (%6.1f TPS)\n", tpg, 50.0 / tpg;
+    printf "  Live psql 17.12 -> KoshaDB   ( 50 TPC-B txns, Simple Query, VM)    : %.2f s (%6.1f TPS | %s insns)\n", tk, 50.0 / tk, s50;
+    printf "  Live psql 17.12 -> PG 17.12  (500 TPC-B txns, Simple Query)        : %.2f s (%6.1f TPS)\n", tpg500, 500.0 / tpg500;
+    printf "  Live psql 17.12 -> KoshaDB   (500 TPC-B txns, Simple Query, VM)    : %.2f s (%6.1f TPS | %s insns)\n", tk500, 500.0 / tk500, s500;
+    printf "  Live psql 17.12 -> PG 17.12  ( 50 TPC-B txns, Extended \\bind)      : %.2f s (%6.1f TPS)\n", tpgext, 50.0 / tpgext;
+    printf "  Live psql 17.12 -> KoshaDB   ( 50 TPC-B txns, Extended \\bind, VM)  : %.2f s (%6.1f TPS | %s insns)\n", tkext, 50.0 / tkext, sext;
 }'

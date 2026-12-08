@@ -299,7 +299,51 @@ if [ -n "$PG_BIN" ]; then
     echo "$TY_REP" | grep -qF "$TY_STEPS"
     echo "$TY_REP" | grep -qF "$TY_SOCK"
     echo "✓ v0.8.1 PostgreSQL Type System (8 PG types + NULL), CREATE/DROP TABLE, JSONB ->>, pg_tables & replay verified!"
+
+    # Test 17: v0.8.2 Live Extended Query Protocol (\bind PQexecParams), SET, Dirty-Page COMMIT & Instruction Regression Gate
+    EXT_LIVE="$TEST_DIR/ext_live"
+    EXT_REPLAY="$TEST_DIR/ext_replay"
+    EXT_LOG="$TEST_DIR/ext.log"
+    EXT_OUT="$TEST_DIR/ext.out"
+    EXT_ERR="$TEST_DIR/ext.err"
+    EXT_SQL="$TEST_DIR/ext.sql"
+    mkdir -p "$EXT_LIVE" "$EXT_REPLAY"
+    YANTRA_STEPS=10000000 YANTRA_FILES="$EXT_LIVE" sassembly-run build/kosha_t1.elf >/dev/null 2>&1
+    cp -R "$EXT_LIVE/." "$EXT_REPLAY/"
+    cat > "$EXT_SQL" << 'EXTEOF'
+SET application_name = 'kosha_v082';
+SELECT * FROM t WHERE id = $1 \bind 102 \g
+BEGIN;
+UPDATE t SET val1 = $1 WHERE id = $2 \bind 29876 102 \g
+SELECT * FROM t WHERE id = $1 \bind 102 \g
+COMMIT;
+EXTEOF
+    YANTRA_STEPS=50000000 yantra-run --files "$EXT_LIVE" --record-events "$EXT_LOG" --listen 127.0.0.1:15447 build/kosha_pg.elf > "$EXT_OUT" 2> "$EXT_ERR" &
+    EXT_PID=$!
+    for _ in $(seq 1 80); do
+        if grep -q "socket: listening" "$EXT_ERR" 2>/dev/null; then break; fi
+        sleep 0.02
+    done
+    sleep 0.15
+    EXT_PSQL=$("$PG_BIN/psql" "host=127.0.0.1 port=15447 user=paramtatv dbname=kosha sslmode=disable" -f "$EXT_SQL" 2>&1)
+    wait "$EXT_PID"
+    echo "$EXT_PSQL" | grep -q "^SET$"
+    echo "$EXT_PSQL" | grep -q "102 | 26500 |    1"
+    echo "$EXT_PSQL" | grep -q "UPDATE 1"
+    echo "$EXT_PSQL" | grep -q "102 | 29876 |    1"
+    echo "$EXT_PSQL" | grep -q "^COMMIT$"
+    COLD_EXT=$(YANTRA_STEPS=10000000 YANTRA_FILES="$EXT_LIVE" sassembly-run build/kosha_t1.elf select 0 2>&1)
+    echo "$COLD_EXT" | grep -q "पङ्क्तिः 102 | 29876 | 1"
+    echo "$COLD_EXT" | grep -q "योगफलम् 78876"
+    EXT_STEPS_NUM=$(awk '/^steps:/{print $2}' "$EXT_ERR")
+    [ "$EXT_STEPS_NUM" -lt 1000000 ]
+    EXT_STEPS=$(grep "^steps:" "$EXT_ERR")
+    EXT_SOCK=$(grep "^socket: .*sent sha256" "$EXT_ERR")
+    EXT_REP=$(YANTRA_STEPS=50000000 yantra-run --files "$EXT_REPLAY" --events "$EXT_LOG" build/kosha_pg.elf 2>&1)
+    echo "$EXT_REP" | grep -qF "$EXT_STEPS"
+    echo "$EXT_REP" | grep -qF "$EXT_SOCK"
+    echo "✓ v0.8.2 Extended Query Protocol (\\bind P/B/D/E/S), SET, Dirty-Page COMMIT (<1M insns: $EXT_STEPS_NUM) & replay verified!"
 fi
 
 echo ""
-echo "ALL 16 KOSHADB v0.8.1 RELATIONAL + 8 PG TYPES + CREATE TABLE + PGVECTOR + APACHE AGE + GRAPHRAG TESTS PASSED!"
+echo "ALL 17 KOSHADB v0.8.2 RELATIONAL + EXTENDED QUERY + 8 PG TYPES + PGVECTOR + APACHE AGE + GRAPHRAG TESTS PASSED!"

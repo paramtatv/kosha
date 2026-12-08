@@ -1,6 +1,6 @@
-# कोषDB (KoshaDB) v0.8.1 — 100% Pure Sassembly v1.2.1 (.t1)
+# कोषDB (KoshaDB) v0.8.2 — 100% Pure Sassembly v1.2.1 (.t1)
 # Unified Relational (Dynamic CREATE TABLE + 8 PG Types + JSONB) + pgvector + Apache AGE
-# + Hybrid GraphRAG + Live Dynamic-SQL PostgreSQL pgwire v3.0 TCP Server
+# + Hybrid GraphRAG + Fast Live Simple & Extended Query PostgreSQL pgwire v3.0 TCP Server
 
 T1_SRCS  := src/crc32c.t1 src/btree.t1 src/locks.t1 src/security.t1 src/ha_raft.t1 src/complex_bench.t1 src/text_store.t1 src/vector_store.t1 src/graph_store.t1 src/schema_catalog.t1 src/kosha.t1
 T1_ELF   := build/kosha_t1.elf
