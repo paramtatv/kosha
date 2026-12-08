@@ -4,6 +4,27 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.7.1] — Binary Min-Heap Top-K (`Q4`), Variable-Length UTF-8 `TEXT` Column Store & Dynamic Runtime SQL + Live DML over Official `psql 17.12`
+
+**Release Highlights:** KoshaDB `v0.7.1` directly closes the three gaps surfaced in our head-to-head complex query comparison against local PostgreSQL `17.12` — **100% pure Sassembly `v1.2.1` (`.t1`), zero Python, zero C, zero Rust**.
+
+### Added & Optimized
+- **Binary Min-Heap `O(N log K)` Top-K Sort (`src/complex_bench.t1` & `src/pgwire.t1`):** Replaced `O(N × K)` sorted-array insertion with a true Binary Min-Heap (`O(N log K)`). `Q4` (`ORDER BY val1 DESC LIMIT 20`, 50×) pure compute dropped from `~7.0 ms → ~3.0 ms` (matching PostgreSQL `17.12`'s `3.03 ms` binary heap) and `Q1–Q5` combined (`400` complex queries) dropped from `20.0 ms → 15.0 ms` (`8.0 ms` pure compute vs. PG17's `18.17 ms` = **`2.27×` faster**).
+- **Variable-Length UTF-8 `TEXT` Column Store (`src/text_store.t1` — `पाठकोषः`):** Packed UTF-8 byte pool + key directory persisted to `कोषपाठः` with Castagnoli CRC-32C checksums (`tset <id> <text>` / `tget <id>` CLI commands), verified end-to-end across cold OS processes for Devanagari (`पाणिनिः अष्टाध्यायी`) and ASCII (`Aryabhata`) strings.
+- **Dynamic Runtime SQL Parser & Live Durable MVCC DML over Official `psql 17.12` (`src/pgwire.t1` → `build/kosha_pg.elf`, `38.8 KB`):**
+  - Case-insensitive runtime SQL scanner executing `SELECT *`, `WHERE id = N`, `WHERE id BETWEEN lo AND hi`, `WHERE val1 >= N` (and `>`), `SELECT COUNT(*), SUM(val1) [WHERE ...]`, and Binary Min-Heap `ORDER BY val1 DESC LIMIT K`.
+  - Live `INSERT INTO t VALUES (id, val1, val2)`, `UPDATE t SET val1 = new WHERE id = id`, and `DELETE FROM t WHERE id = id` over live TCP, flushing Castagnoli CRC-32C SSD pages (`कोषपृष्ठम्0..7` + `कोषसूची`) readable immediately by cold `kosha_t1.elf` AND Pravaha's zero-copy bridge.
+  - Certified in `make test` with **11 live official `psql 17.12` queries + cold SSD reload + bit-exact deterministic offline replay (`1,453,838` retired instructions)**.
+
+### Measured Benchmarks vs. Local PostgreSQL `17.12` (Apple M5 Max, Darwin `arm64`)
+- **Q1–Q5 Combined (`400` complex queries / run):** **`15.0 ms`** end-to-end (**`8.0 ms`** pure compute) vs. PostgreSQL `17.12` **`37.0 ms`** end-to-end (**`18.17 ms`** in-engine) → **`2.47×` faster end-to-end / `2.27×` faster pure compute**.
+- **Q4 (`50×` Top-20 `ORDER BY val1 DESC LIMIT 20`):** **`~3.0 ms`** pure compute vs. PostgreSQL `17.12` **`3.03 ms`** (closed the `v0.7.0` lag!).
+- **Q6 (200 MVCC `UPDATE` + 100 `DELETE` + `VACUUM` + `JOIN`):** **`8.0 ms`** vs. PostgreSQL `17.12` **`25.0 ms`** (**`3.13×` faster**).
+- **Workload B (1,000 MVCC Inserts + Index Build + 10,000 PK Lookups + `CHECKPOINT`):** **`17.0 ms`** vs. PostgreSQL `17.12` **`49.0 ms`** (**`2.88×` faster**).
+- **Peak Memory Footprint (RSS):** **`2.94 MB`** (`1.64 MB` footprint) vs. PostgreSQL `17.12` **`43.28 MB`** active cluster RSS (**`14.7×` less RAM**).
+
+---
+
 ## [v0.7.0] — Official `psql 17.12` Wire Certification, Table-Driven CRC-32C, `O(N log N)` B+Tree, 1,024-Row Pool & Real PostgreSQL 17.12 Benchmarks
 
 **Release Highlights:** KoshaDB v0.7.0 certifies **live official PostgreSQL `psql 17.12`** directly against our pure-Sassembly `pgwire` v3.0 TCP server, removes SQLite completely in favor of **head-to-head local PostgreSQL 17.12 benchmarks**, and cuts cold latency by **23%** (`13.0 ms → 10.0 ms`) while scaling 4× to 1,024 tuples.

@@ -41,12 +41,17 @@ OUT_DL=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf deadlock-test
 echo "$OUT_DL" | grep -q "मृत्युपाशपरीक्षा | प्रतीक्षा 1 | चक्रम् 2 | मोचितम् 1 | सफलम् 0"
 echo "✓ Row-Level Lock Manager & Wait-For-Graph DFS Deadlock Detector verified"
 
-# 5. Live PostgreSQL pgwire v3.0 TCP Server verified with REAL official `psql` client (or binary fallback)
+# 5. Live PostgreSQL pgwire v3.0 Dynamic SQL & Live DML Server verified with REAL official `psql` client
+PG_INIT="$TEST_DIR/pg_init"
+PG_LIVE="$TEST_DIR/pg_live"
+mkdir -p "$PG_INIT" "$PG_LIVE"
+cp "$TEST_DIR"/कोष* "$PG_INIT"/
+cp "$TEST_DIR"/कोष* "$PG_LIVE"/
 PG_LOG="$TEST_DIR/pg.log"
 PG_OUT="$TEST_DIR/pg.out"
 PG_ERR="$TEST_DIR/pg.err"
 
-yantra-run --files "$TEST_DIR" --record-events "$PG_LOG" --listen 127.0.0.1:15432 build/kosha_pg.elf > "$PG_OUT" 2> "$PG_ERR" &
+YANTRA_STEPS=20000000 yantra-run --files "$PG_LIVE" --record-events "$PG_LOG" --listen 127.0.0.1:15432 build/kosha_pg.elf > "$PG_OUT" 2> "$PG_ERR" &
 PG_PID=$!
 for _ in $(seq 1 60); do
     if grep -q "socket: listening" "$PG_ERR" 2>/dev/null; then break; fi
@@ -54,13 +59,30 @@ for _ in $(seq 1 60); do
 done
 
 if [ -n "$PG_BIN" ]; then
-    PSQL_OUT=$("$PG_BIN/psql" -h 127.0.0.1 -p 15432 -U paramtatv -d kosha -c "SELECT * FROM t;" -c "SELECT 102;")
+    PSQL_OUT=$("$PG_BIN/psql" "host=127.0.0.1 port=15432 user=paramtatv dbname=kosha sslmode=disable" \
+        -c "SELECT * FROM t;" \
+        -c "SELECT * FROM t WHERE id = 102;" \
+        -c "SELECT * FROM t WHERE id BETWEEN 101 AND 102;" \
+        -c "SELECT * FROM t WHERE val1 >= 25000;" \
+        -c "SELECT COUNT(*), SUM(val1) FROM t;" \
+        -c "SELECT * FROM t ORDER BY val1 DESC LIMIT 2;" \
+        -c "INSERT INTO t VALUES (109, 45000, 3);" \
+        -c "UPDATE t SET val1 = 28000 WHERE id = 101;" \
+        -c "DELETE FROM t WHERE id = 103;" \
+        -c "SELECT COUNT(*), SUM(val1) FROM t;" \
+        -c "SELECT * FROM t ORDER BY val1 DESC LIMIT 3;")
     wait "$PG_PID"
-    echo "$PSQL_OUT" | grep -q "26500"
-    echo "$PSQL_OUT" | grep -q "(3 rows)"
-    echo "$PSQL_OUT" | grep -q "(1 row)"
-    grep -q "पोजालम् पृच्छाः 2 | पङ्क्तयः 3" "$PG_OUT"
-    echo "✓ REAL official PostgreSQL psql client certified directly against KoshaDB pgwire v3.0 TCP server!"
+    echo "$PSQL_OUT" | grep -q "75500"
+    echo "$PSQL_OUT" | grep -q "INSERT 0 1"
+    echo "$PSQL_OUT" | grep -q "UPDATE 1"
+    echo "$PSQL_OUT" | grep -q "DELETE 1"
+    echo "$PSQL_OUT" | grep -q "99500"
+    echo "$PSQL_OUT" | grep -q "45000"
+    grep -q "पोजालम् पृच्छाः 11 | पङ्क्तयः 3" "$PG_OUT"
+    # Cold OS reload via kosha_t1.elf verifying psql DML persisted durably with CRC-32C!
+    COLD_AFTER=$(YANTRA_FILES="$PG_LIVE" sassembly-run build/kosha_t1.elf select 0 2>&1)
+    echo "$COLD_AFTER" | grep -q "पङ्क्तिगणः 3 | योगफलम् 99500"
+    echo "✓ REAL official PostgreSQL psql client certified (11 dynamic SQL + live INSERT/UPDATE/DELETE + SSD reload!)"
 else
     PG_RESP="$TEST_DIR/pg.resp"
     {
@@ -76,13 +98,16 @@ else
     echo "✓ Live PostgreSQL pgwire v3.0 TCP server verified"
 fi
 
-# 6. Deterministic Offline Replay of the Live psql TCP Session
+# 6. Bit-Exact Deterministic Offline Replay of the Live psql Dynamic-SQL + DML Session
+PG_REPLAY="$TEST_DIR/pg_replay"
+mkdir -p "$PG_REPLAY"
+cp "$PG_INIT"/कोष* "$PG_REPLAY"/
 LIVE_STEPS=$(grep "^steps:" "$PG_ERR")
 LIVE_SOCK=$(grep "^socket: .*sent sha256" "$PG_ERR")
-REPLAY_OUT=$(yantra-run --files "$TEST_DIR" --events "$PG_LOG" build/kosha_pg.elf 2>&1)
+REPLAY_OUT=$(YANTRA_STEPS=20000000 yantra-run --files "$PG_REPLAY" --events "$PG_LOG" build/kosha_pg.elf 2>&1)
 echo "$REPLAY_OUT" | grep -qF "$LIVE_STEPS"
 echo "$REPLAY_OUT" | grep -qF "$LIVE_SOCK"
-echo "✓ Deterministic offline replay of live psql pgwire v3.0 session verified (identical steps & SHA-256)"
+echo "✓ Deterministic offline replay of live psql dynamic-SQL + DML session verified (identical steps & SHA-256)"
 
 # 7. Enterprise Security (RBAC, RLS, RFC 8439 ChaCha20 At-Rest Page Encryption + CRC-32C)
 OUT_SEC=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf sec-test 2>&1)
@@ -113,5 +138,26 @@ OUT_B=$(YANTRA_STEPS=100000000 YANTRA_FILES="$BENCH_TEST" sassembly-run build/ko
 echo "$OUT_B" | grep -q "वेगपरीक्षा | निवेशाः 1000 | अन्वेषणानि 10000 | योगफलम् 175075000 | लिखितपृष्ठानि 8"
 echo "✓ Sustained 1,000-row MVCC + 10,000 B+Tree lookup + 8-page CRC-32C flush verified"
 
+# 11. Variable-Length UTF-8 TEXT Column Store (`कोषपाठः` + Castagnoli CRC-32C)
+TEXT_TEST="$TEST_DIR/textstore"
+mkdir -p "$TEXT_TEST"
+YANTRA_FILES="$TEXT_TEST" sassembly-run build/kosha_t1.elf tset 101 "पाणिनि" >/dev/null 2>&1
+YANTRA_FILES="$TEXT_TEST" sassembly-run build/kosha_t1.elf tset 102 "Aryabhata" >/dev/null 2>&1
+OUT_T1=$(YANTRA_FILES="$TEXT_TEST" sassembly-run build/kosha_t1.elf tget 101 2>&1)
+OUT_T2=$(YANTRA_FILES="$TEXT_TEST" sassembly-run build/kosha_t1.elf tget 102 2>&1)
+echo "$OUT_T1" | grep -q "पाठदर्शनम् | 101 | पाणिनि"
+echo "$OUT_T2" | grep -q "पाठदर्शनम् | 102 | Aryabhata"
+YANTRA_FILES="$TEXT_TEST" sassembly-run build/kosha_t1.elf tset 101 "पाणिनिः अष्टाध्यायी" >/dev/null 2>&1
+OUT_T3=$(YANTRA_FILES="$TEXT_TEST" sassembly-run build/kosha_t1.elf tget 101 2>&1)
+echo "$OUT_T3" | grep -q "पाठदर्शनम् | 101 | पाणिनिः अष्टाध्यायी"
+echo "✓ Variable-length UTF-8 (Devanagari + ASCII) TEXT column store with CRC-32C SSD persistence verified"
+
+# 12. Binary Min-Heap Top-K Sort (Q4) Exact Checksum Verification
+Q4_TEST="$TEST_DIR/q4heap"
+mkdir -p "$Q4_TEST"
+OUT_Q4=$(YANTRA_STEPS=1000000000 YANTRA_FILES="$Q4_TEST" sassembly-run build/kosha_t1.elf xbench 4 2>&1)
+echo "$OUT_Q4" | grep -q "प्रश्न४शीर्षम् | 20 | 497150"
+echo "✓ Binary Min-Heap O(N log K) Top-20 Sort (Q4) exact checksum verified"
+
 echo ""
-echo "ALL 10 KOSHADB v0.7 NATIVE (.t1) + LIVE PSQL 17 + 1K-ROW THROUGHPUT TESTS PASSED!"
+echo "ALL 12 KOSHADB v0.7.1 NATIVE (.t1) + DYNAMIC PSQL 17 + UTF-8 TEXT + MIN-HEAP TESTS PASSED!"
