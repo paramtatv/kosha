@@ -4,6 +4,25 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.5.0] — Live PostgreSQL `pgwire` v3.0 TCP Server, Snapshot Isolation (`SI`), Row-Level Lock Manager & Wait-For-Graph Deadlock Detector
+
+**Release Highlights:** KoshaDB v0.5.0 introduces a **live binary PostgreSQL `pgwire` v3.0 TCP server (`src/pgwire.t1`)** with deterministic offline session replay, plus **Snapshot Isolation (`SI`)** and a **Row-Level Lock Manager with Wait-For-Graph DFS Deadlock Detection (`src/locks.t1`)** — 100% pure **Sassembly `v1.2.1` (`.t1`)**, **zero Python, zero C, zero Rust**.
+
+### Added
+- **Live Binary PostgreSQL `pgwire` v3.0 TCP Server (`src/pgwire.t1` → `build/kosha_pg.elf`, `13.8 KB` ELF64):**
+  - Handles `SSLRequest` (`'N'`), `StartupMessage` (`0x00030000`) → `AuthenticationOk ('R')`, `ParameterStatus ('S', server_version=16.0)`, `BackendKeyData ('K')`, `ReadyForQuery ('Z')`.
+  - Executes Simple Queries (`'Q'`) against live Castagnoli CRC-32C SSD pages (`--files ./data`), streaming genuine `RowDescription ('T')`, `DataRow ('D')`, `CommandComplete ('C')`, and `ReadyForQuery ('Z')` frames, plus clean `Terminate ('X')`.
+  - Bit-exact offline deterministic replay (`make serve-pg` → `make replay-pg`, verified identical retired instruction count and sent SHA-256).
+- **Snapshot Isolation (`SI`) & First-Committer-Wins Conflict Detection (`src/locks.t1`):** Captures snapshot watermarks + active-tx bitmaps at `BEGIN`, verified via `make cli ARGS="iso-test"`.
+- **Row-Level Lock Manager (`S`/`X`) & Wait-For-Graph DFS Deadlock Detector (`src/locks.t1`):** Detects lock cycles immediately, aborts the youngest victim in `O(1)`, and unblocks survivors (`make cli ARGS="deadlock-test"`).
+
+### Measured Benchmarks (Apple M5 Max, Darwin `arm64`, Real SSD Writes)
+- **Source / Binary:** `2,606` lines (4 engine modules) + `576` lines `pgwire` server → `80.5 KB` engine ELF64 (`0.76 s` compile) → `1.7 MB` native Mach-O arm64 (`13.8 KB` `pgwire` ELF64).
+- **Cold OS Process + Full 2-Table MVCC + JOIN + GROUP BY + SSD Checkpoint:** **`11.0 ms`** avg (`0.22 s` / 20 runs) vs. **`11.5 ms`** avg for local disk-backed `sqlite3` WAL.
+- **Peak RSS:** **`2.67 MB`** (`1.63 MB` footprint) vs. **`3.28 MB`** (`1.94 MB` footprint) for `sqlite3` WAL (**`19%`** less RAM).
+
+---
+
 ## [v0.4.0] — 8-Page Buffer Pool, Persistent B+Tree Range Scans, Secondary Index, Hash `JOIN`, `GROUP BY`, `ORDER BY` & Native SQL Batch Runner
 
 **Release Highlights:** KoshaDB v0.4.0 expands into a **3-module relational query & crash-recoverable storage engine** (`src/crc32c.t1`, `src/btree.t1`, `src/kosha.t1`) built 100% in **Sassembly `v1.2.1` (`.t1`)** and compiled natively to Apple Silicon `Mach-O arm64` (**zero Python, zero C, zero Rust, zero emulator**).

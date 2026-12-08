@@ -1,25 +1,32 @@
-# कोषDB (KoshaDB) v0.4 — 100% Pure Sassembly v1.2.1 (.t1)
-# 8-Page Buffer Pool, Castagnoli CRC-32C WAL, 3-Pass ARIES, Persistent B+Tree,
-# Secondary Index, Hash JOIN, GROUP BY, ORDER BY & Native SQL Batch Engine
+# कोषDB (KoshaDB) v0.5 — 100% Pure Sassembly v1.2.1 (.t1)
+# Live PostgreSQL pgwire v3.0 TCP Server, Snapshot Isolation (SI), Row-Level
+# Lock Manager & Wait-For-Graph Deadlock Detector, 8-Page CRC-32C ARIES Engine
 
-T1_SRCS  := src/crc32c.t1 src/btree.t1 src/kosha.t1
+T1_SRCS  := src/crc32c.t1 src/btree.t1 src/locks.t1 src/kosha.t1
 T1_ELF   := build/kosha_t1.elf
+PG_SRCS  := src/crc32c.t1 src/pgwire.t1
+PG_ELF   := build/kosha_pg.elf
 DATA_DIR := data
+PGPORT   ?= 5432
 
 # Legacy T0 (.sas) modules
 T0_SRCS  := src/main.sas src/io.sas src/wal.sas src/mvcc.sas src/parser.sas src/data_layout.sas
 T0_FULL  := build/kosha_db_full.sas
 T0_ELF   := build/kosha_db.elf
 
-.PHONY: all build run cli reset test bench build-t0 run-t0 query clean
+.PHONY: all build run cli serve-pg replay-pg reset test bench build-t0 run-t0 query clean
 
 all: build
 
-build: $(T1_ELF)
+build: $(T1_ELF) $(PG_ELF)
 
 $(T1_ELF): $(T1_SRCS)
 	@mkdir -p build
 	sassembly-build --entry कोषः मुख्यम् -o $(T1_ELF) $(T1_SRCS)
+
+$(PG_ELF): $(PG_SRCS)
+	@mkdir -p build
+	sassembly-build --entry पोजालम् मुख्यम् -o $(PG_ELF) $(PG_SRCS)
 
 run: $(T1_ELF)
 	@mkdir -p $(DATA_DIR)
@@ -29,10 +36,19 @@ cli: $(T1_ELF)
 	@mkdir -p $(DATA_DIR)
 	YANTRA_STEPS=10000000 YANTRA_FILES=$(PWD)/$(DATA_DIR) sassembly-run $(T1_ELF) $(ARGS)
 
+# Live PostgreSQL pgwire v3.0 TCP Server (pure Sassembly — zero Python!) + deterministic replay log
+serve-pg: $(PG_ELF)
+	@mkdir -p $(DATA_DIR)
+	@echo "KoshaDB pgwire v3.0 listening on 127.0.0.1:$(PGPORT) (data: $(DATA_DIR), log: $(DATA_DIR)/pg.log)..."
+	YANTRA_STEPS=10000000 yantra-run --files $(PWD)/$(DATA_DIR) --record-events $(DATA_DIR)/pg.log --listen 127.0.0.1:$(PGPORT) $(PG_ELF)
+
+replay-pg: $(PG_ELF)
+	YANTRA_STEPS=10000000 yantra-run --files $(PWD)/$(DATA_DIR) --events $(DATA_DIR)/pg.log $(PG_ELF)
+
 reset:
 	rm -rf $(DATA_DIR)
 
-test: $(T1_ELF)
+test: $(T1_ELF) $(PG_ELF)
 	./tests/run_tests.sh
 
 bench: $(T1_ELF)

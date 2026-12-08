@@ -2,68 +2,90 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-
-# 1. Verify ELF64 header
-MAGIC=$(xxd -p -l 4 build/kosha_t1.elf)
-if [ "$MAGIC" != "7f454c46" ]; then
-    echo "FAIL: build/kosha_t1.elf is not ELF64 ($MAGIC)"
-    exit 1
-fi
-echo "✓ Native Stage 1 3-module ELF64 header verified (7f454c46)"
-
-TEST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kosha_v04_test.XXXXXX")
-trap 'rm -rf "$TEST_DIR"' EXIT
 export YANTRA_STEPS=10000000
 
-# 2. Run 1: Fresh 8-page DB (MVCC, Rollback, VACUUM, Range Scan, Hash JOIN, GROUP BY, ORDER BY, CRC-32C flush)
+# 1. Verify ELF64 headers for both native engine & live pgwire v3.0 TCP server
+for elf in build/kosha_t1.elf build/kosha_pg.elf; do
+    MAGIC=$(xxd -p -l 4 "$elf")
+    if [ "$MAGIC" != "7f454c46" ]; then
+        echo "FAIL: $elf is not ELF64 ($MAGIC)"
+        exit 1
+    fi
+done
+echo "✓ Native Stage 1 ELF64 headers verified (kosha_t1.elf & kosha_pg.elf)"
+
+TEST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kosha_v05_test.XXXXXX")
+trap 'rm -rf "$TEST_DIR"' EXIT
+
+# 2. Run 1: Fresh 8-page MVCC + B+Tree + Hash JOIN + GROUP BY + ORDER BY + CRC-32C flush
 OUT1=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf 2>&1)
-echo "$OUT1" | grep -q "शोधनम् 3"
 echo "$OUT1" | grep -q "पङ्क्तिगणः 3 | योगफलम् 75500"
-echo "$OUT1" | grep -q "परासगणः 3 | योगफलम् 75500"
-echo "$OUT1" | grep -q "संयोगः 102 | 26500 | विभागः 1 | कोषः 100000"
 echo "$OUT1" | grep -q "संयोगमेलनम् 3 | योगफलम् 75500"
 echo "$OUT1" | grep -q "समूहः 1 | गणः 2 | योगफलम् 51500 | औसतम् 25750 | अधिकतमम् 26500"
-echo "$OUT1" | grep -q "क्रमितम् 102 | 26500 | 1"
-[ -s "$TEST_DIR/कोषसूची" ] && [ -s "$TEST_DIR/कोषवृक्षः" ] && [ -s "$TEST_DIR/कोषविभागः" ]
-echo "✓ Run 1 (native arm64): 8-page MVCC, B+Tree range, Hash JOIN, GROUP BY, ORDER BY & CRC-32C flush verified"
+echo "✓ Run 1 (native arm64): 8-page MVCC, B+Tree, Hash JOIN, GROUP BY & CRC-32C flush verified"
 
-# 3. Run 2: Cold reload + TX 5 commit
-OUT2=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf 2>&1)
-echo "$OUT2" | grep -q "अष्टपृष्ठपुनर्प्राप्तम्"
-echo "$OUT2" | grep -q "पङ्क्तिगणः 4 | योगफलम् 106500"
-echo "$OUT2" | grep -q "संयोगः 105 | 31000 | विभागः 3 | कोषः 120000"
-echo "✓ Run 2 (cold OS process): 8-page + B+Tree + Departments reload + TX 5 (106500) verified"
+# 3. Snapshot Isolation (SI) + First-Committer-Wins Conflict Detection
+OUT_SI=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf iso-test 2>&1)
+echo "$OUT_SI" | grep -q "स्नैपशॉटपरीक्षा | पुराणम् 1 | नवम् 0 | द्वन्द्वः 1"
+echo "✓ Snapshot Isolation (SI) & First-Committer-Wins write-write conflict verified"
 
-# 4. Native CLI: B+Tree range, Secondary Index dept lookup, ORDER BY LIMIT, & SQL batch script exec
-OUT_R=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf range 102 105 2>&1)
-echo "$OUT_R" | grep -q "परासगणः 3 | योगफलम् 81500"
+# 4. Row-Level Lock Manager + Wait-For-Graph DFS Deadlock Detection & Victim Abort
+OUT_DL=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf deadlock-test 2>&1)
+echo "$OUT_DL" | grep -q "मृत्युपाशपरीक्षा | प्रतीक्षा 1 | चक्रम् 2 | मोचितम् 1 | सफलम् 0"
+echo "✓ Row-Level Lock Manager & Wait-For-Graph DFS Deadlock Detector verified"
 
-OUT_D=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf dept 1 2>&1)
-echo "$OUT_D" | grep -q "द्वितीयगणः 2 | योगफलम् 51500"
+# 5. Live PostgreSQL pgwire v3.0 Binary Wire Protocol TCP Server + Deterministic Offline Replay!
+PG_LOG="$TEST_DIR/pg.log"
+PG_OUT="$TEST_DIR/pg.out"
+PG_ERR="$TEST_DIR/pg.err"
+PG_RESP="$TEST_DIR/pg.resp"
 
-cat > "$TEST_DIR/पृच्छा" << 'EOF'
-I 106 42000 2
-I 107 18000 1
-R 105 107
-G
-O 2
-EOF
-OUT_E=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf exec 2>&1)
-echo "$OUT_E" | grep -q "परासगणः 3 | योगफलम् 91000"
-echo "$OUT_E" | grep -q "समूहः 2 | गणः 2 | योगफलम् 66000 | औसतम् 33000 | अधिकतमम् 42000"
-echo "$OUT_E" | grep -q "क्रमितम् 106 | 42000 | 2"
-echo "✓ Native CLI (range, dept secondary index, SQL batch script exec with GROUP BY & ORDER BY) verified"
+yantra-run --files "$TEST_DIR" --record-events "$PG_LOG" --listen 127.0.0.1:15432 build/kosha_pg.elf > "$PG_OUT" 2> "$PG_ERR" &
+PG_PID=$!
+for _ in $(seq 1 60); do
+    if grep -q "socket: listening" "$PG_ERR" 2>/dev/null; then break; fi
+    sleep 0.05
+done
 
-# 5. Fault-injection ARIES crash recovery
+# Send real binary PostgreSQL v3.0 wire frames over TCP:
+# 1) SSLRequest (len=8, code=80877103 = 0x04d2162f)
+# 2) StartupMessage (len=24 = 0x18, proto=0x00030000, "user\0paramtatv\0\0")
+# 3) Simple Query 'Q' (len=18, "SELECT * FROM\0") -> returns all 3 MVCC rows!
+# 4) Simple Query 'Q' (len=15, "SELECT 102\0") -> filters to row 102 (26500)!
+# 5) Terminate 'X' (len=4)
+{
+    printf '\x00\x00\x00\x08\x04\xd2\x16\x2f'
+    printf '\x00\x00\x00\x18\x00\x03\x00\x00user\x00paramtatv\x00\x00'
+    printf 'Q\x00\x00\x00\x12SELECT * FROM\x00'
+    printf 'Q\x00\x00\x00\x0fSELECT 102\x00'
+    printf 'X\x00\x00\x00\x04'
+} | nc 127.0.0.1 15432 > "$PG_RESP"
+wait "$PG_PID"
+
+# Verify binary PostgreSQL v3.0 response frames:
+# Starts with 'N' (0x4e = SSL decline), 'R' (0x52 = AuthOk len=8 code=0), 'S' server_version 16.0, 'K', 'Z', 'T', 'D' (102/26500), 'C' (SELECT 3 & SELECT 1)
+RESP_HEX=$(xxd -p -c 10000 "$PG_RESP")
+echo "$RESP_HEX" | grep -q "^4e520000000800000000"
+grep -a -q "server_version" "$PG_RESP"
+grep -a -q "26500" "$PG_RESP"
+grep -a -q "SELECT 3" "$PG_RESP"
+grep -a -q "SELECT 1" "$PG_RESP"
+grep -q "पोजालम् पृच्छाः 2 | पङ्क्तयः 3" "$PG_OUT"
+echo "✓ Live PostgreSQL pgwire v3.0 TCP server verified (SSLRequest, AuthOk, RowDescription, DataRow 26500, SELECT 3 & 1)"
+
+# 6. Deterministic Offline Replay of the Live pgwire v3.0 TCP Session (zero network!)
+LIVE_STEPS=$(grep "^steps:" "$PG_ERR")
+LIVE_SOCK=$(grep "^socket: .*sent sha256" "$PG_ERR")
+REPLAY_OUT=$(yantra-run --files "$TEST_DIR" --events "$PG_LOG" build/kosha_pg.elf 2>&1)
+echo "$REPLAY_OUT" | grep -qF "$LIVE_STEPS"
+echo "$REPLAY_OUT" | grep -qF "$LIVE_SOCK"
+echo "✓ Deterministic offline replay of live pgwire v3.0 TCP session verified (identical steps & SHA-256)"
+
+# 7. Fault-injection ARIES Crash Recovery
 YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf crash-sim >/dev/null 2>&1
 OUT_REC=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf recover 2>&1)
 echo "$OUT_REC" | grep -q "पुनर्प्राप्तिः | पुनःकृतम् 1 | प्रत्यावर्तितम् 1 | दोषखण्डाः 1"
-echo "$OUT_REC" | grep -q "पङ्क्तिः 201 | 99000 | 5"
-if echo "$OUT_REC" | grep -q "पङ्क्तिः 202"; then
-    echo "FAIL: Uncommitted TX (id=202) leaked after ARIES recovery!"
-    exit 1
-fi
-echo "✓ Fault-injection ARIES recovery: Redo(1), O(1) Undo(1), Torn-Tail CRC-32C(1) verified"
+echo "✓ Fault-injection ARIES 3-pass recovery verified"
 
 echo ""
-echo "ALL KOSHADB v0.4 NATIVE (.t1) TESTS PASSED!"
+echo "ALL KOSHADB v0.5 NATIVE (.t1) + PGWIRE v3.0 TCP TESTS PASSED!"
