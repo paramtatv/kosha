@@ -658,6 +658,23 @@ EXTEOF
     YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf auth-unlock dave >/dev/null 2>&1
     HEAD2=$(YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf audit-head 2>/dev/null | grep -E '^[0-9]+ [0-9a-f]{64}$')
     [ -n "$HEAD1" ] && [ -n "$HEAD2" ] && [ "$HEAD1" != "$HEAD2" ]
+    # audit-verify <entries> <hex> checks the log against a head recorded elsewhere: the older head is still
+    # part of the log (1); a wrong digest, or a head from "the future" (rollback), is not (0)
+    av() { YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf audit-verify "$@" 2>&1 | grep "लेखपरीक्षा"; }
+    av $HEAD1 | grep -q "लेखपरीक्षा | 1 | [0-9]* | 1$"
+    av $HEAD2 | grep -q "लेखपरीक्षा | 1 | [0-9]* | 1$"
+    av ${HEAD1%% *} ${HEAD2##* } | grep -q "| 0$"
+    av $(( ${HEAD2%% *} + 1 )) ${HEAD2##* } | grep -q "| 0$"
+    # a rolled-back log (the older file put back) no longer contains the newer recorded head
+    cp "$SEC_DIR/कोषसुरक्षालेखः" "$TEST_DIR/audit.new"
+    cp "$TEST_DIR/audit.good" "$SEC_DIR/कोषसुरक्षालेखः"
+    av $HEAD2 | grep -q "| 0$"
+    cp "$TEST_DIR/audit.new" "$SEC_DIR/कोषसुरक्षालेखः"
+    # once 64 more entries exist the recorded entry has left the ring: reported as uncheckable (2), not as fine
+    for _ in $(seq 1 64); do
+        YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf auth-unlock dave >/dev/null 2>&1
+    done
+    av $HEAD1 | grep -q "| 2$"
     # audit-reseal: an operator re-chains a log that cannot verify (here: a damaged file) and it verifies again
     printf '\x5a' | dd of="$SEC_DIR/कोषसुरक्षालेखः" bs=1 seek=100 conv=notrunc 2>/dev/null
     YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf audit-verify 2>&1 | grep -q "लेखपरीक्षा | 0 |"
@@ -692,4 +709,4 @@ EXTEOF
 fi
 
 echo ""
-echo "ALL 26 KOSHADB v0.9.2 SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"
+echo "ALL 26 KOSHADB v0.9.3 SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"

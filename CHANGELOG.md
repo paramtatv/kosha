@@ -4,6 +4,16 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.3] — Audit Log Verification Against an Externally Recorded Head
+
+### Added
+- **`audit-verify <entries> <hex>`** checks the log against a head recorded earlier with `audit-head` and prints a fourth field: `1` the log still contains that entry with that digest (it extends the recorded log), `0` it does not or the log now has fewer entries (rewritten or rolled back), `2` that entry has left the 64-entry ring and can no longer be checked. This is the check that catches a rewrite by someone who holds both the log and `kosha_master.pem`, provided the head was stored somewhere they cannot write. Because the ring keeps 64 entries, a head must be recorded at least once every 64 events to stay checkable. Plain `audit-verify` prints the same three fields as before.
+
+### Verification
+- **26/26** test groups pass (`make test`). New checks: an older and a newer recorded head both verify; a wrong digest, a head with a higher entry count than the log, and an older log file put back all fail; a head 64 entries old reports `2`.
+
+---
+
 ## [v0.9.2] — Closing the `v0.9.1` Known Limits: Full-Strength Verifiers, Timed Lockout, Single-Use Proxy Signatures, Keyed Audit Chain & Tenant Isolation on Write
 
 Addresses the limits listed under `v0.9.1` and four gaps found while fixing them. Two changes need action on upgrade; see **Upgrading**.

@@ -1,4 +1,4 @@
-# कोषDB (KoshaDB) v0.9.2 — 100% Pure Sassembly v1.2.1 (.t1)
+# कोषDB (KoshaDB) v0.9.3 — 100% Pure Sassembly v1.2.1 (.t1)
 # Unified Relational (Dynamic CREATE TABLE + 8 PG Types + JSONB) + pgvector + Apache AGE
 # + Hybrid GraphRAG + SCRAM-SHA-256 / .pem Auth / IPv4 Ringfence / TDE + Extended Query pgwire v3.0
 
