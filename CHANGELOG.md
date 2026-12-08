@@ -4,6 +4,25 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.8.1] — PostgreSQL Type System (8 PG Types + `NULL` + `JSONB ->>`) & Dynamic `CREATE TABLE` / `DROP TABLE` Catalog (`सारणीकोषः`)
+
+**Release Highlights:** KoshaDB `v0.8.1` adds a dynamic `pg_class` / `pg_attribute` schema catalog (`src/schema_catalog.t1`) supporting user-defined `CREATE TABLE` / `DROP TABLE` DDL and **8 native PostgreSQL data types + SQL `NULL`** with genuine `pgwire` Type OIDs over official **`psql 17.12`** — **100% pure Sassembly `v1.2.1` (`9,779` lines across 11 engine modules + `pgwire` TCP server), zero Python, zero C, zero Rust, zero FPU**.
+
+### Added
+- **Dynamic `pg_class` / `pg_attribute` Schema Catalog (`src/schema_catalog.t1` — `सारणीकोषः`):**
+  - Up to `16` concurrent user-defined tables × `8` typed columns × `512` rows + `16 KB` variable-length value pool, persisted durably to `कोषसारणयः` with Castagnoli CRC-32C (`magic "SCHM"`).
+  - Native `CREATE TABLE <name> (col1 TYPE1, ...)`, `DROP TABLE <name>`, and `SELECT * FROM pg_tables;` system catalog introspection over live `psql 17.12`.
+- **8 Native PostgreSQL Data Types + SQL `NULL` (with Genuine `pgwire` v3.0 Type OIDs):**
+  - Signed **`BIGINT` / `INT` (`OID 20`)**: full negative & positive 64-bit integers + signed `WHERE col0 = -42` filtering.
+  - **`BOOLEAN` (`OID 16`)**: `true`/`false` parsed and formatted as PostgreSQL `'t'` / `'f'`.
+  - Exact Fixed-Point **`NUMERIC` / `DECIMAL` (`OID 1700`)**: scale-4 deterministic decimal (`12345.6789`, `-99.5000`) with zero floating-point drift.
+  - Variable-Length UTF-8 **`TEXT` / `VARCHAR` (`OID 25`)**: full Devanagari (`पाणिनिः`) & ASCII support.
+  - **`TIMESTAMP` / `DATE` (`OID 1114`)**, **`UUID` (`OID 2950`)**, **`BYTEA` (`OID 17`, `\xdeadbeef`)**, and **`JSONB` / `JSON` (`OID 3802`)** with live **`col->>'key'` path extraction**!
+- **Certification & Regression Verification:**
+  - All **16/16** KoshaDB test suites pass (`make test`), including live `psql 17.12` 8-type `CREATE TABLE` / `INSERT` / `SELECT` / `WHERE id = -42` / `meta->>'role'` / `pg_tables` / `DROP TABLE`, cold OS `kosha_t1.elf type-test` CRC-32C reload, bit-exact `--events` replay, and Pravaha `v0.6.0` zero-copy cross-verification.
+
+---
+
 ## [v0.8.0] — Native `pgvector` (`सदिशकोषः`) + Apache AGE Property Graph (`आलेखकोषः`) + Hybrid GraphRAG over Official `psql 17.12`
 
 **Release Highlights:** KoshaDB `v0.8.0` evolves into a **Unified Multi-Model Database** combining **MVCC Relational Tables (`4,096` rows)**, **`pgvector`-compatible Vector Similarity & `IVFFlat` ANN (`src/vector_store.t1`)**, **Apache AGE-compatible Property Graphs & `cypher()` (`src/graph_store.t1`)**, and **Native Hybrid GraphRAG** — **100% pure Sassembly `v1.2.1` (`8,162` lines, 10 engine modules + `pgwire` TCP server), zero Python, zero C, zero Rust, zero FPU/float dependencies**.

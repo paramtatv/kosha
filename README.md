@@ -1,8 +1,11 @@
-# कोषDB (KoshaDB) v0.8.0 — Unified Relational + `pgvector` + Apache AGE Property Graph + Hybrid GraphRAG Database in 100% Pure Sanskrit (Sassembly `v1.2.1`)
+# कोषDB (KoshaDB) v0.8.1 — Unified Relational (Dynamic `CREATE TABLE` + 8 PG Types + `JSONB`) + `pgvector` + Apache AGE Property Graph + Hybrid GraphRAG Database in 100% Pure Sanskrit (Sassembly `v1.2.1`)
 
-**कोषDB (`KoshaDB`)** is a **100% pure Sassembly** multi-model database engine combining **MVCC Relational Tables**, **`pgvector`-compatible Vector Similarity & `IVFFlat` ANN (`सदिश-कोषः`)**, **Apache AGE-compatible Property Graphs & `cypher()` (`आलेख-कोषः`)**, and **Native Hybrid GraphRAG** — served live over official **`psql 17.12`** TCP (`pgwire` v3.0) with **zero Python, zero C, zero Rust runtime, zero OpenSSL, zero FPU/float dependencies**.
+**कोषDB (`KoshaDB`)** is a **100% pure Sassembly** multi-model database engine combining **MVCC Relational Tables with Dynamic `CREATE TABLE`/`DROP TABLE` & 8 PostgreSQL Data Types (`सारणीकोषः`)**, **`pgvector`-compatible Vector Similarity & `IVFFlat` ANN (`सदिश-कोषः`)**, **Apache AGE-compatible Property Graphs & `cypher()` (`आलेख-कोषः`)**, and **Native Hybrid GraphRAG** — served live over official **`psql 17.12`** TCP (`pgwire` v3.0) with **zero Python, zero C, zero Rust runtime, zero OpenSSL, zero FPU/float dependencies**.
 
-With **v0.8.0**, KoshaDB spans **10 pure `.t1` engine modules + 1 live `pgwire` v3.0 TCP server** (`8,262` total lines compiled natively in **`1.98 s`** on **[Sassembly `v1.2.1`](https://github.com/paramtatv/sassembly)**):
+With **v0.8.1**, KoshaDB spans **11 pure `.t1` engine modules + 1 live `pgwire` v3.0 TCP server** (`9,779` total lines compiled natively on **[Sassembly `v1.2.1`](https://github.com/paramtatv/sassembly)**):
+- **PostgreSQL Type System & Dynamic `CREATE TABLE` Catalog (`src/schema_catalog.t1` — `सारणीकोषः`):**
+  - Dynamic `pg_class` / `pg_attribute` catalog (`CREATE TABLE`, `DROP TABLE`, `SELECT * FROM pg_tables;`) persisted to `कोषसारणयः` with Castagnoli CRC-32C.
+  - **8 Native PostgreSQL Data Types + SQL `NULL`** with genuine `pgwire` Type OIDs: signed **`BIGINT`/`INT` (`OID 20`)**, **`BOOLEAN` (`OID 16`)**, exact fixed-point **`NUMERIC`/`DECIMAL` (`OID 1700`, scale 4, zero float drift)**, UTF-8 **`TEXT`/`VARCHAR` (`OID 25`)**, **`TIMESTAMP`/`DATE` (`OID 1114`)**, **`UUID` (`OID 2950`)**, **`JSONB`/`JSON` (`OID 3802`, with live `->> 'key'` extraction!)**, and **`BYTEA` (`OID 17`)**.
 - **`pgvector`-Compatible Vector Engine (`src/vector_store.t1` — `सदिशकोषः`):** Up to `512` quantized `int16` vectors × `32` dimensions (zero-FPU offset-binary arithmetic), `<->` (L2 Squared), `<=>` (Cosine Distance `0.0000`–`2.0000` via deterministic integer Newton-Raphson `वर्गमूलम्`), `<#>` (Negative Inner Product), **`O(N log K)` Binary Max-Heap Top-K KNN**, and **`IVFFlat` ANN Index** (K-Means + CSR posting lists + `probes`), persisted to `कोषसदिशः` with Castagnoli CRC-32C.
 - **Apache AGE-Compatible Property Graph Engine (`src/graph_store.t1` — `आलेखकोषः`):** Up to `512` labeled vertices & `2,048` directed labeled weighted edges, **`O(V + E)` CSR Adjacency Index**, bounded multi-hop **`MATCH (a)-[:LABEL*1..H]->(b)`**, unweighted **BFS `shortestPath`**, weighted **Dijkstra Binary Min-Heap shortest path**, and fixed-point **PageRank**, persisted to `कोषआलेखः` with Castagnoli CRC-32C.
 - **Native Hybrid GraphRAG + Live Official `psql 17.12` SQL (`src/pgwire.t1` → `build/kosha_pg.elf`, `137.2 KB`):** Official **`psql 17.12`** executes live `INSERT INTO vecs`, `ORDER BY emb <-> / <=> '[...]' LIMIT K`, `cypher('g', $$ CREATE / MATCH / shortestPath / weightedShortestPath $$)`, `graphrag('[...]', k, hops)` streaming UTF-8 Devanagari/ASCII text from `पाठकोषः`, PLUS full relational `JOIN`, `GROUP BY HAVING`, UTF-8 `TEXT`, and ACID `BEGIN`/`COMMIT`/`ROLLBACK` — with bit-exact offline deterministic replay (`--events`)!
@@ -21,14 +24,17 @@ flowchart TD
     CORE --> VEC["src/vector_store.t1 (सदिशकोषः) - Quantized Vectors, Min-Heap KNN & IVFFlat"]
     CORE --> GRP["src/graph_store.t1 (आलेखकोषः) - CSR Adjacency, MATCH, BFS, Dijkstra & PageRank"]
     CORE --> TXT["src/text_store.t1 (पाठकोषः) - 8 KB UTF-8 Devanagari & ASCII Store"]
+    CORE --> SCH["src/schema_catalog.t1 (सारणीकोषः) - CREATE TABLE, 8 PG Types & JSONB ->>"]
     CORE --> ENT["Enterprise Layer - locks.t1 (SI/WFG), security.t1 (RBAC/ChaCha20), ha_raft.t1 (Raft)"]
     PGW --> VEC
     PGW --> GRP
     PGW --> TXT
+    PGW --> SCH
     CORE --> CRC["src/crc32c.t1 (परीक्षकः) - Branchless 16-Entry Castagnoli CRC-32C"]
     VEC --> DISK1["कोषसदिशः (CRC-32C SSD)"]
     GRP --> DISK2["कोषआलेखः (CRC-32C SSD)"]
     TXT --> DISK3["कोषपाठः (CRC-32C SSD)"]
+    SCH --> DISK5["कोषसारणयः (CRC-32C SSD)"]
     CRC --> DISK4["कोषसूची + कोषपृष्ठम्0..7 + कोषअग्रलेखः (CRC-32C SSD)"]
     DISK4 -. "Zero-Copy Bridge" .-> PRAVAHA["Pravaha HTTP/1.1 Server (src/kosha_bridge.t1)"]
 ```
@@ -59,7 +65,31 @@ sequenceDiagram
 
 ---
 
-## Live Official `psql 17.12` Session: `pgvector` + Apache AGE `cypher()` + Hybrid GraphRAG
+## Live Official `psql 17.12` Session: Dynamic `CREATE TABLE` (8 PG Types + `JSONB ->>`) + `pgvector` + Apache AGE + GraphRAG
+
+```text
+$ psql "host=127.0.0.1 port=5432 user=paramtatv dbname=kosha sslmode=disable" \
+    -c "CREATE TABLE accounts (id BIGINT PRIMARY KEY, active BOOLEAN, balance NUMERIC(12,4), owner TEXT, created_at TIMESTAMP, uid UUID, meta JSONB, sig BYTEA);" \
+    -c "INSERT INTO accounts VALUES (1, true, 12345.6789, 'पाणिनिः', '2026-12-08 22:15:00', '550e8400-e29b-41d4-a716-446655440000', '{\"role\":\"architect\",\"tier\":1}', '\\xdeadbeef');" \
+    -c "INSERT INTO accounts VALUES (-42, false, -99.5, 'Aryabhata', '2026-12-08 22:20:00', NULL, '{\"role\":\"mathematician\",\"tier\":2}', '\\x010203');" \
+    -c "SELECT * FROM accounts;" \
+    -c "SELECT id, meta->>'role' FROM accounts;"
+
+CREATE TABLE
+INSERT 0 1
+INSERT 0 1
+ id  | active |  balance   |   owner   |     created_at      |                 uid                  |               meta                |    sig     
+-----+--------+------------+-----------+---------------------+--------------------------------------+-----------------------------------+------------
+   1 | t      | 12345.6789 | पाणिनिः    | 2026-12-08 22:15:00 | 550e8400-e29b-41d4-a716-446655440000 | {"role":"architect","tier":1}     | \xdeadbeef
+ -42 | f      |   -99.5000 | Aryabhata | 2026-12-08 22:20:00 |                                      | {"role":"mathematician","tier":2} | \x010203
+(2 rows)
+
+ id  |      val      
+-----+---------------
+   1 | architect
+ -42 | mathematician
+(2 rows)
+```
 
 ```text
 $ psql "host=127.0.0.1 port=5432 user=paramtatv dbname=kosha sslmode=disable" \
@@ -128,16 +158,17 @@ xychart-beta
 ```
 *(Lower line = KoshaDB Native `arm64`; Upper flat reference line = Local PostgreSQL `17.12` at `25.0 ms`)*
 
-### 3. Codebase Composition (`8,262` Lines of 100% Pure Sassembly `.t1`) & RAM Footprint
+### 3. Codebase Composition (`9,779` Lines of 100% Pure Sassembly `.t1`) & RAM Footprint
 
 ```mermaid
 pie showData
-    title KoshaDB v0.8.0 Pure Sassembly Codebase by Module (Lines)
-    "pgwire.t1 (SQL/Vector/Cypher TCP)" : 2427
-    "kosha.t1 (MVCC/ARIES/CLI/TPC-B)" : 2243
+    title KoshaDB v0.8.1 Pure Sassembly Codebase by Module (Lines)
+    "pgwire.t1 (SQL/DDL/Vector/Cypher TCP)" : 3318
+    "kosha.t1 (MVCC/ARIES/CLI/TPC-B)" : 2266
     "btree.t1 (B+Tree/JOIN/GROUP BY)" : 748
     "graph_store.t1 (Apache AGE Graph)" : 677
     "vector_store.t1 (pgvector/IVFFlat)" : 673
+    "schema_catalog.t1 (CREATE TABLE/8 Types)" : 603
     "complex_bench.t1 (Q1-Q5/Min-Heap)" : 384
     "locks.t1 (SI & WFG Deadlocks)" : 375
     "security.t1 (RBAC/RLS/ChaCha20)" : 287
@@ -207,6 +238,7 @@ make bench-vec-graph # Runs 500x16d Vector (L2/Cosine/IVFFlat) & 500V/2000E Grap
 
 | Ecosystem Concept | KoshaDB `v0.8.0` (Sanskrit `.t1`) | Module |
 |---|---|---|
+| **Dynamic `CREATE TABLE` + 8 PG Types + `JSONB ->>`** | `सारणीकोषः` (`सारणीसृष्टिः`, `स्तम्भयोजनम्`, `जसननिष्कर्षणम्`) | `pg_class`/`pg_attribute` catalog, `BIGINT`/`BOOL`/`NUMERIC`/`TEXT`/`TIMESTAMP`/`UUID`/`JSONB`/`BYTEA` + `NULL` (`src/schema_catalog.t1`) |
 | **`pgvector` (`<->`, `<=>`, `<#>`, `IVFFlat`)** | `सदिशकोषः` (`सदिशखोजः`, `गुच्छनिर्माणम्`, `गुच्छखोजः`, `वर्गमूलम्`) | 512×32 quantized vectors, Binary Max-Heap KNN & IVFFlat (`src/vector_store.t1`) |
 | **Apache AGE (`cypher()`, CSR, `MATCH`, `shortestPath`)** | `आलेखकोषः` (`संलग्नतानिर्माणम्`, `आलेखखोजः`, `लघुपथः`, `भारलघुपथः`, `पृष्ठक्रमगणना`) | 512V/2,048E property graph, BFS, Dijkstra & PageRank (`src/graph_store.t1`) |
 | **Dynamic-SQL + Vector + Graph `pgwire` v3.0 (`psql 17.12`)** | `पोजालम्` (SQL + `JOIN`/`GROUP BY` + `vecs` + `cypher()` + `graphrag()` + ACID TX) | Live TCP server + deterministic replay (`src/pgwire.t1`) |
@@ -249,6 +281,7 @@ make test && make postgresbench           # Run all 15 suites & PostgresBench-st
 - [x] **v0.7.1 — Binary Min-Heap `O(N log K)` Top-K Sort (Q4 parity with PG 17.12), Variable-Length UTF-8 `TEXT` Column Store (`पाठकोषः`), & Dynamic Runtime SQL + Live Durable DML over Official `psql 17.12` TCP**
 - [x] **v0.7.2 — 4× Scaled 4,096-Row Pool (`8 × 512`) & 8 KB UTF-8 `TEXT` Store, plus Live Multi-Table Hash `JOIN`, `GROUP BY HAVING`, UTF-8 `TEXT` & ACID `BEGIN`/`COMMIT`/`ROLLBACK` over Official `psql 17.12`**
 - [x] **v0.8.0 — Unified Relational + `pgvector` (`सदिशकोषः`: `<->`, `<=>`, `<#>`, Binary Max-Heap KNN, `IVFFlat`) + Apache AGE Property Graph (`आलेखकोषः`: CSR, `cypher()`, `MATCH`, BFS `shortestPath`, Dijkstra, PageRank) + Native Hybrid GraphRAG over Official `psql 17.12`**
+- [x] **v0.8.1 — PostgreSQL Type System (`BIGINT`, `BOOL`, exact fixed-point `NUMERIC`, `TEXT`, `TIMESTAMP`, `UUID`, `JSONB ->>`, `BYTEA`, SQL `NULL`) & Dynamic `CREATE TABLE` / `DROP TABLE` / `pg_tables` Catalog (`सारणीकोषः`)**
 
 ### Next (`v0.8.x` → `v1.0 GA`)
 - Full PostgreSQL Type System (`BOOL`, signed `INT64`, fixed-point `NUMERIC`, `TIMESTAMP`, `UUID`, `BYTEA`, `JSONB`) + dynamic `CREATE TABLE` catalog, HNSW multi-layer vector graph, dirty-page-only `pgwire` WAL commits + native socket execution, multi-client `pgbench -c N` pooling, and unbounded multi-GB `fdatasync` NVMe pages.

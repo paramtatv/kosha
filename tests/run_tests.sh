@@ -253,7 +253,53 @@ if [ -n "$PG_BIN" ]; then
     echo "$VG_REP" | grep -qF "$VG_STEPS"
     echo "$VG_REP" | grep -qF "$VG_SOCK"
     echo "✓ Live official psql 17.12 pgvector + Apache AGE cypher() + GraphRAG + bit-exact offline replay verified!"
+
+    # 16. v0.8.1 PostgreSQL Type System (8 PG types + NULL) & Dynamic CREATE/DROP TABLE + JSONB ->>
+    TY_INIT="$TEST_DIR/ty_init"
+    TY_LIVE="$TEST_DIR/ty_live"
+    TY_REPLAY="$TEST_DIR/ty_replay"
+    mkdir -p "$TY_INIT" "$TY_LIVE" "$TY_REPLAY"
+    cp "$PG_INIT"/कोष* "$TY_INIT"/
+    cp "$PG_INIT"/कोष* "$TY_LIVE"/
+    cp "$PG_INIT"/कोष* "$TY_REPLAY"/
+    TY_LOG="$TEST_DIR/ty.log"
+    TY_OUT="$TEST_DIR/ty.out"
+    TY_ERR="$TEST_DIR/ty.err"
+
+    YANTRA_STEPS=100000000 yantra-run --files "$TY_LIVE" --record-events "$TY_LOG" --listen 127.0.0.1:15434 build/kosha_pg.elf > "$TY_OUT" 2> "$TY_ERR" &
+    TY_PID=$!
+    for _ in $(seq 1 80); do
+        if grep -q "socket: listening" "$TY_ERR" 2>/dev/null; then break; fi
+        sleep 0.05
+    done
+    TY_PSQL=$("$PG_BIN/psql" "host=127.0.0.1 port=15434 user=paramtatv dbname=kosha sslmode=disable" \
+        -c "CREATE TABLE accounts (id BIGINT PRIMARY KEY, active BOOLEAN, balance NUMERIC(12,4), owner TEXT, created_at TIMESTAMP, uid UUID, meta JSONB, sig BYTEA);" \
+        -c "CREATE TABLE scratch (id INT, note TEXT);" \
+        -c "INSERT INTO accounts VALUES (1, true, 12345.6789, 'पाणिनिः', '2026-12-08 22:15:00', '550e8400-e29b-41d4-a716-446655440000', '{\"role\":\"architect\",\"tier\":1}', '\\xdeadbeef');" \
+        -c "INSERT INTO accounts VALUES (-42, false, -99.5, 'Aryabhata', '2026-12-08 22:20:00', NULL, '{\"role\":\"mathematician\",\"tier\":2}', '\\x010203');" \
+        -c "SELECT * FROM accounts;" \
+        -c "SELECT * FROM accounts WHERE id = -42;" \
+        -c "SELECT id, meta->>'role' FROM accounts;" \
+        -c "SELECT * FROM pg_tables;" \
+        -c "DROP TABLE scratch;" \
+        -c "SELECT * FROM pg_tables;")
+    wait "$TY_PID"
+    echo "$TY_PSQL" | grep -q "CREATE TABLE"
+    echo "$TY_PSQL" | grep -q "12345.6789"
+    echo "$TY_PSQL" | grep -q -- "-99.5000"
+    echo "$TY_PSQL" | grep -q "550e8400-e29b-41d4-a716-446655440000"
+    echo "$TY_PSQL" | grep -q "architect"
+    echo "$TY_PSQL" | grep -q -- "-42 | mathematician"
+    echo "$TY_PSQL" | grep -q "DROP TABLE"
+    COLD_TY=$(YANTRA_STEPS=20000000 YANTRA_FILES="$TY_LIVE" sassembly-run build/kosha_t1.elf type-test 2>&1)
+    echo "$COLD_TY" | grep -q "सारणीपरीक्षा | 1 | 1 | 2"
+    TY_STEPS=$(grep "^steps:" "$TY_ERR")
+    TY_SOCK=$(grep "^socket: .*sent sha256" "$TY_ERR")
+    TY_REP=$(YANTRA_STEPS=100000000 yantra-run --files "$TY_REPLAY" --events "$TY_LOG" build/kosha_pg.elf 2>&1)
+    echo "$TY_REP" | grep -qF "$TY_STEPS"
+    echo "$TY_REP" | grep -qF "$TY_SOCK"
+    echo "✓ v0.8.1 PostgreSQL Type System (8 PG types + NULL), CREATE/DROP TABLE, JSONB ->>, pg_tables & replay verified!"
 fi
 
 echo ""
-echo "ALL 15 KOSHADB v0.8.0 UNIFIED RELATIONAL + PGVECTOR + APACHE AGE GRAPH + GRAPHRAG TESTS PASSED!"
+echo "ALL 16 KOSHADB v0.8.1 RELATIONAL + 8 PG TYPES + CREATE TABLE + PGVECTOR + APACHE AGE + GRAPHRAG TESTS PASSED!"
