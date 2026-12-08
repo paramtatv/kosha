@@ -4,6 +4,39 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.1] — Security Hardening of the `v0.9.0` Perimeter (review fixes)
+
+Fixes ten defects found in review of `v0.9.0`. Three of them change how the CLI and clients are used; see **Changed**.
+
+### Fixed
+- **Ringfence address spoofing.** The session address was taken from a client-supplied `client_ip`. The socket device serves the loopback only and has no peer-address register, so the address is now `127.0.0.1` unless a trusted proxy signed it (see **Changed**). An unsigned or wrongly signed claim is refused with `28000`.
+- **`SCRAM-SHA-256` replay.** The server nonce was the constant `k91srv` and the `r=` in client-final was not checked. The nonce is now derived per login from a persisted counter (`कोषसत्रगणकः`) and the role's `ServerKey`, and client-final must echo it exactly.
+- **Reusable passwordless tokens.** A `KOSHA-PEM-V1` token is now single-use: its nonce must be a number strictly greater than the last one accepted for the role.
+- **Low-entropy keys.** `tde-init` used 8 bits of its seed and `keygen` 16 bits, both with default seeds. Keys are now `HMAC-SHA256` of a caller-supplied secret of at least 32 octets; there are no defaults.
+- **Tenant RLS on `UPDATE`.** The department check ran only on the fixed-offset fast path. It now runs on the general `UPDATE ... SET val1` loop and on `UPDATE ... SET name = '...'`.
+- **`CREATE ROLE` options read from the password.** Options are parsed word by word and parsing stops at `PASSWORD` or the first quote.
+- **Statement hijacking.** `CREATE`/`ALTER`/`DROP` and `current_user`/`pg_roles`/`pg_audit_log`/`pg_tables` were matched as substrings anywhere in the query. They are now matched as keywords in position. `ALTER ROLE x <anything>` no longer locks the role; only `LOCK` does.
+- **Audit log after 64 events.** `audit-verify` returned "intact" unchecked once the ring wrapped. The chain now carries an anchor across wraps and is always verified. A file that fails its magic or CRC-32C check is reported as not intact.
+- **Remote lockout of the only admin.** The last usable `ADMIN` role is never auto-locked. Other roles still lock after five failures.
+- **Passwords longer than 64 octets.** The verifier is now derived from the whole password.
+
+### Changed
+- `tde-init <secret>` and `keygen <user> <secret> [level] [dept]` take a secret of at least 32 octets, for example `"$(head -c 32 /dev/urandom | xxd -p -c 64)"`. With no secret they read a host-provided pool file `.entropy` in the data directory. A short secret is refused and nothing is written.
+- New CLI commands: `auth-unlock <user>` (offline unlock), `auth-proxy-init <secret>` (writes the proxy key `कोषप्रतिनिधिकुञ्जी`) and `auth-proxy-sign <user> <ipv4>` (prints the signature).
+- A forwarding proxy passes the client address as `options='-c client_ip=<ip> -c proxy_sig=<sig>'`.
+- `scripts/kosha-psql` sends a microsecond clock reading as the token nonce.
+
+### Known limits
+- The machine has no clock, so a lock cannot expire; it is cleared by `ALTER ROLE ... UNLOCK` or `auth-unlock`. The last admin is exempt from lockout, so its password can be guessed online without limit.
+- The proxy signature is fixed per (user, address); whoever can read the proxy-to-server hop can reuse it for that same user and address.
+- The audit chain is unkeyed. It detects edits to the retained 64 entries, not a rewrite of the whole chain by someone who can write the file.
+- A v0.9.0 audit file that had already wrapped has no anchor and verifies as not intact.
+
+### Verification
+- **24/24** test groups pass (`make test`). New checks: a recorded login replayed against the next server state is refused; a token presented twice is refused the second time; spoofed and mis-signed addresses are refused; three `UPDATE` spellings against another tenant's row all return `UPDATE 0`; a password containing `superman1 dept7 writer` yields a `READER`; `CREATE TABLE user_roles` creates a table; five bad logins do not lock the last admin; the audit chain verifies after 110 entries and a damaged file does not.
+
+---
+
 ## [v0.9.0] — Enterprise Identity, Roles, IPv4 CIDR Ringfencing, `SCRAM-SHA-256`, Passwordless `.pem` Key Auth & Hash-Chained Audit Log (`ZERO OpenSSL`)
 
 **Release Highlights:** KoshaDB `v0.9.0` adds a complete, PostgreSQL-compatible security perimeter across `kosha_pg.elf` and `kosha_t1.elf` — **100% pure Sassembly `v1.2.1` (`13,178` lines across 14 `.t1` modules), zero OpenSSL, zero C, zero Rust, zero Python**.

@@ -42,7 +42,12 @@ if [[ -n "$KEY_FILE" ]]; then
         exit 1
     fi
     SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-    NONCE="$(date +%s)$$"
+    # The server accepts a token only if its nonce is strictly greater than the last one it accepted for
+    # this role (replay guard), so the nonce is a clock reading: microseconds since the epoch.
+    NONCE="$(perl -MTime::HiRes=time -e 'printf("%.0f", time() * 1000000)' 2>/dev/null || true)"
+    if [[ ! "$NONCE" =~ ^[0-9]{16,18}$ ]]; then
+        NONCE="$(date +%s)000000"
+    fi
     TOK="$(YANTRA_STEPS=50000000 YANTRA_FILES="$DATA_DIR" sassembly-run "$SCRIPT_DIR/build/kosha_t1.elf" auth-token "$KEY_FILE" "$USER_NAME" "$NONCE" | awk '/^KOSHA-PEM-V1:/{print; exit}')"
     if [[ -z "$TOK" ]]; then
         echo "Error: failed to sign passwordless token from $KEY_FILE" >&2
