@@ -1,4 +1,4 @@
-# Data files at rest. Sourced by tests/run_tests.sh (uses TEST_DIR, PG_BIN). TCP ports 15700-15729.
+# Data files at rest. Sourced by tests/run_tests.sh (uses TEST_DIR, PG_BIN). TCP ports 15700-15729, 16400-16419.
 # With a master key every file that holds table data is encrypted (KOSHATDE header, HMAC-SHA256 tag,
 # ChaCha20); without a key the files are what they were before (the groups above check that).
 TDE_DIR="$TEST_DIR/tde_enc"       # keyed from the start
@@ -22,7 +22,9 @@ tde_all_enc() {
     local f n=0
     for f in "$1"/कोष* "$1"/प्रतिकृतिलेखः; do
         [ -f "$f" ] || continue
-        case "$(basename "$f")" in कोषगुप्तिः|कोषअधिकारः|कोषपरिमण्डलः|कोषसुरक्षालेखः|कोषसत्रगणकः|कोषनीतिः|कोषजालताला|कोषप्रतिनिधिकुञ्जी|कोषप्रतिनिधिगणकः) continue ;; esac
+        # v0.9.7: role, rule, audit, policy and counter files are data too; only the marker and the journal
+        # of a rekey/decrypt have their own magic
+        case "$(basename "$f")" in कोषगुप्तिः|कोषगुप्तक्रिया) continue ;; esac
         [ "$(xxd -p -l 8 "$f")" = "4b4f534841544445" ] || { echo "not encrypted: $f" >&2; return 1; }
         n=$((n + 1))
     done
@@ -33,7 +35,9 @@ TDE_SECRET2="$(head -c 32 /dev/urandom | xxd -p -c 64)"
 
 # 1. a key first, then 6,000 rows in one bulk load: 8 home pages + overflow pages 8..11, all encrypted
 tde_has "$TDE_DIR" "मुख्यकुञ्जीनिर्माणम् | 1" tde-init "$TDE_SECRET"
-[ -s "$TDE_DIR/kosha_master.pem" ] && [ "$(wc -c < "$TDE_DIR/कोषगुप्तिः" | tr -d ' ')" -eq 48 ]
+# the marker: magic, epoch, check value, format number 2 (56 octets; releases before v0.9.7 wrote 48)
+[ -s "$TDE_DIR/kosha_master.pem" ] && [ "$(wc -c < "$TDE_DIR/कोषगुप्तिः" | tr -d ' ')" -eq 56 ]
+[ "$(xxd -p -s 48 -l 8 "$TDE_DIR/कोषगुप्तिः")" = "0200000000000000" ]
 [ "$(xxd -p -l 8 "$TDE_DIR/कोषगुप्तिः")" = "4b4f53484154444d" ]
 tde_has "$TDE_DIR" "निवेशाः 6000 | अन्वेषणानि 20000 | योगफलम् 1091630000 | लिखितपृष्ठानि 12" bench-ops 6000
 tde_has "$TDE_PLAIN" "निवेशाः 6000 | अन्वेषणानि 20000 | योगफलम् 1091630000 | लिखितपृष्ठानि 12" bench-ops 6000
@@ -82,7 +86,7 @@ if [ -n "$PG_BIN" ]; then
     # 2. the pgwire server on the encrypted directory: rows in overflow pages, TEXT, a dynamic table,
     #    vectors and graph data, each with a value that is easy to find in a plain file
     tde_load() {  # the same statements for the encrypted directory and its plain twin
-        tde_psql "$1" "$2" "SELECT COUNT(*) FROM t;" "SELECT * FROM t WHERE id = 5999;" \
+        tde_psql "$1" "$2" "SELECT COUNT(*), SUM(val1) FROM t;" "SELECT * FROM t WHERE id = 5999;" \
             "INSERT INTO t VALUES (7001, 777, 3);" "UPDATE t SET val1 = 123456 WHERE id = 5999;" \
             "UPDATE t SET name = 'गुप्तपाठः-ZEBRA-7731' WHERE id = 7001;" \
             "CREATE TABLE vault (id BIGINT, note TEXT);" "INSERT INTO vault VALUES (1, 'QUOKKA-DYN-5519');" \
@@ -90,7 +94,7 @@ if [ -n "$PG_BIN" ]; then
             "SELECT * FROM cypher('g', \$\$ CREATE (:Scholar {id: 101, val: 48879}) \$\$) AS (v agtype);" \
             "SELECT * FROM cypher('g', \$\$ CREATE (:Scholar {id: 102, val: 7}) \$\$) AS (v agtype);" \
             "SELECT * FROM cypher('g', \$\$ CREATE (101)-[:KNOWS {w: 3}]->(102) \$\$) AS (e agtype);" \
-            "SELECT * FROM t WHERE id = 5999;" "SELECT COUNT(*) FROM t;"
+            "SELECT * FROM t WHERE id = 5999;" "SELECT COUNT(*), SUM(val1) FROM t;"
     }
     TDE_PG="$(tde_load "$TDE_DIR" 15700)"
     TDE_PG_PLAIN="$(tde_load "$TDE_PLAIN" 15701)"
@@ -108,7 +112,7 @@ if [ -n "$PG_BIN" ]; then
     tde_hex_in "$TDE_PLAIN" "40e2010000000000" && ! tde_hex_in "$TDE_DIR" "40e2010000000000"      # val1 123456
     ! tde_hex_in "$TDE_DIR" "8877665544332211"
     # 3. restart: the server and the CLI engine both read back what the other wrote
-    TDE_PG2="$(tde_psql "$TDE_DIR" 15702 "SELECT COUNT(*) FROM t;" "SELECT id, val1, name FROM t WHERE id = 7001;" \
+    TDE_PG2="$(tde_psql "$TDE_DIR" 15702 "SELECT COUNT(*), SUM(val1) FROM t;" "SELECT id, val1, name FROM t WHERE id = 7001;" \
         "SELECT * FROM vault;" "SELECT id, dist FROM vecs ORDER BY emb <-> '[31337, 20, 30, 40]' LIMIT 1;" \
         "SELECT * FROM cypher('g', \$\$ MATCH (a {id: 101})-[:KNOWS*1..2]->(b) RETURN b \$\$) AS (v agtype);" \
         "SELECT * FROM t WHERE id = 9001;")"
@@ -140,7 +144,7 @@ tde_has "$TDE_DIR" "गुप्तकोषः | 3 | कुञ्जीना�
 tde_has "$TDE_DIR" "गुप्तकोषः | 3 | कुञ्जीनास्ति"
 tde_has "$TDE_DIR" "गुप्तसारः | अगुप्तानि 0 | गुप्तानि 0 | दोषाः [1-9]" tde-status
 if [ -n "$PG_BIN" ]; then
-    tde_psql "$TDE_DIR" 15703 "SELECT COUNT(*) FROM t;" "INSERT INTO t VALUES (9501, 1, 1);" | grep -q "FATAL:  data directory is encrypted and the master key is missing"
+    tde_psql "$TDE_DIR" 15703 "SELECT COUNT(*), SUM(val1) FROM t;" "INSERT INTO t VALUES (9501, 1, 1);" | grep -q "FATAL:  data directory is encrypted and the master key is missing"
 fi
 [ "$(tde_sums "$TDE_DIR")" = "$TDE_SUM0" ]
 # another key (made in a scratch directory)
@@ -151,7 +155,7 @@ TDE_SUM1="$(tde_sums "$TDE_DIR")"
 tde_has "$TDE_DIR" "गुप्तकोषः | 4 | कुञ्जीभिन्ना" status
 tde_has "$TDE_DIR" "गुप्तकोषः | 4 | कुञ्जीभिन्ना" insert 9502 1 1
 if [ -n "$PG_BIN" ]; then
-    tde_psql "$TDE_DIR" 15704 "SELECT COUNT(*) FROM t;" | grep -q "FATAL:  data directory is encrypted and the master key is missing or is not the key"
+    tde_psql "$TDE_DIR" 15704 "SELECT COUNT(*), SUM(val1) FROM t;" | grep -q "FATAL:  data directory is encrypted and the master key is missing or is not the key"
 fi
 [ "$(tde_sums "$TDE_DIR")" = "$TDE_SUM1" ]
 # the right key again: everything is there
@@ -180,7 +184,7 @@ for TDE_OFF in 300 30; do
     tde_has "$TDE_BAD" "गुप्तपत्रम् | कोषपृष्ठम्9 | 3" tde-status
     grep -q "गुप्तपत्रम् | कोषपृष्ठम्8 | 2" "$TEST_DIR/tde.cli"
     if [ -n "$PG_BIN" ]; then
-        tde_psql "$TDE_BAD" 15705 "SELECT COUNT(*) FROM t;" "INSERT INTO t VALUES (9505, 1, 1);" | grep -q "FATAL:  encrypted data file failed its integrity check"
+        tde_psql "$TDE_BAD" 15705 "SELECT COUNT(*), SUM(val1) FROM t;" "INSERT INTO t VALUES (9505, 1, 1);" | grep -q "FATAL:  encrypted data file failed its integrity check"
     fi
     [ "$(tde_sums "$TDE_BAD")" = "$TDE_SUM3" ]
 done
@@ -245,10 +249,323 @@ if [ -n "$PG_BIN" ]; then
     ! grep -a -q "OKAPI-4417" "$TDE_DIR"/*
     # started some other way, without the key: refused; nothing changes
     TDE_SUM5="$(tde_sums "$TDE_DIR")"
-    tde_psql "$TDE_DIR" 15707 "SELECT COUNT(*) FROM t;" | grep -q "FATAL:  data directory is encrypted and the master key is missing"
+    tde_psql "$TDE_DIR" 15707 "SELECT COUNT(*), SUM(val1) FROM t;" | grep -q "FATAL:  data directory is encrypted and the master key is missing"
     [ "$(tde_sums "$TDE_DIR")" = "$TDE_SUM5" ]
     TDE_SRV2="$(tde_serve 15708 "SELECT id, val1, name FROM t WHERE id = 7002;")"
     echo "$TDE_SRV2" | grep -qx "7002|4660|बाह्यकुञ्जी-OKAPI-4417"
+    # v0.9.7: with a master key the launcher does not keep the client event log (it is plain text);
+    # --record-log / KOSHA_RECORD_LOG=1 asks for DATA/pg.log, which `make replay-pg` reads
+    [ ! -e "$TDE_DIR/pg.log" ]
+    TDE_SRV3="$(KOSHA_RECORD_LOG=1 tde_serve 16400 "SELECT id, val1 FROM t WHERE id = 7002;")"
+    echo "$TDE_SRV3" | grep -q "^7002|4660"
+    grep -q "WARNING: --record-log" "$TEST_DIR/tde_serve.err"
+    # (the log holds what the client sent as hex octets: the statement text is in it)
+    [ -s "$TDE_DIR/pg.log" ] && grep -q "$(printf 'id = 7002' | xxd -p)" "$TDE_DIR/pg.log"
+    tde_serve 16401 "SELECT id FROM t WHERE id = 7002;" | grep -q "^7002"
+    grep -q "WARNING: .*pg.log is an event log of an earlier run" "$TEST_DIR/tde_serve.err"
+    rm "$TDE_DIR/pg.log"
     mv "$TDE_OUT/master.pem" "$TDE_DIR/kosha_master.pem"
 fi
+
+# ---------------------------------------------------------------------------------------------------------
+# v0.9.7
+# ---------------------------------------------------------------------------------------------------------
+TDE_SECRET3="$(head -c 32 /dev/urandom | xxd -p -c 64)"
+TDE_SECRET4="$(head -c 32 /dev/urandom | xxd -p -c 64)"
+tde_magic() { xxd -p -l 8 "$1"; }
+TDE_ENC_MAGIC="4b4f534841544445"
+
+# 9. roles, ringfence rules, audit log, start policy and the trusted-proxy key are encrypted with the data
+TDE_AUTH="$TEST_DIR/tde_auth"; TDE_AUTH_PLAIN="$TEST_DIR/tde_auth_plain"
+mkdir -p "$TDE_AUTH" "$TDE_AUTH_PLAIN"
+tde_has "$TDE_AUTH" "मुख्यकुञ्जीनिर्माणम् | 1" tde-init "$TDE_SECRET"
+for TDE_D in "$TDE_AUTH" "$TDE_AUTH_PLAIN"; do
+    tde_has "$TDE_D" "निवेशाः 300 " bench-ops 300
+    tde_has "$TDE_D" "निवेशःसफलः 9001" insert 9001 1234605616436508552 3
+    tde_has "$TDE_D" "अधिकारप्रारम्भः | 1" auth-init wombatadmin 'Wombat-Pass-1' 64
+    tde_has "$TDE_D" "प्रतिनिधिकुञ्जी | 1" auth-proxy-init "$TDE_SECRET2"
+    tde_has "$TDE_D" "नीतिः | 1 | 1" auth-policy 1 1
+done
+for TDE_F in कोषअधिकारः कोषपरिमण्डलः कोषसुरक्षालेखः कोषनीतिः कोषप्रतिनिधिकुञ्जी; do
+    [ "$(tde_magic "$TDE_AUTH/$TDE_F")" = "$TDE_ENC_MAGIC" ] || { echo "not encrypted: $TDE_F" >&2; false; }
+    [ "$(tde_magic "$TDE_AUTH_PLAIN/$TDE_F")" != "$TDE_ENC_MAGIC" ]
+done
+tde_all_enc "$TDE_AUTH"
+# the audit log names the role in a plain directory and in no file of the encrypted one
+grep -a -q "wombatadmin" "$TDE_AUTH_PLAIN/कोषसुरक्षालेखः" && ! grep -a -q "wombatadmin" "$TDE_AUTH"/*
+python3 tools/tde/check_files.py "$TDE_AUTH" > "$TEST_DIR/tde.check"
+grep -q "^marker | bound | epoch [0-9]* | key ok$" "$TEST_DIR/tde.check"
+grep -q "^plain | 0$" "$TEST_DIR/tde.check"
+grep -q "^कोषसुरक्षालेखः | [0-9]* | ok$" "$TEST_DIR/tde.check"
+grep -q "^checked [0-9]* | mismatches 0$" "$TEST_DIR/tde.check"
+# everything is read back: the role and its weak verifier, the policy, the keyed audit chain and its head
+tde_has "$TDE_AUTH" "wombatadmin 64" auth-weak
+tde_has "$TDE_AUTH" "नीतिः | 1 | 1" auth-policy
+tde_has "$TDE_AUTH" "लेखपरीक्षा | 1 |" audit-verify
+TDE_HEAD="$(YANTRA_STEPS=4000000000 YANTRA_FILES="$TDE_AUTH" sassembly-run build/kosha_t1.elf audit-head 2>/dev/null | grep -E '^[0-9]+ [0-9a-f]{64}$')"
+[ -n "$TDE_HEAD" ]
+tde_has "$TDE_AUTH" "लेखपरीक्षा | 1 | [0-9]* | 1$" audit-verify $TDE_HEAD
+# a plain directory keeps the catalog form every release wrote without a key ("AUTH" magic ...401)
+[ "$(tde_magic "$TDE_AUTH_PLAIN/कोषअधिकारः")" = "4155544800000000" ]
+# a damaged audit log is a damaged log (never an empty one that verifies), the data stays served, and
+# audit-reseal replaces it
+cp -R "$TDE_AUTH" "$TEST_DIR/tde_auth_bad"
+printf '\x5a\xa5' | dd of="$TEST_DIR/tde_auth_bad/कोषसुरक्षालेखः" bs=1 seek=90 conv=notrunc 2>/dev/null
+tde_has "$TEST_DIR/tde_auth_bad" "लेखपरीक्षा | 0 |" audit-verify
+tde_has "$TEST_DIR/tde_auth_bad" "वृक्षकुञ्ज्यः 301 " status
+tde_has "$TEST_DIR/tde_auth_bad" "लेखपुनर्मुद्रणम् | 1" audit-reseal
+tde_has "$TEST_DIR/tde_auth_bad" "लेखपरीक्षा | 1 | 1" audit-verify
+# without the key: the audit log does not verify, the policy is the strict one, no role is listed
+mv "$TDE_AUTH/kosha_master.pem" "$TEST_DIR/tde_auth_key.keep"
+tde_has "$TDE_AUTH" "लेखपरीक्षा | 0 |" audit-verify
+tde_has "$TDE_AUTH" "नीतिः | 1 | 1" auth-policy
+tde_cli "$TDE_AUTH" auth-weak; ! grep -q "wombatadmin" "$TEST_DIR/tde.cli"
+mv "$TEST_DIR/tde_auth_key.keep" "$TDE_AUTH/kosha_master.pem"
+
+# 10. a role catalog in the v0.9.6 form (inner layer under the master key, one fixed nonce) still loads,
+#     and is rewritten without that layer by tde-encrypt and before a tde-rekey
+TDE_OLDCAT="$TEST_DIR/tde_oldcat"
+cp -R "$TDE_AUTH" "$TDE_OLDCAT"
+python3 tools/tde/make_legacy_catalog.py "$TDE_OLDCAT" | grep -q "^legacy catalog written"
+! cmp -s "$TDE_OLDCAT/कोषअधिकारः" "$TDE_AUTH/कोषअधिकारः"
+tde_has "$TDE_OLDCAT" "wombatadmin 64" auth-weak
+TDE_CAT_SUM="$(shasum < "$TDE_OLDCAT/कोषअधिकारः")"
+tde_has "$TDE_OLDCAT" "गुप्तसारः | अगुप्तानि 0 | गुप्तानि [0-9]* | दोषाः 0" tde-encrypt
+[ "$(shasum < "$TDE_OLDCAT/कोषअधिकारः")" != "$TDE_CAT_SUM" ]
+tde_has "$TDE_OLDCAT" "wombatadmin 64" auth-weak
+# the rewritten file is a v0.9.7 catalog: the conversion tool accepts it again, and refuses its own output
+python3 tools/tde/make_legacy_catalog.py "$TDE_OLDCAT" | grep -q "^legacy catalog written"
+! python3 tools/tde/make_legacy_catalog.py "$TDE_OLDCAT" > /dev/null 2>&1
+# ... and a catalog in the old form survives a rekey (it is converted first); recorded audit heads stay valid
+tde_has "$TDE_OLDCAT" "गुप्तकुञ्जीपरिवर्तनम् | 1 | 0" tde-rekey "$TDE_SECRET3"
+tde_has "$TDE_OLDCAT" "wombatadmin 64" auth-weak
+tde_has "$TDE_OLDCAT" "लेखपरीक्षा | 1 | [0-9]* | 1$" audit-verify $TDE_HEAD
+# a catalog written before the directory had a key (plain file, built-in inner key) loads with the key present
+TDE_LATE="$TEST_DIR/tde_late"
+cp -R "$TDE_AUTH_PLAIN" "$TDE_LATE"
+tde_has "$TDE_LATE" "मुख्यकुञ्जीनिर्माणम् | 1" tde-init "$TDE_SECRET"
+tde_has "$TDE_LATE" "wombatadmin 64" auth-weak
+tde_has "$TDE_LATE" "गुप्तसारः | अगुप्तानि 0 | गुप्तानि [0-9]* | दोषाः 0" tde-encrypt
+tde_all_enc "$TDE_LATE"
+tde_has "$TDE_LATE" "wombatadmin 64" auth-weak
+! grep -a -q "wombatadmin" "$TDE_LATE"/*
+
+# 11. the marker removed while the key is present
+TDE_NOMARK="$TEST_DIR/tde_nomark"
+cp -R "$TDE_AUTH" "$TDE_NOMARK"
+rm "$TDE_NOMARK/कोषगुप्तिः"
+# right key: the encrypted manifest is recognised, the marker is put back and the engine says so
+tde_has "$TDE_NOMARK" "गुप्तचिह्नम् | पुनःस्थापितम्" status
+grep -q "वृक्षकुञ्ज्यः 301 " "$TEST_DIR/tde.cli"
+[ "$(wc -c < "$TDE_NOMARK/कोषगुप्तिः" | tr -d ' ')" -eq 56 ]
+tde_cli "$TDE_NOMARK" status; ! grep -q "पुनःस्थापितम्" "$TEST_DIR/tde.cli"
+tde_has "$TDE_NOMARK" "गुप्तसारः | अगुप्तानि 0 | गुप्तानि [0-9]* | दोषाः 0" tde-status
+# another key and no marker: refused as a wrong key before anything is written
+rm "$TDE_NOMARK/कोषगुप्तिः"
+cp "$TEST_DIR/tde_other/kosha_master.pem" "$TDE_NOMARK/kosha_master.pem"
+TDE_SUM6="$(tde_sums "$TDE_NOMARK")"
+tde_has "$TDE_NOMARK" "गुप्तकोषः | 4 | कुञ्जीभिन्ना" status
+tde_has "$TDE_NOMARK" "गुप्तकोषः | 4 | कुञ्जीभिन्ना" insert 9600 1 1
+tde_cli "$TDE_NOMARK" auth-unlock wombatadmin
+[ "$(tde_sums "$TDE_NOMARK")" = "$TDE_SUM6" ]
+# no key and no marker: a new key is NOT made over the encrypted files
+rm "$TDE_NOMARK/kosha_master.pem"
+TDE_SUM7="$(tde_sums "$TDE_NOMARK")"
+tde_has "$TDE_NOMARK" "मुख्यकुञ्जीनिर्माणम् | 0 | गुप्तचिह्नम्अस्ति" tde-init "$TDE_SECRET4"
+[ ! -e "$TDE_NOMARK/kosha_master.pem" ] && [ "$(tde_sums "$TDE_NOMARK")" = "$TDE_SUM7" ]
+
+# 12. tde-status / tde-encrypt cover a file over 2 MB and the segment / chunk / totals files of a grown
+#     table store (files with those names are placed in the directory; these commands do not parse them)
+TDE_BIG="$TEST_DIR/tde_big"
+mkdir -p "$TDE_BIG"
+tde_has "$TDE_BIG" "निवेशाः 100 " bench-ops 100
+head -c 2500000 /dev/urandom > "$TDE_BIG/कोषपाठः"
+head -c 5000 /dev/urandom > "$TDE_BIG/कोषसारणीखण्डः०"
+head -c 5000 /dev/urandom > "$TDE_BIG/कोषसारणीखण्डः१०२३"
+head -c 4096 /dev/urandom > "$TDE_BIG/कोषसारणीदत्तम्७"
+head -c 4096 /dev/urandom > "$TDE_BIG/कोषसारणीदत्तम्२०४७"
+head -c 40 /dev/urandom > "$TDE_BIG/कोषसारणीशीर्षम्"
+cp -R "$TDE_BIG" "$TEST_DIR/tde_big_plain"
+TDE_BIG_FILES="कोषपाठः कोषसारणीखण्डः० कोषसारणीखण्डः१०२३ कोषसारणीदत्तम्७ कोषसारणीदत्तम्२०४७ कोषसारणीशीर्षम्"
+tde_has "$TDE_BIG" "मुख्यकुञ्जीनिर्माणम् | 1" tde-init "$TDE_SECRET"
+tde_has "$TDE_BIG" "गुप्तपत्रम् | कोषपाठः | 1" tde-status
+tde_has "$TDE_BIG" "गुप्तसारः | अगुप्तानि 0 | गुप्तानि [0-9]* | दोषाः 0" tde-encrypt
+for TDE_F in $TDE_BIG_FILES; do
+    grep -q "गुप्तपत्रम् | $TDE_F | 1" "$TEST_DIR/tde.cli" || { echo "not converted: $TDE_F" >&2; false; }
+    [ "$(wc -c < "$TDE_BIG/$TDE_F" | tr -d ' ')" -eq $(( $(wc -c < "$TEST_DIR/tde_big_plain/$TDE_F" | tr -d ' ') + 56 )) ]
+done
+tde_all_enc "$TDE_BIG"
+tde_has "$TDE_BIG" "गुप्तपत्रम् | कोषपाठः | 2" tde-status
+grep -q "गुप्तपत्रम् | कोषसारणीखण्डः१०२३ | 2" "$TEST_DIR/tde.cli"
+grep -q "गुप्तपत्रम् | कोषसारणीदत्तम्२०४७ | 2" "$TEST_DIR/tde.cli"
+grep -q "गुप्तसारः | अगुप्तानि 0 | गुप्तानि [0-9]* | दोषाः 0" "$TEST_DIR/tde.cli"
+# one flipped octet 2.2 MB into the large file is found
+cp "$TDE_BIG/कोषपाठः" "$TEST_DIR/tde_big.keep"
+TDE_BYTE="$(xxd -p -s 2200000 -l 1 "$TDE_BIG/कोषपाठः")"
+if [ "$TDE_BYTE" = "5a" ]; then printf '\xa5' > "$TEST_DIR/tde.byte"; else printf '\x5a' > "$TEST_DIR/tde.byte"; fi
+dd if="$TEST_DIR/tde.byte" of="$TDE_BIG/कोषपाठः" bs=1 seek=2200000 conv=notrunc 2>/dev/null
+tde_has "$TDE_BIG" "गुप्तपत्रम् | कोषपाठः | 3" tde-status
+cp "$TEST_DIR/tde_big.keep" "$TDE_BIG/कोषपाठः"
+# rekey and decrypt carry the large and the numbered files too; decrypted, they are the original octets
+tde_has "$TDE_BIG" "गुप्तकुञ्जीपरिवर्तनम् | 1 | 0" tde-rekey "$TDE_SECRET3"
+grep -q "गुप्तपत्रम् | कोषपाठः | 1" "$TEST_DIR/tde.cli"
+grep -q "गुप्तपत्रम् | कोषसारणीखण्डः१०२३ | 1" "$TEST_DIR/tde.cli"
+python3 tools/tde/check_files.py "$TDE_BIG" > "$TEST_DIR/tde.check"
+grep -q "^कोषसारणीदत्तम्२०४७ | 4096 | ok$" "$TEST_DIR/tde.check"
+grep -q "^कोषपाठः | 2500000 | ok$" "$TEST_DIR/tde.check"
+grep -q "^checked [0-9]* | mismatches 0$" "$TEST_DIR/tde.check"
+tde_has "$TDE_BIG" "गुप्तविमोचनम् | 1 | 0" tde-decrypt
+for TDE_F in $TDE_BIG_FILES कोषपृष्ठम्३ कोषवृक्षः; do
+    cmp -s "$TDE_BIG/$TDE_F" "$TEST_DIR/tde_big_plain/$TDE_F" || { echo "differs after decrypt: $TDE_F" >&2; false; }
+done
+
+# 13. tde-rekey with the key file in the data directory: refused where it cannot run, interrupted after the
+#     files (`stop1` stops there, as a crash would), not served meanwhile, completed by running it again
+TDE_RK="$TEST_DIR/tde_rekey"
+cp -R "$TDE_AUTH" "$TDE_RK"
+cp -R "$TDE_AUTH" "$TEST_DIR/tde_rekey_before"
+cp "$TDE_RK/kosha_master.pem" "$TEST_DIR/tde_rk_old.pem"
+tde_has "$TDE_AUTH_PLAIN" "गुप्तकुञ्जीपरिवर्तनम् | 0 | 2" tde-rekey "$TDE_SECRET3"      # no key loaded
+tde_has "$TDE_RK" "गुप्तकुञ्जीपरिवर्तनम् | 0 | 5" tde-rekey                            # no new key given
+tde_has "$TDE_RK" "गुप्तकुञ्जीपरिवर्तनम् | 0 | 1" tde-rekey "$TDE_SECRET3" stop1
+[ -s "$TDE_RK/kosha_master.new.pem" ] && cmp -s "$TDE_RK/kosha_master.pem" "$TEST_DIR/tde_rk_old.pem"
+# every file is under the new key now, the marker still names the old one, the journal says "pending"
+python3 tools/tde/check_files.py "$TDE_RK" "$TDE_RK/kosha_master.pem" "$TDE_RK/kosha_master.new.pem" > "$TEST_DIR/tde.check"
+grep -q "^rekey | tde-rekey pending" "$TEST_DIR/tde.check"
+grep -q "^कोषसूची | [0-9]* | ok (key 2)$" "$TEST_DIR/tde.check"
+grep -q "^checked [0-9]* | mismatches 0$" "$TEST_DIR/tde.check"
+! python3 tools/tde/check_files.py "$TDE_RK" > /dev/null
+# three files put back as they were before (old key): the state a crash in the middle of the walk leaves
+for TDE_F in कोषपृष्ठम्३ कोषअधिकारः कोषसूची; do cp "$TEST_DIR/tde_rekey_before/$TDE_F" "$TDE_RK/$TDE_F"; done
+TDE_SUM8="$(tde_sums "$TDE_RK")"
+tde_has "$TDE_RK" "गुप्तकोषः | 7 | क्रियाअपूर्णा" status
+tde_has "$TDE_RK" "गुप्तकोषः | 7 | क्रियाअपूर्णा" insert 9601 1 1
+tde_has "$TDE_RK" "मुख्यकुञ्जीनिर्माणम् | 0 | गुप्तचिह्नम्अस्ति" tde-init "$TDE_SECRET4"
+tde_has "$TDE_RK" "गुप्तविमोचनम् | 0 | 3" tde-decrypt
+if [ -n "$PG_BIN" ]; then
+    tde_psql "$TDE_RK" 16402 "SELECT COUNT(*) FROM t;" "INSERT INTO t VALUES (9602, 1, 1);" | grep -q "FATAL:  data directory is encrypted"
+fi
+# a new key other than the one the rekey was started with is refused
+cp "$TDE_RK/kosha_master.new.pem" "$TEST_DIR/tde_rk_new.pem"
+cp "$TEST_DIR/tde_other/kosha_master.pem" "$TDE_RK/kosha_master.new.pem"
+tde_has "$TDE_RK" "गुप्तकुञ्जीपरिवर्तनम् | 0 | 7" tde-rekey
+cp "$TEST_DIR/tde_rk_new.pem" "$TDE_RK/kosha_master.new.pem"
+[ "$(tde_sums "$TDE_RK")" = "$TDE_SUM8" ]
+# run again: the three old-key files move (1), the others are already there (2), the key file is replaced
+tde_has "$TDE_RK" "गुप्तकुञ्जीपरिवर्तनम् | 1 | 0" tde-rekey
+grep -q "गुप्तपत्रम् | कोषपृष्ठम्३ | 1" "$TEST_DIR/tde.cli" && grep -q "गुप्तपत्रम् | कोषसूची | 1" "$TEST_DIR/tde.cli"
+grep -q "गुप्तपत्रम् | कोषपृष्ठम्२ | 2" "$TEST_DIR/tde.cli"
+cmp -s "$TDE_RK/kosha_master.pem" "$TEST_DIR/tde_rk_new.pem"
+! grep -q "BEGIN" "$TDE_RK/kosha_master.new.pem"
+tde_has "$TDE_RK" "वृक्षकुञ्ज्यः 301 " status
+tde_has "$TDE_RK" "मानम् 1234605616436508552 " find 9001
+tde_has "$TDE_RK" "wombatadmin 64" auth-weak
+tde_has "$TDE_RK" "नीतिः | 1 | 1" auth-policy
+# the audit chain key did not change with the master key: the head recorded before the rekey still verifies
+tde_has "$TDE_RK" "लेखपरीक्षा | 1 | [0-9]* | 1$" audit-verify $TDE_HEAD
+tde_all_enc "$TDE_RK"
+python3 tools/tde/check_files.py "$TDE_RK" > "$TEST_DIR/tde.check"
+grep -q "^marker | bound | epoch [0-9]* | key ok$" "$TEST_DIR/tde.check"
+! grep -q "^rekey |" "$TEST_DIR/tde.check"
+grep -q "^plain | 0$" "$TEST_DIR/tde.check"
+grep -q "^checked [0-9]* | mismatches 0$" "$TEST_DIR/tde.check"
+# the old key opens nothing any more
+! python3 tools/tde/check_files.py "$TDE_RK" "$TEST_DIR/tde_rk_old.pem" > "$TEST_DIR/tde.check"
+grep -q "^marker | bound | epoch [0-9]* | KEY MISMATCH$" "$TEST_DIR/tde.check"
+cp "$TDE_RK/kosha_master.pem" "$TEST_DIR/tde_rk_new.keep"
+cp "$TEST_DIR/tde_rk_old.pem" "$TDE_RK/kosha_master.pem"
+tde_has "$TDE_RK" "गुप्तकोषः | 4 | कुञ्जीभिन्ना" status
+cp "$TEST_DIR/tde_rk_new.keep" "$TDE_RK/kosha_master.pem"
+# a second rekey, stopped after the key file was replaced (`stop3`): the loaded key is already the new one
+tde_has "$TDE_RK" "गुप्तकुञ्जीपरिवर्तनम् | 0 | 1" tde-rekey "$TDE_SECRET4" stop3
+! cmp -s "$TDE_RK/kosha_master.pem" "$TEST_DIR/tde_rk_new.keep"
+tde_has "$TDE_RK" "गुप्तकोषः | 7 | क्रियाअपूर्णा" status
+tde_has "$TDE_RK" "गुप्तकुञ्जीपरिवर्तनम् | 1 | 0" tde-rekey
+tde_has "$TDE_RK" "वृक्षकुञ्ज्यः 301 " status
+tde_has "$TDE_RK" "लेखपरीक्षा | 1 | [0-9]* | 1$" audit-verify $TDE_HEAD
+# the same key again is refused
+cp "$TDE_RK/kosha_master.pem" "$TDE_RK/kosha_master.new.pem"
+tde_has "$TDE_RK" "गुप्तकुञ्जीपरिवर्तनम् | 0 | 6" tde-rekey
+printf 'moved\n' > "$TDE_RK/kosha_master.new.pem"
+
+# 14. tde-rekey with both keys outside the data directory: the machine's input window holds the old key
+#     followed by the new one; no key is written into the directory at any point
+TDE_XK="$TEST_DIR/tde_xkey"
+cp -R "$TDE_AUTH" "$TDE_XK"
+mv "$TDE_XK/kosha_master.pem" "$TEST_DIR/tde_x_old.pem"
+cp "$TEST_DIR/tde_other/kosha_master.pem" "$TEST_DIR/tde_x_new.pem"
+cat "$TEST_DIR/tde_x_old.pem" "$TEST_DIR/tde_x_new.pem" > "$TEST_DIR/tde_x_both.pem"
+tde_xcli() {  # tde_xcli <dir> <key file handed over through the input window> <command...>
+    local dir="$1" key="$2"; shift 2
+    YANTRA_INPUT="$key" YANTRA_INPUT_NAME=kosha_master.pem YANTRA_STEPS=4000000000 YANTRA_FILES="$dir" sassembly-run build/kosha_t1.elf "$@" > "$TEST_DIR/tde.cli" 2>&1 || true
+}
+tde_xhas() { local dir="$1" key="$2" pat="$3"; shift 3; tde_xcli "$dir" "$key" "$@"; grep -q "$pat" "$TEST_DIR/tde.cli"; }
+tde_xhas "$TDE_XK" "$TEST_DIR/tde_x_old.pem" "वृक्षकुञ्ज्यः 301 " status
+tde_xhas "$TDE_XK" "$TEST_DIR/tde_x_both.pem" "वृक्षकुञ्ज्यः 301 " status           # the first block is the key in use
+tde_xhas "$TDE_XK" "$TEST_DIR/tde_x_old.pem" "गुप्तकुञ्जीपरिवर्तनम् | 0 | 5" tde-rekey
+tde_xhas "$TDE_XK" "$TEST_DIR/tde_x_both.pem" "गुप्तकुञ्जीपरिवर्तनम् | 0 | 1" tde-rekey stop1
+cp -R "$TDE_XK" "$TEST_DIR/tde_xkey_b"
+tde_xhas "$TDE_XK" "$TEST_DIR/tde_x_old.pem" "गुप्तकोषः | 7 | क्रियाअपूर्णा" status
+tde_xhas "$TDE_XK" "$TEST_DIR/tde_x_both.pem" "गुप्तकुञ्जीपरिवर्तनम् | 1 | 0" tde-rekey
+grep -q "नवकुञ्जीस्रोतः | 1 | बाह्यकुञ्जी 1" "$TEST_DIR/tde.cli"
+[ ! -e "$TDE_XK/kosha_master.pem" ] && [ ! -e "$TDE_XK/kosha_master.new.pem" ]
+tde_xhas "$TDE_XK" "$TEST_DIR/tde_x_new.pem" "वृक्षकुञ्ज्यः 301 " status
+tde_xhas "$TDE_XK" "$TEST_DIR/tde_x_new.pem" "लेखपरीक्षा | 1 | [0-9]* | 1$" audit-verify $TDE_HEAD
+tde_xhas "$TDE_XK" "$TEST_DIR/tde_x_old.pem" "गुप्तकोषः | 4 | कुञ्जीभिन्ना" status
+python3 tools/tde/check_files.py "$TDE_XK" "$TEST_DIR/tde_x_new.pem" | grep -q "^checked [0-9]* | mismatches 0$"
+# the interrupted copy, completed with the new key alone (every file already opens with it)
+tde_xhas "$TEST_DIR/tde_xkey_b" "$TEST_DIR/tde_x_new.pem" "गुप्तकुञ्जीपरिवर्तनम् | 1 | 0" tde-rekey
+tde_xhas "$TEST_DIR/tde_xkey_b" "$TEST_DIR/tde_x_new.pem" "वृक्षकुञ्ज्यः 301 " status
+# ... but not while a file still needs the old key: nothing is finished, both keys are asked for
+cp -R "$TDE_AUTH" "$TEST_DIR/tde_xkey_c"
+rm "$TEST_DIR/tde_xkey_c/kosha_master.pem"
+tde_xhas "$TEST_DIR/tde_xkey_c" "$TEST_DIR/tde_x_both.pem" "गुप्तकुञ्जीपरिवर्तनम् | 0 | 1" tde-rekey stop1
+cp "$TDE_AUTH/कोषपृष्ठम्३" "$TEST_DIR/tde_xkey_c/कोषपृष्ठम्३"
+tde_xhas "$TEST_DIR/tde_xkey_c" "$TEST_DIR/tde_x_new.pem" "गुप्तकुञ्जीपरिवर्तनम् | 0 | 8" tde-rekey
+tde_xhas "$TEST_DIR/tde_xkey_c" "$TEST_DIR/tde_x_new.pem" "गुप्तकोषः | 7 | क्रियाअपूर्णा" status
+tde_xhas "$TEST_DIR/tde_xkey_c" "$TEST_DIR/tde_x_both.pem" "गुप्तकुञ्जीपरिवर्तनम् | 1 | 0" tde-rekey
+tde_xhas "$TEST_DIR/tde_xkey_c" "$TEST_DIR/tde_x_new.pem" "वृक्षकुञ्ज्यः 301 " status
+
+# 15. tde-decrypt: back to plain files (restartable), the marker says "decrypted on purpose", the directory
+#     stays plain with the key still present, and tde-encrypt binds it again
+TDE_DEC="$TEST_DIR/tde_dec"
+cp -R "$TDE_RK" "$TDE_DEC"
+tde_has "$TDE_DEC" "गुप्तविमोचनम् | 0 | 1" tde-decrypt stop1
+tde_has "$TDE_DEC" "गुप्तकोषः | 7 | क्रियाअपूर्णा" status
+tde_has "$TDE_DEC" "गुप्तकुञ्जीपरिवर्तनम् | 0 | 3" tde-rekey "$TDE_SECRET3"
+cp "$TDE_RK/कोषपृष्ठम्३" "$TDE_DEC/कोषपृष्ठम्३"                                  # one file still encrypted
+tde_has "$TDE_DEC" "गुप्तविमोचनम् | 1 | 0" tde-decrypt
+grep -q "गुप्तपत्रम् | कोषपृष्ठम्३ | 1" "$TEST_DIR/tde.cli" && grep -q "गुप्तपत्रम् | कोषपृष्ठम्२ | 2" "$TEST_DIR/tde.cli"
+[ "$(wc -c < "$TDE_DEC/कोषगुप्तिः" | tr -d ' ')" -eq 16 ] && [ "$(tde_magic "$TDE_DEC/कोषगुप्तिः")" = "4b4f534841544450" ]
+for TDE_P in "$TDE_DEC"/कोष* ; do
+    case "$(basename "$TDE_P")" in कोषलेखकुञ्जी) continue ;; esac     # the kept audit-chain key stays sealed
+    [ "$(tde_magic "$TDE_P")" != "$TDE_ENC_MAGIC" ] || { echo "still encrypted: $TDE_P" >&2; false; }
+done
+[ "$(tde_magic "$TDE_DEC/कोषलेखकुञ्जी")" = "$TDE_ENC_MAGIC" ]
+tde_hex_in "$TDE_DEC" "8877665544332211"
+grep -a -q "wombatadmin" "$TDE_DEC/कोषसुरक्षालेखः"
+[ "$(tde_magic "$TDE_DEC/कोषअधिकारः")" = "4155544800000000" ]
+for TDE_F in कोषपृष्ठम्३ कोषवृक्षः कोषविभागः; do cmp -s "$TDE_DEC/$TDE_F" "$TDE_AUTH_PLAIN/$TDE_F" || { echo "differs from the plain twin: $TDE_F" >&2; false; }; done
+tde_has "$TDE_DEC" "वृक्षकुञ्ज्यः 301 " status
+tde_has "$TDE_DEC" "wombatadmin 64" auth-weak
+tde_has "$TDE_DEC" "लेखपरीक्षा | 1 | [0-9]* | 1$" audit-verify $TDE_HEAD
+tde_has "$TDE_DEC" "गुप्तदशा | 1 | " tde-status
+grep -q "गुप्तसारः | अगुप्तानि [1-9][0-9]* | गुप्तानि 1 | दोषाः 0" "$TEST_DIR/tde.cli"
+# writes stay plain although the key is there; a new key cannot be made over it; a second decrypt has nothing to do
+tde_has "$TDE_DEC" "निवेशःसफलः 9700" insert 9700 81985529216486895 2
+tde_hex_in "$TDE_DEC" "efcdab8967452301"
+[ "$(tde_magic "$TDE_DEC/कोषसूची")" != "$TDE_ENC_MAGIC" ]
+tde_has "$TDE_DEC" "मुख्यकुञ्जीनिर्माणम् | 0 | गुप्तचिह्नम्अस्ति" tde-init "$TDE_SECRET4"
+tde_has "$TDE_DEC" "गुप्तविमोचनम् | 0 | 4" tde-decrypt
+# tde-encrypt: encrypted again under the same key
+tde_has "$TDE_DEC" "गुप्तसारः | अगुप्तानि 0 | गुप्तानि [0-9]* | दोषाः 0" tde-encrypt
+grep -q "गुप्तदशा | 2 | " "$TEST_DIR/tde.cli"
+[ "$(wc -c < "$TDE_DEC/कोषगुप्तिः" | tr -d ' ')" -eq 56 ]
+tde_all_enc "$TDE_DEC"
+! tde_hex_in "$TDE_DEC" "efcdab8967452301" && ! grep -a -q "wombatadmin" "$TDE_DEC"/*
+tde_has "$TDE_DEC" "मानम् 81985529216486895 " find 9700
+tde_has "$TDE_DEC" "wombatadmin 64" auth-weak
+tde_has "$TDE_DEC" "लेखपरीक्षा | 1 | [0-9]* | 1$" audit-verify $TDE_HEAD
+python3 tools/tde/check_files.py "$TDE_DEC" | grep -q "^checked [0-9]* | mismatches 0$"
+echo "✓ Test 33b: roles/rules/audit/policy/proxy key encrypted, v0.9.6 role catalog migrated, removed marker noticed, files over 2 MB and table-store segment/chunk names covered, tde-rekey (key in the directory and keys outside, interrupted and resumed, audit heads kept) & tde-decrypt / re-encrypt verified!"
 echo "✓ Test 33: data files at rest (pages incl. overflow, manifest, WAL, index, TEXT, dynamic tables, vectors, graph: KOSHATDE + HMAC tag; restart, ARIES, missing/wrong key refused, tamper detected, plain-to-encrypted migration, kosha-serve --key-file) verified!"

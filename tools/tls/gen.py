@@ -21,7 +21,11 @@ NAMES = {
     # public primitives (also used by the vector tests)
     "sha256": "सारः२५६", "hmac": "सारमुद्रा", "hkdf_expand": "कुञ्जीविस्तारः", "expand_label": "नामविस्तारः",
     "x25519": "वक्रविनिमयः", "poly_test": "बहुपदमुद्रा", "aead_test": "गुप्तमुद्रा", "chacha_test": "धारापरीक्षा",
-    "hello_test": "अभिवादनपरीक्षा",
+    "hello_test": "अभिवादनपरीक्षा", "ecdsa_test": "वक्रहस्ताक्षरपरीक्षा", "ecmul_test": "वक्रगुणनपरीक्षा", "cert_test": "पत्रपरीक्षा",
+    # client certificates and what the server certificate is
+    "tls_client_ca": "ग्राहकमूलम्", "tls_peer": "ग्राहकपत्रावस्था", "tls_peer_cn": "ग्राहकनाम",
+    "tls_cert_sig": "पत्रमुद्राप्रकारः", "tls_cert_key": "पत्रकुञ्जीप्रकारः", "tls_retried": "पुनरभिवादनम्",
+    "tls_cert_hash": "पत्रसारः",
 }
 MODULE_NAMES = dict(NAMES)
 
@@ -54,7 +58,8 @@ block("""
 #   No client certificates, no PSK / session tickets / 0-RTT, no HelloRetryRequest.
 #   - FIPS 180-4 SHA-256 (incremental, any length), RFC 2104 HMAC, RFC 5869 HKDF
 #   - RFC 7748 X25519: Montgomery ladder, arithmetic conditional swap, no branch or
-#     index depends on the scalar (same instruction count for every scalar)
+#     index depends on the scalar (same instruction count for every scalar); the field
+#     arithmetic is the Ed25519 module's (one copy of it in the image)
 #   - RFC 8439 ChaCha20, Poly1305 and the AEAD construction
 #   - RFC 8446 key schedule, server handshake and record protection
 # The module does no device input or output: bytes in, bytes out.
@@ -83,15 +88,17 @@ block("""
 """)
 E()
 
+from gen_p256 import EC_WORDS
+
 GARR = [
     # SHA-256 / HMAC / HKDF
     ("kk", "w", 64), ("sh", "w", 8), ("sw", "w", 64), ("sb", "b", 64),
     ("hk", "b", 64), ("hp", "b", 64), ("hd", "b", 32), ("inf", "b", 160), ("xo", "b", 64), ("lab", "b", 16),
     # ChaCha20 / Poly1305 / AEAD
-    ("cs", "w", 16), ("ks", "b", 64), ("nn", "b", 12), ("ad", "b", 16), ("pw", "w", 16), ("pys", "b", 16),
+    ("cs", "w", 16), ("cwa", "w", 16), ("ks", "b", 64), ("nn", "b", 12), ("ad", "b", 16), ("pw", "w", 16), ("pys", "b", 16),
     ("pyb", "b", 16), ("tg", "b", 16),
     # X25519
-    ("fe", "w", 200), ("sk", "b", 32), ("nine", "b", 32),
+    ("sk", "b", 32), ("nine", "b", 32),
     # TLS connection state
     ("seed", "b", 32), ("cert", "b", 8192), ("ent", "b", 32),
     ("tr", "b", 32768), ("hs", "b", 16640), ("sid", "b", 32), ("cpub", "b", 32), ("spriv", "b", 32),
@@ -99,11 +106,20 @@ GARR = [
     ("der", "b", 32), ("hss", "b", 32), ("chs", "b", 32), ("shx", "b", 32), ("ms", "b", 32), ("cap", "b", 32),
     ("sap", "b", 32), ("rk", "b", 32), ("riv", "b", 12), ("wk", "b", 32), ("wiv", "b", 12), ("fk", "b", 32),
     ("cvd", "b", 32), ("fl", "b", 12288), ("sg", "b", 64), ("cvm", "b", 130), ("mb", "b", 33), ("al", "b", 8),
+    ("cfk", "b", 32), ("spk", "b", 32),
+    # P-256 / ECDSA
+    ("ec", "w", EC_WORDS), ("exb", "b", 32), ("kb", "b", 32), ("ech", "b", 32), ("rv", "b", 32),
+    ("rkk", "b", 32), ("rm", "b", 97), ("nbb", "b", 32), ("sgr", "b", 33), ("sgs", "b", 33), ("cvh", "b", 32),
+    # client certificates
+    ("cca", "b", 4096), ("capk", "b", 32), ("casub", "b", 512), ("cpk", "b", 32), ("ccn", "b", 64),
+    ("vm", "b", 1024), ("vs", "b", 64),
 ]
 for n, t, sz in GARR:
     E(f"garr {n} {t} {sz}")
 for g in ["ready", "sbn", "stot", "adn", "certn", "trn", "hsn", "sidn", "st", "enc", "alpn", "outn", "rseq", "wseq",
-          "flen", "alno", "vok", "kok", "sok", "cok"]:
+          "flen", "alno", "vok", "kok", "cok", "sokone", "soktwo", "gok", "hrr", "creq", "cst", "ccs", "ccnl", "casl",
+          "tnow", "skind", "ssig", "ecrdy", "sgerr", "dtag", "dlen", "dval", "xtbs", "xtbl", "xsig", "xsgo", "xsgl",
+          "xiso", "xisl", "xsuo", "xsul", "xnbf", "xnaf", "xkind", "xpko", "xpkl", "xcno", "xcnl"]:
     E(f"global {g} = 0")
 E()
 
@@ -124,8 +140,17 @@ E("    if ready == 1 {")
 E("        return 0")
 E("    }")
 E("    sizes")
-for i, k in enumerate(K256):
-    E(f"    kk[{i}] = {k}")
+E("    # the 64 round constants arrive two to a word and are spread out from the top down")
+for i in range(32):
+    E(f"    kk[{i}] = {K256[2 * i] + (K256[2 * i + 1] << 32)}")
+E("    var j = 32")
+E("    var v = 0")
+E("    while j > 0 {")
+E("        j = j - 1")
+E("        v = kk[j]")
+E(f"        kk[(j << 1) + 1] = (v >> 32) & {M32}")
+E(f"        kk[j << 1] = v & {M32}")
+E("    }")
 E("    nine[0] = 9")
 E("    ready = 1")
 E("    return 1")
@@ -431,6 +456,8 @@ E("    return 0")
 E("end")
 E()
 E("# One ChaCha20 block for the given counter and the nonce in nn[0..11]; keystream into ks[0..63].")
+E("# Twenty rounds, each the four column quarter rounds. After an even round the rows 1, 2, 3 are rotated left by")
+E("# 1, 2, 3 words, which puts the diagonals into the columns for the odd round; after it they are rotated back.")
 E("fn cha_block(ctr)")
 E("    cs[12] = ctr")
 for i in range(3):
@@ -438,26 +465,44 @@ for i in range(3):
 for i in range(16):
     E(f"    var x{i} = cs[{i}]")
 E("    var r = 0")
-E("    while r < 10 {")
-
-
-def qr(a, b, c, d):
-    for (p, q, r_, n) in [(a, b, d, 16), (c, d, b, 12), (a, b, d, 8), (c, d, b, 7)]:
-        E(f"        x{p} = (x{p} + x{q}) & {M32}")
-        E(f"        x{r_} = x{r_} ^ x{p}")
-        E(f"        x{r_} = {rotl(f'x{r_}', n)}")
-
-
-for q4 in [(0, 4, 8, 12), (1, 5, 9, 13), (2, 6, 10, 14), (3, 7, 11, 15), (0, 5, 10, 15), (1, 6, 11, 12), (2, 7, 8, 13), (3, 4, 9, 14)]:
-    qr(*q4)
+E("    var t = 0")
+E("    var i = 0")
+E("    while r < 20 {")
+for (a, b, c, d) in [(0, 4, 8, 12), (1, 5, 9, 13), (2, 6, 10, 14), (3, 7, 11, 15)]:
+    for (p_, q_, r_, n_) in [(a, b, d, 16), (c, d, b, 12), (a, b, d, 8), (c, d, b, 7)]:
+        E(f"        x{p_} = (x{p_} + x{q_}) & {M32}")
+        E(f"        x{r_} = x{r_} ^ x{p_}")
+        E(f"        x{r_} = {rotl(f'x{r_}', n_)}")
+E("        t = x8")
+E("        x8 = x10")
+E("        x10 = t")
+E("        t = x9")
+E("        x9 = x11")
+E("        x11 = t")
+E("        t = r & 1")
+E("        if t == 0 {")
+for ln in ["t = x4", "x4 = x5", "x5 = x6", "x6 = x7", "x7 = t", "t = x15", "x15 = x14", "x14 = x13", "x13 = x12", "x12 = t"]:
+    E("            " + ln)
+E("        } else {")
+for ln in ["t = x7", "x7 = x6", "x6 = x5", "x5 = x4", "x4 = t", "t = x12", "x12 = x13", "x13 = x14", "x14 = x15", "x15 = t"]:
+    E("            " + ln)
+E("        }")
 E("        r = r + 1")
 E("    }")
 for i in range(16):
-    E(f"    x{i} = (x{i} + cs[{i}]) & {M32}")
-    for j in range(4):
-        E(f"    ks[{4 * i + j}] = " + (f"(x{i} >> {8 * j}) & 255" if j else f"x{i} & 255"))
-E("    return 0")
-E("end")
+    E(f"    cwa[{i}] = x{i}")
+block(f"""
+    while i < 16 {{
+        r = (cwa[i] + cs[i]) & {M32}
+        ks[i << 2] = r & 255
+        ks[(i << 2) + 1] = (r >> 8) & 255
+        ks[(i << 2) + 2] = (r >> 16) & 255
+        ks[(i << 2) + 3] = r >> 24
+        i = i + 1
+    }}
+    return 0
+end
+""")
 E()
 block("""
 # XOR a[p .. p+n) with the keystream that starts at block counter c0 (key and nonce already set).
@@ -712,206 +757,17 @@ end
 """)
 E()
 
-# --------------------------------------------------------------------------- field GF(2^255-19), X25519
-def limbs(v):
-    return [(v >> (26 * i)) & M26 for i in range(10)]
-
-
-V = sum((1 << 27) << (26 * i) for i in range(10))
-KB = [(1 << 27) + x for x in limbs((-V) % P)]
-assert sum(k << (26 * i) for i, k in enumerate(KB)) % P == 0 and min(KB) >= 1 << 27
-
-SLOT = dict(X1=0, X2=10, Z2=20, X3=30, Z3=40, A=50, AA=60, B=70, BB=80, EE=90, C=100, D=110, DA=120, CB=130,
-            T=140, T8=150, T9=160, CAN=170)
-
-
-def fe(base, i):
-    return f"fe[{base} + {i}]" if i else f"fe[{base}]"
-
-
-def carry_store(names, dst):
-    for i in range(9):
-        E(f"    v = {names[i]} >> 26")
-        E(f"    {names[i]} = {names[i]} & {M26}")
-        E(f"    {names[i + 1]} = {names[i + 1]} + v")
-    E(f"    v = {names[9]} >> 26")
-    E(f"    {names[9]} = {names[9]} & {M26}")
-    E(f"    {names[0]} = {names[0]} + (v * 608)")
-    E(f"    v = {names[0]} >> 26")
-    E(f"    {names[0]} = {names[0]} & {M26}")
-    E(f"    {names[1]} = {names[1]} + v")
-    for i in range(10):
-        E(f"    {fe(dst, i)} = {names[i]}")
-
-
-PN = [f"p{i}" for i in range(10)]
-FN = [f"f{i}" for i in range(10)]
-GN = [f"g{i}" for i in range(20)]
-
-E("# ---- Field GF(2^255 - 19): an element is ten 26-bit limbs at fe[offset .. offset+9] (2^260 = 608 mod p) ----")
-E("fn fcpy(g, a)")
-for i in range(10):
-    E(f"    {fe('g', i)} = {fe('a', i)}")
-E("    return 0")
-E("end")
-E()
-E("fn fadd(g, a, b)")
-E("    var v = 0")
-for i in range(10):
-    E(f"    var {PN[i]} = {fe('a', i)} + {fe('b', i)}")
-carry_store(PN, "g")
-E("    return 0")
-E("end")
-E()
-E("# a - b as a + K - b, K a multiple of p whose limbs are all >= 2^27")
-E("fn fsub(g, a, b)")
-E("    var v = 0")
-for i in range(10):
-    E(f"    var {PN[i]} = ({fe('a', i)} + {KB[i]}) - {fe('b', i)}")
-carry_store(PN, "g")
-E("    return 0")
-E("end")
-E()
-E("# a * 121665 (the curve constant (A - 2) / 4)")
-E("fn fa24(g, a)")
-E("    var v = 0")
-for i in range(10):
-    E(f"    var {PN[i]} = {fe('a', i)} * 121665")
-carry_store(PN, "g")
-E("    return 0")
-E("end")
-E()
-E("# Schoolbook 10x10 product, unrolled. Input limbs are below 2^27, so every column sum is below 2^58.")
-E("fn fmul(g, a, b)")
-E("    var v = 0")
-for i in range(10):
-    E(f"    var {PN[i]} = {fe('a', i)}")
-for i in range(10):
-    E(f"    var {FN[i]} = {fe('b', i)}")
-for k in range(19):
-    terms = [f"({PN[i]} * {FN[k - i]})" for i in range(10) if 0 <= k - i < 10]
-    E(f"    var {GN[k]} = " + " + ".join(terms))
-E(f"    var {GN[19]} = 0")
-for k in range(10, 19):
-    E(f"    v = {GN[k]} >> 26")
-    E(f"    {GN[k]} = {GN[k]} & {M26}")
-    E(f"    {GN[k + 1]} = {GN[k + 1]} + v")
-for k in range(10, 20):
-    E(f"    {GN[k - 10]} = {GN[k - 10]} + ({GN[k]} * 608)")
-carry_store(GN[:10], "g")
-E("    return 0")
-E("end")
-E()
-E("# Conditional swap of the elements at a and b: bit is 0 or 1. Arithmetic only, no branch.")
-E("fn fswap(a, b, bit)")
-E("    var t = 0")
-for i in range(10):
-    E(f"    t = bit * ({fe('a', i)} - {fe('b', i)})")
-    E(f"    {fe('a', i)} = {fe('a', i)} - t")
-    E(f"    {fe('b', i)} = {fe('b', i)} + t")
-E("    return 0")
-E("end")
-E()
-E("# Load 255 bits (the top bit of octet 31 is ignored) from a[p .. p+31] into the element at g.")
-E("fn fread(g, a[], p)")
-E("    var s = 0")
-for i in range(10):
-    bit = 26 * i
-    b, sft = bit >> 3, bit & 7
-    parts = []
-    for j in range(5):
-        if b + j > 31:
-            break
-        rd = f"a[p + {b + j}]" if b + j else "a[p]"
-        if b + j == 31:
-            rd = f"({rd} & 127)"
-        parts.append(rd if j == 0 else f"({rd} << {8 * j})")
-    E("    s = " + " + ".join(parts))
-    E(f"    {fe('g', i)} = " + (f"(s >> {sft}) & {M26}" if sft else f"s & {M26}"))
-E("    return 0")
-E("end")
-E()
-E("# Canonical little-endian encoding of the element at a into o[p .. p+31].")
-E("# The final subtraction of p is an arithmetic select, so the instruction count does not depend on the value.")
-E("fn fwrite(a, o[], p)")
-E("    var v = 0")
-for i in range(10):
-    E(f"    var {PN[i]} = {fe('a', i)}")
-for _ in range(3):
-    for i in range(9):
-        E(f"    v = {PN[i]} >> 26")
-        E(f"    {PN[i]} = {PN[i]} & {M26}")
-        E(f"    {PN[i + 1]} = {PN[i + 1]} + v")
-    E(f"    v = {PN[9]} >> 21")
-    E(f"    {PN[9]} = {PN[9]} & {M21}")
-    E(f"    {PN[0]} = {PN[0]} + (v * 19)")
-for i in range(10):
-    E(f"    var {FN[i]} = {PN[i]}")
-E(f"    {FN[0]} = {FN[0]} + 19")
-for i in range(9):
-    E(f"    v = {FN[i]} >> 26")
-    E(f"    {FN[i]} = {FN[i]} & {M26}")
-    E(f"    {FN[i + 1]} = {FN[i + 1]} + v")
-E(f"    v = {FN[9]} >> 21")
-E(f"    {FN[9]} = {FN[9]} & {M21}")
-for i in range(10):
-    E(f"    fe[{SLOT['CAN'] + i}] = {PN[i]} + (v * ({FN[i]} - {PN[i]}))")
-E(f"    fe[{SLOT['CAN'] + 10}] = 0")
-block(f"""
-    var b = 0
-    var bit = 0
-    var ix = 0
-    var sf = 0
-    var lo = 0
-    var hi = 0
-    while b < 32 {{
-        bit = b << 3
-        ix = bit / 26
-        sf = bit - (ix * 26)
-        lo = fe[{SLOT['CAN']} + ix]
-        hi = fe[{SLOT['CAN'] + 1} + ix]
-        lo = (lo >> sf) + (hi << (26 - sf))
-        o[p + b] = lo & 255
-        b = b + 1
-    }}
-    return 0
-end
-""")
-E()
-block(f"""
-# g = a^(p-2), the inverse (0 for 0). The exponent is public: bits 254..0 are all 1 except bits 2 and 4.
-fn finv(g, a)
-    fcpy({SLOT['T9']}, a)
-    fcpy({SLOT['T8']}, a)
-    var n = 254
-    var m = 0
-    while n > 0 {{
-        n = n - 1
-        fmul({SLOT['T8']}, {SLOT['T8']}, {SLOT['T8']})
-        m = 1
-        if n == 2 {{
-            m = 0
-        }}
-        if n == 4 {{
-            m = 0
-        }}
-        if m == 1 {{
-            fmul({SLOT['T8']}, {SLOT['T8']}, {SLOT['T9']})
-        }}
-    }}
-    fcpy(g, {SLOT['T8']})
-    return 0
-end
-""")
-E()
-S = SLOT
+# --------------------------------------------------------------------------- X25519
+# The field GF(2^255 - 19) is the Ed25519 module's: elements are ten 26-bit limbs in that module's pool, named
+# by their position; positions 1140 .. 1299 are set aside for this ladder.
 block(f"""
 # RFC 7748 X25519: o[op .. op+32) = scalar k[kp .. kp+32) times the point with u-coordinate u[up .. up+32).
 # Returns 1, or 0 when the result is all zero (a low-order input point).
-# Montgomery ladder; the scalar only enters through the multiplier of fswap, so the path taken,
+# Montgomery ladder; the scalar only enters through the multiplier of the conditional swap, so the path taken,
 # the array indices used and the number of instructions executed are the same for every scalar.
 fn x25519(o[], op, k[], kp, u[], up) pub
     setup()
+    `वक्रमुद्राॱवक्रसज्जा`()
     var i = 0
     while i < 32 {{
         sk[i] = k[kp + i]
@@ -921,17 +777,12 @@ fn x25519(o[], op, k[], kp, u[], up) pub
     sk[0] = i & 248
     i = sk[31]
     sk[31] = (i & 63) + 64
-    fread({S['X1']}, u, up)
-    i = 0
-    while i < 10 {{
-        fe[{S['X2']} + i] = 0
-        fe[{S['Z2']} + i] = 0
-        fe[{S['Z3']} + i] = 0
-        i = i + 1
-    }}
-    fe[{S['X2']}] = 1
-    fe[{S['Z3']}] = 1
-    fcpy({S['X3']}, {S['X1']})
+    `वक्रमुद्राॱक्षेपठनम्`(1140, u, up)
+    `वक्रमुद्राॱक्षेलघु`(1150, 1)
+    `वक्रमुद्राॱक्षेलघु`(1160, 0)
+    `वक्रमुद्राॱक्षेलघु`(1180, 1)
+    `वक्रमुद्राॱक्षेलघु`(1290, 121665)
+    `वक्रमुद्राॱक्षेप्रति`(1170, 1140)
     var n = 255
     var prev = 0
     var kt = 0
@@ -943,32 +794,37 @@ fn x25519(o[], op, k[], kp, u[], up) pub
         kt = (by >> (n & 7)) & 1
         swp = (prev + kt) & 1
         prev = kt
-        fswap({S['X2']}, {S['X3']}, swp)
-        fswap({S['Z2']}, {S['Z3']}, swp)
-        fadd({S['A']}, {S['X2']}, {S['Z2']})
-        fmul({S['AA']}, {S['A']}, {S['A']})
-        fsub({S['B']}, {S['X2']}, {S['Z2']})
-        fmul({S['BB']}, {S['B']}, {S['B']})
-        fsub({S['EE']}, {S['AA']}, {S['BB']})
-        fadd({S['C']}, {S['X3']}, {S['Z3']})
-        fsub({S['D']}, {S['X3']}, {S['Z3']})
-        fmul({S['DA']}, {S['D']}, {S['A']})
-        fmul({S['CB']}, {S['C']}, {S['B']})
-        fadd({S['X3']}, {S['DA']}, {S['CB']})
-        fmul({S['X3']}, {S['X3']}, {S['X3']})
-        fsub({S['Z3']}, {S['DA']}, {S['CB']})
-        fmul({S['Z3']}, {S['Z3']}, {S['Z3']})
-        fmul({S['Z3']}, {S['X1']}, {S['Z3']})
-        fmul({S['X2']}, {S['AA']}, {S['BB']})
-        fa24({S['Z2']}, {S['EE']})
-        fadd({S['Z2']}, {S['AA']}, {S['Z2']})
-        fmul({S['Z2']}, {S['EE']}, {S['Z2']})
+        `वक्रमुद्राॱक्षेविनिमयः`(1150, 1170, swp)
+        `वक्रमुद्राॱक्षेविनिमयः`(1160, 1180, swp)
+        `वक्रमुद्राॱक्षेयोगः`(1190, 1150, 1160)
+        `वक्रमुद्राॱक्षेगुणः`(1200, 1190, 1190)
+        `वक्रमुद्राॱक्षेवियोगः`(1210, 1150, 1160)
+        `वक्रमुद्राॱक्षेगुणः`(1220, 1210, 1210)
+        `वक्रमुद्राॱक्षेवियोगः`(1230, 1200, 1220)
+        `वक्रमुद्राॱक्षेयोगः`(1240, 1170, 1180)
+        `वक्रमुद्राॱक्षेवियोगः`(1250, 1170, 1180)
+        `वक्रमुद्राॱक्षेगुणः`(1260, 1250, 1190)
+        `वक्रमुद्राॱक्षेगुणः`(1270, 1240, 1210)
+        `वक्रमुद्राॱक्षेयोगः`(1170, 1260, 1270)
+        `वक्रमुद्राॱक्षेगुणः`(1170, 1170, 1170)
+        `वक्रमुद्राॱक्षेवियोगः`(1180, 1260, 1270)
+        `वक्रमुद्राॱक्षेगुणः`(1180, 1180, 1180)
+        `वक्रमुद्राॱक्षेगुणः`(1180, 1140, 1180)
+        `वक्रमुद्राॱक्षेगुणः`(1150, 1200, 1220)
+        `वक्रमुद्राॱक्षेगुणः`(1160, 1230, 1290)
+        `वक्रमुद्राॱक्षेयोगः`(1160, 1200, 1160)
+        `वक्रमुद्राॱक्षेगुणः`(1160, 1230, 1160)
     }}
-    fswap({S['X2']}, {S['X3']}, prev)
-    fswap({S['Z2']}, {S['Z3']}, prev)
-    finv({S['T']}, {S['Z2']})
-    fmul({S['T']}, {S['X2']}, {S['T']})
-    fwrite({S['T']}, o, op)
+    `वक्रमुद्राॱक्षेविनिमयः`(1150, 1170, prev)
+    `वक्रमुद्राॱक्षेविनिमयः`(1160, 1180, prev)
+    `वक्रमुद्राॱक्षेव्युत्क्रमः`(1280, 1160)
+    `वक्रमुद्राॱक्षेगुणः`(1280, 1150, 1280)
+    `वक्रमुद्राॱक्षेलेखः`(1280, o, op)
+    i = 0
+    while i < 150 {{
+        `वक्रमुद्राॱक्षेलघु`(1140 + i, 0)
+        i = i + 10
+    }}
     var acc = 0
     i = 0
     while i < 32 {{
@@ -983,6 +839,11 @@ fn x25519(o[], op, k[], kp, u[], up) pub
 end
 """)
 E()
+
+import gen_p256
+import gen_x509
+gen_p256.emit(E, block)
+gen_x509.emit(E, block)
 
 # --------------------------------------------------------------------------- TLS record layer and handshake
 block("""
@@ -1004,12 +865,17 @@ fn tls_alert() pub
     return alno
 end
 
-# Start a connection: the 32-octet Ed25519 seed of the certificate key, the DER certificate ct[0 .. cn),
-# and 32 secret octets of entropy. Returns 1, or 0 when the certificate is longer than 8192 octets.
+# Start a connection: the 32-octet private key of the certificate (an Ed25519 seed, or a P-256 scalar,
+# big-endian, when the certificate holds an EC key on P-256), the DER certificate ct[0 .. cn), and 32 secret
+# octets of entropy. Returns 1, or 0 when the certificate is longer than 8192 octets, cannot be read, or
+# holds another kind of key.
 fn tls_init(sd[], ct[], cn, en[]) pub
     setup()
     st = 9
     if cn > 8192 {
+        return 0
+    }
+    if cn < 64 {
         return 0
     }
     var i = 0
@@ -1034,8 +900,136 @@ fn tls_init(sd[], ct[], cn, en[]) pub
     rseq = 0
     wseq = 0
     alno = 0
+    hrr = 0
+    creq = 0
+    cst = 0
+    ccs = 0
+    ccnl = 0
+    tnow = 0
+    sgerr = 0
+    if cert_scan(cert, 0, certn) == 0 {
+        return 0
+    }
+    skind = xkind
+    ssig = xsig
+    if skind == 0 {
+        return 0
+    }
+    if skind == 1 {
+        if xpkl != 32 {
+            return 0
+        }
+        i = 0
+        while i < 32 {
+            spk[i] = cert[xpko + i]
+            i = i + 1
+        }
+    }
+    if skind == 2 {
+        if xpkl != 65 {
+            return 0
+        }
+    }
     st = 0
     return 1
+end
+
+# Ask the client for a certificate: ca[0 .. n) is one DER certificate with an Ed25519 key, and a client
+# certificate is accepted when that key signed it (a self-signed client certificate is accepted when it is
+# this very certificate). tm is the time in seconds since 1970 used for the validity periods, or 0 to skip
+# them. Call after वाहसज्जा and before the first record. Returns 1, or 0 when ca[] cannot be used; the
+# handshake then proceeds without asking.
+fn tls_client_ca(ca[], n, tm) pub
+    var i = 0
+    if st != 0 {
+        return 0
+    }
+    if n > 4096 {
+        return 0
+    }
+    if n < 64 {
+        return 0
+    }
+    while i < n {
+        cca[i] = ca[i]
+        i = i + 1
+    }
+    if cert_scan(cca, 0, n) == 0 {
+        return 0
+    }
+    if xkind != 1 {
+        return 0
+    }
+    if xpkl != 32 {
+        return 0
+    }
+    if xsul > 512 {
+        return 0
+    }
+    if tm > 0 {
+        if tm > xnaf {
+            return 0
+        }
+    }
+    i = 0
+    while i < 32 {
+        capk[i] = cca[xpko + i]
+        i = i + 1
+    }
+    i = 0
+    while i < xsul {
+        casub[i] = cca[xsuo + i]
+        i = i + 1
+    }
+    casl = xsul
+    tnow = tm
+    creq = 1
+    return 1
+end
+
+# 0 = no client certificate was asked for, 1 = asked and the client sent none,
+# 2 = the client proved possession of a certificate signed by the configured key.
+fn tls_peer() pub
+    return ccs
+end
+
+# Common name of the verified client certificate into o[0 ..] (at most 63 octets); returns its length.
+fn tls_peer_cn(o[]) pub
+    var i = 0
+    if ccs != 2 {
+        return 0
+    }
+    while i < ccnl {
+        o[i] = ccn[i]
+        i = i + 1
+    }
+    return ccnl
+end
+
+# How the server certificate is signed: 1 Ed25519, 2 ecdsa-with-SHA256, 3 sha256WithRSAEncryption, 0 other.
+# (A tls-server-end-point channel binding is the SHA-256 of the certificate for 2 and 3.)
+fn tls_cert_sig() pub
+    return ssig
+end
+
+# SHA-256 of the server certificate into o[0 .. 32): the tls-server-end-point channel binding (RFC 5929)
+# of a certificate whose signature algorithm uses SHA-256. Returns 32, or 0 when no certificate is loaded.
+fn tls_cert_hash(o[]) pub
+    if certn == 0 {
+        return 0
+    }
+    sha256(cert, 0, certn, o, 0)
+    return 32
+end
+
+# Key of the server certificate: 1 Ed25519, 2 P-256.
+fn tls_cert_key() pub
+    return skind
+end
+
+# 1 when this handshake needed a HelloRetryRequest.
+fn tls_retried() pub
+    return hrr
 end
 
 # How many more octets are needed before b[0 .. n) holds one complete record.
@@ -1182,7 +1176,27 @@ fn ext_sigalgs(p, n)
     while (q + 1) < e {
         if hs[q] == 8 {
             if hs[q + 1] == 7 {
-                sok = 1
+                sokone = 1
+            }
+        }
+        if hs[q] == 4 {
+            if hs[q + 1] == 3 {
+                soktwo = 1
+            }
+        }
+        q = q + 2
+    }
+    return 0
+end
+
+# supported_groups: does the client list x25519?
+fn ext_groups(p, n)
+    var e = p + n
+    var q = p + 2
+    while (q + 1) < e {
+        if hs[q] == 0 {
+            if hs[q + 1] == 29 {
+                gok = 1
             }
         }
         q = q + 2
@@ -1246,11 +1260,14 @@ E("    return 0")
 E("end")
 E()
 block("""
-# Parse the ClientHello in hs[0 .. hsn). Returns 0 when it is acceptable, else the alert number.
+# Parse the ClientHello in hs[0 .. hsn). Returns 0 when it is acceptable, 1000 when it is acceptable except
+# that it has no x25519 key share although it lists the group (answer: HelloRetryRequest), else the alert number.
 fn hello_parse()
     vok = 0
     kok = 0
-    sok = 0
+    sokone = 0
+    soktwo = 0
+    gok = 0
     cok = 0
     alpn = 0
     var p = 38
@@ -1317,6 +1334,9 @@ fn hello_parse()
         if et == 16 {
             ext_alpn(p, el)
         }
+        if et == 10 {
+            ext_groups(p, el)
+        }
         p = p + el
     }
     if vok == 0 {
@@ -1325,11 +1345,23 @@ fn hello_parse()
     if cok == 0 {
         return 40
     }
-    if sok == 0 {
-        return 40
+    if skind == 2 {
+        if soktwo == 0 {
+            return 40
+        }
+    } else {
+        if sokone == 0 {
+            return 40
+        }
     }
     if kok == 0 {
-        return 40
+        if gok == 0 {
+            return 40
+        }
+        if hrr == 1 {
+            return 47
+        }
+        return 1000
     }
     return 0
 end
@@ -1467,6 +1499,24 @@ block("""
         fl[5] = 0
         q = 6
     }
+    if creq == 1 {
+        fl[q] = 13
+        fl[q + 1] = 0
+        fl[q + 2] = 0
+        fl[q + 3] = 11
+        fl[q + 4] = 0
+        fl[q + 5] = 0
+        fl[q + 6] = 8
+        fl[q + 7] = 0
+        fl[q + 8] = 13
+        fl[q + 9] = 0
+        fl[q + 10] = 4
+        fl[q + 11] = 0
+        fl[q + 12] = 2
+        fl[q + 13] = 8
+        fl[q + 14] = 7
+        q = q + 15
+    }
     n = certn + 9
     fl[q] = 11
     fl[q + 1] = 0
@@ -1500,22 +1550,37 @@ block("""
         cvm[98 + i] = th[i]
         i = i + 1
     }
-    `वक्रमुद्राॱहस्ताक्षररचना`(seed, cvm, 130, sg)
     fl[q] = 15
     fl[q + 1] = 0
     fl[q + 2] = 0
-    fl[q + 3] = 68
-    fl[q + 4] = 8
-    fl[q + 5] = 7
     fl[q + 6] = 0
-    fl[q + 7] = 64
-    i = 0
-    while i < 64 {
-        fl[q + 8 + i] = sg[i]
-        i = i + 1
+    if skind == 2 {
+        sha_init()
+        sha_upd(cvm, 0, 130)
+        sha_fin(cvh, 0)
+        n = ec_sign(cvh, 0, fl, q + 8)
+        if n == 0 {
+            sgerr = 1
+        }
+        fl[q + 3] = n + 4
+        fl[q + 4] = 4
+        fl[q + 5] = 3
+        fl[q + 7] = n
+    } else {
+        `वक्रमुद्राॱज्ञातमुद्रा`(seed, spk, cvm, 130, sg)
+        n = 64
+        fl[q + 3] = 68
+        fl[q + 4] = 8
+        fl[q + 5] = 7
+        fl[q + 7] = 64
+        i = 0
+        while i < 64 {
+            fl[q + 8 + i] = sg[i]
+            i = i + 1
+        }
     }
-    tr_add(fl, q, 72)
-    q = q + 72
+    tr_add(fl, q, n + 8)
+    q = q + n + 8
     tr_hash()
     n = lab_fin()
     expand_label(shx, 0, lab, n, z32, 0, 0, 32, fk, 0)
@@ -1533,14 +1598,92 @@ block("""
     n = lab_sap()
     expand_label(ms, 0, lab, n, th, 0, 32, 32, sap, 0)
     n = lab_fin()
-    expand_label(chs, 0, lab, n, z32, 0, 0, 32, fk, 0)
-    hmac(fk, 0, 32, th, 0, 32, cvd, 0)
+    expand_label(chs, 0, lab, n, z32, 0, 0, 32, cfk, 0)
+    return 0
+end
+
+# The client has no usable key share: HelloRetryRequest naming x25519, then ChangeCipherSpec. The transcript
+# starts again with a message_hash of the first ClientHello (RFC 8446 4.4.1).
+fn hello_retry(o[])
+    var n = 52 + sidn
+    var i = 0
+    var q = 0
+    sha_init()
+    sha_upd(hs, 0, hsn)
+    sha_fin(tr, 4)
+    tr[0] = 254
+    tr[1] = 0
+    tr[2] = 0
+    tr[3] = 32
+    trn = 36
+    fl[0] = 2
+    fl[1] = 0
+    fl[2] = 0
+    fl[3] = n
+    fl[4] = 3
+    fl[5] = 3
+""")
+import hashlib as _hl
+HRR_RANDOM = _hl.sha256(b"HelloRetryRequest").digest()
+assert HRR_RANDOM.hex() == "cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c"
+for i, ch in enumerate(HRR_RANDOM):
+    E(f"    fl[{6 + i}] = {ch}")
+block("""
+    fl[38] = sidn
+    while i < sidn {
+        fl[39 + i] = sid[i]
+        i = i + 1
+    }
+    q = 39 + sidn
+    fl[q] = 19
+    fl[q + 1] = 3
+    fl[q + 2] = 0
+    fl[q + 3] = 0
+    fl[q + 4] = 12
+    fl[q + 5] = 0
+    fl[q + 6] = 43
+    fl[q + 7] = 0
+    fl[q + 8] = 2
+    fl[q + 9] = 3
+    fl[q + 10] = 4
+    fl[q + 11] = 0
+    fl[q + 12] = 51
+    fl[q + 13] = 0
+    fl[q + 14] = 2
+    fl[q + 15] = 0
+    fl[q + 16] = 29
+    n = n + 4
+    tr_add(fl, 0, n)
+    o[0] = 22
+    o[1] = 3
+    o[2] = 3
+    o[3] = 0
+    o[4] = n
+    i = 0
+    while i < n {
+        o[5 + i] = fl[i]
+        i = i + 1
+    }
+    q = 5 + n
+    o[q] = 20
+    o[q + 1] = 3
+    o[q + 2] = 3
+    o[q + 3] = 0
+    o[q + 4] = 1
+    o[q + 5] = 1
+    outn = q + 6
+    hrr = 1
+    hsn = 0
     return 0
 end
 
 # A complete ClientHello is in hs[0 .. hsn): answer with ServerHello, ChangeCipherSpec and the protected flight.
 fn client_hello(o[])
     var a = hello_parse()
+    if a == 1000 {
+        hello_retry(o)
+        return 0
+    }
     if a != 0 {
         send_alert(o, a)
         return 0
@@ -1564,15 +1707,24 @@ fn client_hello(o[])
         i = i + 1
     }
     var q = 5 + n
-    o[q] = 20
-    o[q + 1] = 3
-    o[q + 2] = 3
-    o[q + 3] = 0
-    o[q + 4] = 1
-    o[q + 5] = 1
-    outn = q + 6
+    outn = q
+    if hrr == 0 {
+        o[q] = 20
+        o[q + 1] = 3
+        o[q + 2] = 3
+        o[q + 3] = 0
+        o[q + 4] = 1
+        o[q + 5] = 1
+        outn = q + 6
+    }
     schedule_handshake()
     build_flight()
+    if sgerr == 1 {
+        enc = 0
+        outn = 0
+        send_alert(o, 80)
+        return 0
+    }
     seal_rec(o, 22, fl, 0, flen)
     traffic_keys(sap, wk, wiv)
     wseq = 0
@@ -1583,6 +1735,8 @@ fn client_hello(o[])
         shs[i] = 0
         i = i + 1
     }
+    cst = creq
+    ccs = creq
     st = 1
     return 0
 end
@@ -1622,37 +1776,268 @@ fn hs_plain(r[], n, o[])
     return 0
 end
 
-# A protected handshake message pl[0 .. m): the client's Finished (state 1) or a KeyUpdate (state 2).
-fn hs_enc(pl[], m, o[])
+# Check the client certificate hs[p .. p+cl) against the configured key. Returns 0 when it is accepted
+# (its key is then in cpk[], its common name in ccn[]), else the alert number.
+fn leaf_check(p, cl)
     var i = 0
     var diff = 0
+    if cl > 4096 {
+        return 42
+    }
+    if cert_scan(hs, p, cl) == 0 {
+        return 42
+    }
+    if xkind != 1 {
+        return 43
+    }
+    if xpkl != 32 {
+        return 42
+    }
+    if xsig != 1 {
+        return 43
+    }
+    if xsgl != 64 {
+        return 42
+    }
+    if xtbl > 1024 {
+        return 43
+    }
+    if xcnl > 63 {
+        return 42
+    }
+    if xisl != casl {
+        return 48
+    }
+    while i < casl {
+        if hs[xiso + i] != casub[i] {
+            diff = 1
+        }
+        i = i + 1
+    }
+    if diff != 0 {
+        return 48
+    }
+    i = 0
+    while i < xtbl {
+        vm[i] = hs[xtbs + i]
+        i = i + 1
+    }
+    i = 0
+    while i < 64 {
+        vs[i] = hs[xsgo + i]
+        i = i + 1
+    }
+    if `वक्रमुद्राॱहस्ताक्षरपरीक्षा`(capk, vm, xtbl, vs) != 1 {
+        return 48
+    }
+    if tnow > 0 {
+        if tnow < xnbf {
+            return 42
+        }
+        if tnow > xnaf {
+            return 45
+        }
+    }
+    i = 0
+    while i < 32 {
+        cpk[i] = hs[xpko + i]
+        i = i + 1
+    }
+    i = 0
+    while i < xcnl {
+        ccn[i] = hs[xcno + i]
+        i = i + 1
+    }
+    ccnl = xcnl
+    return 0
+end
+
+# The client's Certificate message hs[0 .. n). An empty list is "no certificate" (tls_peer stays 1).
+fn client_cert(n, o[])
+    if n < 8 {
+        send_alert(o, 50)
+        return 0
+    }
+    if hs[4] != 0 {
+        send_alert(o, 47)
+        return 0
+    }
+    var ll = (hs[5] << 16) + (hs[6] << 8) + hs[7]
+    if (ll + 8) != n {
+        send_alert(o, 50)
+        return 0
+    }
+    if ll == 0 {
+        tr_add(hs, 0, n)
+        cst = 0
+        return 0
+    }
+    if ll < 5 {
+        send_alert(o, 50)
+        return 0
+    }
+    var cl = (hs[8] << 16) + (hs[9] << 8) + hs[10]
+    if (cl + 13) > n {
+        send_alert(o, 50)
+        return 0
+    }
+    var a = leaf_check(11, cl)
+    if a != 0 {
+        send_alert(o, a)
+        return 0
+    }
+    tr_add(hs, 0, n)
+    cst = 2
+    return 0
+end
+
+# The client's CertificateVerify hs[0 .. n): an Ed25519 signature by the certificate's key over the transcript.
+fn client_cv(n, o[])
+    var i = 0
+    if n != 72 {
+        send_alert(o, 50)
+        return 0
+    }
+    if hs[4] != 8 {
+        send_alert(o, 47)
+        return 0
+    }
+    if hs[5] != 7 {
+        send_alert(o, 47)
+        return 0
+    }
+    if hs[6] != 0 {
+        send_alert(o, 50)
+        return 0
+    }
+    if hs[7] != 64 {
+        send_alert(o, 50)
+        return 0
+    }
+    tr_hash()
+""")
+for i, ch in enumerate(b" " * 64 + b"TLS 1.3, client CertificateVerify" + b"\x00"):
+    E(f"    cvm[{i}] = {ch}")
+block("""
+    while i < 32 {
+        cvm[98 + i] = th[i]
+        i = i + 1
+    }
+    i = 0
+    while i < 64 {
+        vs[i] = hs[8 + i]
+        i = i + 1
+    }
+    if `वक्रमुद्राॱहस्ताक्षरपरीक्षा`(cpk, cvm, 130, vs) != 1 {
+        send_alert(o, 51)
+        return 0
+    }
+    tr_add(hs, 0, n)
+    cst = 0
+    ccs = 2
+    return 0
+end
+
+# One complete handshake message of the client's flight, hs[0 .. n): Certificate and CertificateVerify when a
+# certificate was asked for, then Finished.
+fn client_msg(n, o[])
+    var i = 0
+    var diff = 0
+    var t = hs[0]
+    if cst == 1 {
+        if t != 11 {
+            send_alert(o, 10)
+            return 0
+        }
+        client_cert(n, o)
+        return 0
+    }
+    if cst == 2 {
+        if t != 15 {
+            send_alert(o, 10)
+            return 0
+        }
+        client_cv(n, o)
+        return 0
+    }
+    if t != 20 {
+        send_alert(o, 10)
+        return 0
+    }
+    if n != 36 {
+        send_alert(o, 50)
+        return 0
+    }
+    tr_hash()
+    hmac(cfk, 0, 32, th, 0, 32, cvd, 0)
+    while i < 32 {
+        diff = diff + (hs[4 + i] ^ cvd[i])
+        i = i + 1
+    }
+    if diff != 0 {
+        send_alert(o, 51)
+        return 0
+    }
+    traffic_keys(cap, rk, riv)
+    rseq = 0
+    st = 2
+    return 0
+end
+
+# Protected handshake octets pl[0 .. m) while the client's flight is expected: collect them and handle each
+# complete message. Messages may share a record or be split over several.
+fn hs_flight(pl[], m, o[])
+    var i = 0
+    var j = 0
+    var need = 0
+    var run = 1
+    if (hsn + m) > 16640 {
+        send_alert(o, 50)
+        return 0
+    }
+    while i < m {
+        hs[hsn] = pl[i]
+        hsn = hsn + 1
+        i = i + 1
+    }
+    while run == 1 {
+        run = 0
+        if hsn > 3 {
+            need = (hs[1] << 16) + (hs[2] << 8) + hs[3] + 4
+            if need > 5000 {
+                send_alert(o, 50)
+                return 0
+            }
+            if (hsn + 1) > need {
+                client_msg(need, o)
+                if st == 9 {
+                    return 0
+                }
+                j = need
+                while j < hsn {
+                    hs[j - need] = hs[j]
+                    j = j + 1
+                }
+                hsn = hsn - need
+                if st == 1 {
+                    run = 1
+                } else {
+                    if hsn > 0 {
+                        send_alert(o, 10)
+                        return 0
+                    }
+                }
+            }
+        }
+    }
+    return 0
+end
+
+# A protected handshake message pl[0 .. m): part of the client's flight (state 1) or a KeyUpdate (state 2).
+fn hs_enc(pl[], m, o[])
     var n = 0
     if st == 1 {
-        if m != 36 {
-            send_alert(o, 10)
-            return 0
-        }
-        if pl[0] != 20 {
-            send_alert(o, 10)
-            return 0
-        }
-        while i < 32 {
-            diff = diff + (pl[4 + i] ^ cvd[i])
-            i = i + 1
-        }
-        if (pl[1] + pl[2]) != 0 {
-            diff = diff + 1
-        }
-        if pl[3] != 32 {
-            diff = diff + 1
-        }
-        if diff != 0 {
-            send_alert(o, 51)
-            return 0
-        }
-        traffic_keys(cap, rk, riv)
-        rseq = 0
-        st = 2
+        hs_flight(pl, m, o)
         return 0
     }
     if m != 5 {

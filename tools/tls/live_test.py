@@ -5,10 +5,13 @@
 
 ECHO_ELF is tools/tls/echo_server.t1 built together with src/ed25519.t1 and src/tls13.t1.
 DATA_DIR is a directory made by tools/tls/mkcert.sh. Each case starts a fresh server under
-yantra-run (one connection per process) on BASE_PORT + n (default 15810; at most 30 ports).
+yantra-run (one connection per process) on BASE_PORT + n (default 15810; at most 70 ports).
+Directories for the other configurations (an ECDSA P-256 server certificate, client certificate
+authorities, client certificates) are made below DATA_DIR with mkcert.sh and openssl.
 Prints one line per case and exits 1 if any case fails.
 """
 import os
+import shutil
 import socket
 import ssl
 import subprocess
@@ -26,7 +29,8 @@ steps_seen = {}
 
 
 class Server:
-    def __init__(self):
+    def __init__(self, data=None):
+        data = data or DATA
         self.port = BASE + port_no[0]
         port_no[0] += 1
         self.err = os.path.join(DATA, f".srv{self.port}.err")
@@ -35,7 +39,7 @@ class Server:
             if os.path.exists(f):
                 os.remove(f)
         env = dict(os.environ, YANTRA_STEPS="4000000000", YANTRA_VERDICT=self.verdict)
-        self.proc = subprocess.Popen(["yantra-run", "--files", DATA, "--record-events", os.path.join(DATA, f".srv{self.port}.log"),
+        self.proc = subprocess.Popen(["yantra-run", "--files", data, "--record-events", os.path.join(DATA, f".srv{self.port}.log"),
                                       "--listen", f"127.0.0.1:{self.port}", ELF], stdout=subprocess.PIPE, stderr=open(self.err, "w"), env=env)
         for _ in range(200):
             if "listening" in open(self.err).read():
@@ -69,8 +73,8 @@ def case(name, fn):
     print(f"{'PASS' if ok else 'FAIL'}  {name}  [{detail}]", flush=True)
 
 
-def client_ctx(alpn=None):
-    ctx = ssl.create_default_context(cafile=CERT)      # CERT_REQUIRED and check_hostname are on
+def client_ctx(alpn=None, cafile=None):
+    ctx = ssl.create_default_context(cafile=cafile or CERT)      # CERT_REQUIRED and check_hostname are on
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     if alpn:
         ctx.set_alpn_protocols(alpn)
@@ -152,8 +156,8 @@ def t_verify():
 
 
 # ---- openssl s_client helpers
-def s_client(port, extra, stdin=b"", wait=1.0):
-    p = subprocess.Popen([OPENSSL, "s_client", "-connect", f"127.0.0.1:{port}", "-CAfile", CERT, "-verify_return_error",
+def s_client(port, extra, stdin=b"", wait=1.0, cafile=None):
+    p = subprocess.Popen([OPENSSL, "s_client", "-connect", f"127.0.0.1:{port}", "-CAfile", cafile or CERT, "-verify_return_error",
                           "-servername", "localhost"] + extra, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         for chunk in (stdin if isinstance(stdin, list) else [stdin]):
@@ -393,8 +397,9 @@ case("openssl s_client -tls1_3 with -verify_return_error and -alpn postgresql", 
 case("KeyUpdate from the client, not requested and requested (s_client k / K)", t_keyupdate)
 refused("client offering only TLS_AES_128_GCM_SHA256 gets handshake_failure", ["-tls1_3", "-ciphersuites", "TLS_AES_128_GCM_SHA256"], 40, "handshake failure")
 refused("client offering only AES-256-GCM gets handshake_failure", ["-tls1_3", "-ciphersuites", "TLS_AES_256_GCM_SHA384"], 40, "handshake failure")
-refused("client without an x25519 key share (P-256 only) gets handshake_failure", ["-tls1_3", "-groups", "P-256"], 40, "handshake failure")
+refused("client that supports P-256 only (no x25519 at all) gets handshake_failure", ["-tls1_3", "-groups", "P-256"], 40, "handshake failure")
 refused("client that only accepts RSA-PSS signatures gets handshake_failure", ["-tls1_3", "-sigalgs", "rsa_pss_rsae_sha256"], 40, "handshake failure")
+refused("Ed25519 certificate, client that only accepts ECDSA signatures gets handshake_failure", ["-tls1_3", "-sigalgs", "ecdsa_secp256r1_sha256"], 40, "handshake failure")
 refused("TLS 1.2-only client gets protocol_version", ["-tls1_2"], 70, "protocol version")
 tampered("bit flipped in the client's first application record: server sends bad_record_mac", ("c2s", 2), "S9 A020 L0")
 tampered("bit flipped in the client's Finished record: server sends bad_record_mac", ("c2s", 1), "S9 A020 L0")
@@ -408,9 +413,255 @@ raw_case("a handshake record that is not a ClientHello gets unexpected_message",
 raw_case("bytes that are not a TLS record are not processed at all", b"GET / HTTP/1.1\r\n\r\n", "S0 A000 L0", b"")
 raw_case("a record header announcing more than 2^14 + 256 octets is not read", bytes.fromhex("1603034200") + bytes(64), "S0 A000 L0", b"")
 
+
+
+# =====================================================================================================
+# HelloRetryRequest, an ECDSA P-256 server certificate, client certificates
+# =====================================================================================================
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def run(args, **kw):
+    r = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw)
+    if r.returncode != 0:
+        raise RuntimeError(f"{' '.join(args[:4])} ...: {r.stdout.decode(errors='replace')[-300:]}")
+    return r.stdout
+
+
+def sub(name):
+    d = os.path.join(DATA, name)
+    if os.path.isdir(d):
+        shutil.rmtree(d)
+    os.makedirs(d)
+    return d
+
+
+def server_dir(name, kind="ed25519"):
+    """A data directory with its own server certificate of the given kind."""
+    d = os.path.join(DATA, name)
+    if os.path.isdir(d):
+        shutil.rmtree(d)
+    run(["sh", os.path.join(HERE, "mkcert.sh"), d, "localhost", OPENSSL, kind])
+    return d
+
+
+def t_retry():
+    srv = Server()
+    out = s_client(srv.port, ["-tls1_3", "-groups", "P-256:X25519", "-alpn", "postgresql"], [b"after a retry\n", b"quit\n"])
+    st = srv.finish()
+    need = ["Verification: OK", "echo: after a retry", "echo: quit"]
+    missing = [n for n in need if n not in out]
+    return not missing and st == "S3 A000 L1 H1", f"server '{st}'" + (f", missing in client output: {missing}" if missing else "")
+
+
+def t_retry_tampered():
+    srv = Server()
+    px = Proxy(srv.port)
+    out = s_client(px.port, ["-tls1_3", "-groups", "P-256:X25519"], [b"quit\n"])
+    st = srv.finish()
+    first = px.records["s2c"][0]
+    hrr_random = bytes.fromhex("cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c")
+    kinds = [r[0] for r in px.records["c2s"][:3]]
+    ok = st == "S3 A000 L0 H1" and first[11:43] == hrr_random and "echo: quit" in out
+    return ok, f"server '{st}', first server record carries the HelloRetryRequest random: {first[11:43] == hrr_random}, client record types {kinds}"
+
+
+EC = server_dir("ec", "ecdsa")
+EC_CERT = os.path.join(EC, "cert.pem")
+
+
+def t_ecdsa_python():
+    srv = Server(EC)
+    with socket.create_connection(("127.0.0.1", srv.port)) as raw:
+        with client_ctx(["postgresql"], cafile=EC_CERT).wrap_socket(raw, server_hostname="localhost") as s:
+            info = (s.version(), s.cipher()[0], s.selected_alpn_protocol())
+            s.sendall(b"hello")
+            a = recv_exact(s, 11)
+            s.sendall(b"quit")
+            c = recv_exact(s, 10)
+    st = srv.finish()
+    steps_seen["ecdsa"] = getattr(srv, "steps", None)
+    ok = info == ("TLSv1.3", "TLS_CHACHA20_POLY1305_SHA256", "postgresql") and a == b"echo: hello" and c == b"echo: quit" and st == "S3 A000 L1"
+    return ok, f"{info}, server '{st}', {steps_seen['ecdsa']} instructions"
+
+
+def t_ecdsa_openssl():
+    srv = Server(EC)
+    out = s_client(srv.port, ["-tls1_3"], [b"hello\n", b"quit\n"], cafile=EC_CERT)
+    st = srv.finish()
+    need = ["Verification: OK", "Peer signature type: ecdsa_secp256r1_sha256", "echo: hello", "echo: quit"]
+    missing = [n for n in need if n not in out]
+    return not missing and st == "S3 A000 L0", f"server '{st}'" + (f", missing in client output: {missing}" if missing else "")
+
+
+def t_ecdsa_many():
+    """Twelve handshakes: each signature has a fresh nonce and its own DER length; every one must verify."""
+    bad = []
+    for i in range(12):
+        srv = Server(EC)
+        try:
+            with socket.create_connection(("127.0.0.1", srv.port)) as raw:
+                with client_ctx(cafile=EC_CERT).wrap_socket(raw, server_hostname="localhost") as s:
+                    s.sendall(b"quit")
+                    recv_exact(s, 10)
+        except (ssl.SSLError, OSError) as e:
+            bad.append(f"{i}: {e}")
+        st = srv.finish()
+        if st != "S3 A000 L0":
+            bad.append(f"{i}: server {st}")
+    return not bad, "12 of 12 verified" if not bad else "; ".join(bad)
+
+
+def t_ecdsa_wrong_key():
+    """The same certificate with another private key: the client must refuse the CertificateVerify."""
+    d = sub("ecbad")
+    for f in ("tls_cert", "tls_entropy", "cert.pem"):
+        shutil.copy(os.path.join(EC, f), d)
+    other = bytearray(open(os.path.join(EC, "tls_seed"), "rb").read())
+    other[31] ^= 1
+    open(os.path.join(d, "tls_seed"), "wb").write(other)
+    srv = Server(d)
+    err = "accepted"
+    try:
+        with socket.create_connection(("127.0.0.1", srv.port)) as raw:
+            with client_ctx(cafile=EC_CERT).wrap_socket(raw, server_hostname="localhost"):
+                pass
+    except (ssl.SSLError, OSError) as e:
+        err = f"client error: {getattr(e, 'reason', None) or type(e).__name__}"
+    st = srv.finish()
+    return "client error" in err and st.startswith("S9"), f"server '{st}', {err}"
+
+
+def refused_ec(name, extra, no, text):
+    def go():
+        srv = Server(EC)
+        out = s_client(srv.port, extra, b"", wait=0.5, cafile=EC_CERT)
+        st = srv.finish()
+        return st == f"S9 A{no:03d} L0" and text in out, f"server '{st}', client saw '{text}': {text in out}"
+    case(name, go)
+
+
+# ---- client certificates
+def make_ca(d, name, cn):
+    """Self-signed Ed25519 certificate authority; returns (cert.pem, key.pem)."""
+    crt, key = os.path.join(d, name + ".pem"), os.path.join(d, name + ".key")
+    run([OPENSSL, "req", "-x509", "-newkey", "ed25519", "-nodes", "-days", "30", "-subj", f"/CN={cn}",
+         "-addext", "basicConstraints=critical,CA:TRUE", "-keyout", key, "-out", crt])
+    return crt, key
+
+
+def make_leaf(d, name, cn, ca, kind="ed25519", dates=None):
+    crt, key, csr = os.path.join(d, name + ".pem"), os.path.join(d, name + ".key"), os.path.join(d, name + ".csr")
+    newkey = ["-newkey", "ed25519"] if kind == "ed25519" else ["-newkey", "rsa:2048"]
+    run([OPENSSL, "req", "-new"] + newkey + ["-nodes", "-subj", f"/CN={cn}", "-keyout", key, "-out", csr])
+    when = ["-days", "30"] if dates is None else ["-not_before", dates[0], "-not_after", dates[1]]
+    run([OPENSSL, "x509", "-req", "-in", csr, "-CA", ca[0], "-CAkey", ca[1], "-CAcreateserial", "-out", crt] + when)
+    return crt, key
+
+
+def mtls_dir(name, ca_pem, now=None):
+    d = sub(name)
+    for f in ("tls_cert", "tls_seed", "tls_entropy", "cert.pem"):
+        shutil.copy(os.path.join(DATA, f), d)
+    run([OPENSSL, "x509", "-in", ca_pem, "-outform", "DER", "-out", os.path.join(d, "tls_client_ca")])
+    if now is not None:
+        open(os.path.join(d, "tls_now"), "w").write(str(int(now)))
+    return d
+
+
+PKI = sub("pki")
+CA = make_ca(PKI, "ca", "KoshaDB test client CA")
+CA_OTHER = make_ca(PKI, "other", "Some other CA")
+CA_TWIN = make_ca(PKI, "twin", "KoshaDB test client CA")          # same name as CA, different key
+ALICE = make_leaf(PKI, "alice", "alice", CA)
+MALLORY = make_leaf(PKI, "mallory", "alice", CA_OTHER)
+TWIN = make_leaf(PKI, "twinleaf", "alice", CA_TWIN)
+RSA = make_leaf(PKI, "rsa", "alice", CA, kind="rsa")
+OLD = make_leaf(PKI, "old", "alice", CA, dates=("20200101000000Z", "20200201000000Z"))
+FUTURE = make_leaf(PKI, "future", "alice", CA, dates=("20900101000000Z", "20900201000000Z"))
+SELF = make_ca(PKI, "selfsigned", "bob")
+MT = mtls_dir("mtls", CA[0], now=time.time())
+MT_NOCLOCK = mtls_dir("mtls_noclock", CA[0])
+MT_PIN = mtls_dir("mtls_pin", SELF[0], now=time.time())
+
+
+def py_client_cert(data, pair, expect_error=False):
+    srv = Server(data)
+    ctx = client_ctx()
+    if pair:
+        ctx.load_cert_chain(pair[0], pair[1])
+    err, got = "no error", b""
+    try:
+        with socket.create_connection(("127.0.0.1", srv.port), timeout=30) as raw:
+            with ctx.wrap_socket(raw, server_hostname="localhost") as s:
+                s.sendall(b"quit")
+                got = recv_exact(s, 10)
+    except (ssl.SSLError, OSError) as e:
+        err = f"client error: {getattr(e, 'reason', None) or type(e).__name__}"
+    st = srv.finish()
+    steps_seen["mtls"] = getattr(srv, "steps", None)
+    return st, got, err
+
+
+def mtls_ok(name, data, pair, want):
+    def go():
+        st, got, err = py_client_cert(data, pair)
+        return st == want and got == b"echo: quit", f"server '{st}', {err}, {steps_seen['mtls']} instructions"
+    case(name, go)
+
+
+def mtls_bad(name, data, pair, alert_no):
+    def go():
+        st, got, err = py_client_cert(data, pair)
+        return st == f"S9 A{alert_no:03d} L0 C1" and got != b"echo: quit", f"server '{st}', {err}"
+    case(name, go)
+
+
+def t_mtls_openssl():
+    srv = Server(MT)
+    out = s_client(srv.port, ["-tls1_3", "-cert", ALICE[0], "-key", ALICE[1]], [b"with a certificate\n", b"quit\n"])
+    st = srv.finish()
+    need = ["Verification: OK", "echo: with a certificate", "echo: quit"]
+    missing = [n for n in need if n not in out]
+    return not missing and st == "S3 A000 L0 C2 Nalice", f"server '{st}'" + (f", missing in client output: {missing}" if missing else "")
+
+
+def t_mtls_asks_ed25519():
+    """What the server asks for, as openssl reports it."""
+    srv = Server(MT)
+    out = s_client(srv.port, ["-tls1_3", "-cert", ALICE[0], "-key", ALICE[1]], [b"quit\n"])
+    srv.finish()
+    line = [ln for ln in out.split("\n") if "Requested Signature Algorithms" in ln]
+    return bool(line) and "ed25519" in line[0].lower(), (line[0].strip() if line else "no 'Requested Signature Algorithms' line")
+
+
+case("HelloRetryRequest: client lists P-256 first and x25519 second (s_client -groups P-256:X25519)", t_retry)
+case("HelloRetryRequest on the wire: the retry random, then a second ClientHello, then the session", t_retry_tampered)
+case("ECDSA P-256 server certificate: python ssl verifies certificate, host name and signature", t_ecdsa_python)
+case("ECDSA P-256 server certificate: openssl s_client reports ecdsa_secp256r1_sha256", t_ecdsa_openssl)
+case("ECDSA P-256 server certificate: twelve handshakes, twelve different signatures, all verify", t_ecdsa_many)
+case("ECDSA P-256 certificate with another private key: the client refuses the signature", t_ecdsa_wrong_key)
+refused_ec("ECDSA certificate, client that only accepts Ed25519 signatures gets handshake_failure", ["-tls1_3", "-sigalgs", "ed25519"], 40, "handshake failure")
+mtls_ok("client certificate signed by the configured CA: verified, common name read (python ssl)", MT, ALICE, "S3 A000 L0 C2 Nalice")
+case("client certificate signed by the configured CA (openssl s_client -cert -key)", t_mtls_openssl)
+case("the CertificateRequest asks for Ed25519 signatures", t_mtls_asks_ed25519)
+mtls_ok("client certificate asked for, none sent: the handshake completes and reports 'none'", MT, None, "S3 A000 L0 C1")
+mtls_ok("client that only has an RSA certificate sends none (the request names Ed25519)", MT, RSA, "S3 A000 L0 C1")
+mtls_ok("a self-signed client certificate is accepted when it is the configured certificate", MT_PIN, SELF, "S3 A000 L0 C2 Nbob")
+mtls_bad("client certificate from another CA gets unknown_ca", MT, MALLORY, 48)
+mtls_bad("client certificate from a CA with the same name but another key gets unknown_ca", MT, TWIN, 48)
+mtls_bad("another self-signed certificate against a pinned one gets unknown_ca", MT_PIN, CA_OTHER, 48)
+mtls_bad("expired client certificate gets certificate_expired", MT, OLD, 45)
+mtls_bad("client certificate that is not valid yet gets bad_certificate", MT, FUTURE, 42)
+mtls_ok("without a clock the validity period is not checked (expired certificate accepted)", MT_NOCLOCK, OLD, "S3 A000 L0 C2 Nalice")
+
 print(f"LIVE {sum(results)}/{len(results)}")
 if steps_seen.get("handshake"):
     print(f"instructions for handshake + one 4-octet record each way + close: {steps_seen['handshake']}")
+for key, what in [("ecdsa", "one session with an ECDSA P-256 certificate (2 records each way)"),
+                  ("mtls", "one session with a client certificate (the last such case above)")]:
+    if steps_seen.get(key):
+        print(f"instructions for {what}: {steps_seen[key]}")
 if steps_seen.get("session"):
     print(f"instructions for one whole session (handshake, 3 records each way, close): {steps_seen['session']}")
 sys.exit(0 if all(results) else 1)

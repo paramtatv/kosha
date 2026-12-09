@@ -13,15 +13,15 @@ elif command -v postgres >/dev/null 2>&1; then
 fi
 
 # Same source list as T1_SRCS in the Makefile (kosha.t1 imports crypto.t1 and auth_catalog.t1 since v0.9.0)
-ENGINE_SRCS="src/crc32c.t1 src/crypto.t1 src/ed25519.t1 src/btree.t1 src/locks.t1 src/security.t1 src/auth_catalog.t1 src/ha_raft.t1 src/complex_bench.t1 src/text_store.t1 src/vector_store.t1 src/graph_store.t1 src/schema_catalog.t1 src/kosha.t1"
+ENGINE_SRCS="src/crc32c.t1 src/crypto.t1 src/ed25519.t1 src/btree.t1 src/locks.t1 src/security.t1 src/tde_admin.t1 src/auth_catalog.t1 src/ha_raft.t1 src/complex_bench.t1 src/text_store.t1 src/vector_store.t1 src/graph_store.t1 src/schema_catalog.t1 src/kosha.t1"
 
 echo "=== कोषDB (KoshaDB) v$KOSHA_VERSION vs PostgreSQL 17 Head-to-Head Benchmark ==="
 echo "Host             : $(uname -s) $(uname -m)"
-echo "Source           : $(cat $ENGINE_SRCS | wc -l | tr -d ' ') lines (14 engine modules) + $(wc -l < src/pgwire.t1 | tr -d ' ') lines pgwire v3.0 server"
+echo "Source           : $(cat $ENGINE_SRCS | wc -l | tr -d ' ') lines (15 engine modules) + $(wc -l < src/pgwire.t1 | tr -d ' ') lines pgwire v3.0 server"
 echo "Stage 1 ELF64    : $(wc -c < build/kosha_t1.elf | tr -d ' ') bytes (engine) | $(wc -c < build/kosha_pg.elf | tr -d ' ') bytes (pgwire v3.0 TCP server)"
 
 echo ""
-echo "--- 1. Native Stage 1 14-Module Compile (sassembly-build) ---"
+echo "--- 1. Native Stage 1 15-Module Compile (sassembly-build) ---"
 /usr/bin/time -p sassembly-build --entry कोषः मुख्यम् -o build/kosha_t1.elf $ENGINE_SRCS 2>&1 | grep -E "^(real|user|sys)"
 
 BENCH_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kosha_v07_pgbench.XXXXXX")

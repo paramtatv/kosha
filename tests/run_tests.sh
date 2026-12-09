@@ -385,7 +385,7 @@ EXTEOF
         -c "SELECT * FROM pg_roles;" 2>&1)
     wait "$SEC_PID"
     echo "$GOOD_OUT" | grep -q "paramtatv"
-    echo "$GOOD_OUT" | grep -q "CREATE TABLE"
+    echo "$GOOD_OUT" | grep -q "CREATE ROLE"
     echo "$GOOD_OUT" | grep -q "alice"
     echo "$GOOD_OUT" | grep -q "bob"
     S18_STEPS=$(grep "^steps:" "$TEST_DIR/s18b.err")
@@ -1059,14 +1059,14 @@ if [ -n "$PG_BIN" ]; then
         wait "$pid" || true
     }
     # the pgwire server loads all 12 pages, reads and changes rows that live in overflow pages
-    POOL_PG=$(pool_psql "$BIG_DIR" 15650 "SELECT COUNT(*) FROM t;" "SELECT * FROM t WHERE id = 5999;" \
+    POOL_PG=$(pool_psql "$BIG_DIR" 15650 "SELECT COUNT(*), SUM(val1) FROM t;" "SELECT * FROM t WHERE id = 5999;" \
         "INSERT INTO t VALUES (7001, 777, 3);" "UPDATE t SET val1 = 123456 WHERE id = 5999;" "DELETE FROM t WHERE id = 5000;" \
-        "SELECT * FROM t WHERE id = 5999;" "SELECT COUNT(*) FROM t;")
+        "SELECT * FROM t WHERE id = 5999;" "SELECT COUNT(*), SUM(val1) FROM t;")
     echo "$POOL_PG" | grep -qx "6001|330049242"
     echo "$POOL_PG" | grep -qx "5999|99985|5"
     echo "$POOL_PG" | grep -qx "5999|123456|5"
     echo "$POOL_PG" | grep -qx "6001|329988490"
-    POOL_PG2=$(pool_psql "$BIG_DIR" 15651 "SELECT COUNT(*) FROM t;" "SELECT * FROM t WHERE id = 7001;" "SELECT * FROM t WHERE id = 5000;")
+    POOL_PG2=$(pool_psql "$BIG_DIR" 15651 "SELECT COUNT(*), SUM(val1) FROM t;" "SELECT * FROM t WHERE id = 7001;" "SELECT * FROM t WHERE id = 5000;")
     echo "$POOL_PG2" | grep -qx "6001|329988490"
     echo "$POOL_PG2" | grep -qx "7001|777|3"
     ! echo "$POOL_PG2" | grep -q "^5000|"
@@ -1077,11 +1077,11 @@ if [ -n "$PG_BIN" ]; then
     # exactly 4,096 rows fill the eight home pages (old manifest format); one INSERT over psql opens page 8
     pool_has "$EDGE_DIR" "निवेशाः 4096 | अन्वेषणानि 20000 | योगफलम् 811922000 | लिखितपृष्ठानि 8" bench-ops 4096
     [ "$(xxd -p -l 4 "$EDGE_DIR/कोषसूची")" = "48534f4b" ] && [ ! -e "$EDGE_DIR/कोषपृष्ठम्८" ]
-    POOL_EDGE=$(pool_psql "$EDGE_DIR" 15652 "SELECT COUNT(*) FROM t;" "INSERT INTO t VALUES (5001, 11, 2);" "SELECT COUNT(*) FROM t;")
+    POOL_EDGE=$(pool_psql "$EDGE_DIR" 15652 "SELECT COUNT(*), SUM(val1) FROM t;" "INSERT INTO t VALUES (5001, 11, 2);" "SELECT COUNT(*), SUM(val1) FROM t;")
     echo "$POOL_EDGE" | grep -qx "4096|166819840"
     echo "$POOL_EDGE" | grep -qx "4097|166819851"
     [ "$(xxd -p -l 4 "$EDGE_DIR/कोषसूची")" = "49534f4b" ] && [ "$(wc -c < "$EDGE_DIR/कोषपृष्ठम्८" | tr -d ' ')" -eq 80 ]
-    POOL_EDGE2=$(pool_psql "$EDGE_DIR" 15653 "SELECT COUNT(*) FROM t;" "SELECT * FROM t WHERE id = 5001;")
+    POOL_EDGE2=$(pool_psql "$EDGE_DIR" 15653 "SELECT COUNT(*), SUM(val1) FROM t;" "SELECT * FROM t WHERE id = 5001;")
     echo "$POOL_EDGE2" | grep -qx "5001|11|2"
     pool_has "$EDGE_DIR" "वृक्षप्राप्तम् 5001 | पृष्ठम् 8 | मानम् 11 " find 5001
     pool_has "$EDGE_DIR" "वृक्षकुञ्ज्यः 4097 " status
@@ -1091,8 +1091,8 @@ if [ -n "$PG_BIN" ]; then
     pool_has "$FULL_DIR" "निवेशाः 32768 | अन्वेषणानि 20000 | योगफलम् 4887667280 | लिखितपृष्ठानि 64" bench-ops 32768
     [ -f "$FULL_DIR/कोषपृष्ठम्६३" ]
     pool_has "$FULL_DIR" "कोषःपूर्णः 40001" insert 40001 1 1
-    POOL_FULL=$(pool_psql "$FULL_DIR" 15654 "SELECT COUNT(*) FROM t;" "INSERT INTO t VALUES (50000, 1, 1);" "SELECT COUNT(*) FROM t;" \
-        "DELETE FROM t WHERE id = 7;" "INSERT INTO t VALUES (50000, 1, 1);" "SELECT COUNT(*) FROM t;")
+    POOL_FULL=$(pool_psql "$FULL_DIR" 15654 "SELECT COUNT(*), SUM(val1) FROM t;" "INSERT INTO t VALUES (50000, 1, 1);" "SELECT COUNT(*), SUM(val1) FROM t;" \
+        "DELETE FROM t WHERE id = 7;" "INSERT INTO t VALUES (50000, 1, 1);" "SELECT COUNT(*), SUM(val1) FROM t;")
     echo "$POOL_FULL" | grep -q "ERROR:  row pool full"
     [ "$(echo "$POOL_FULL" | grep -cx "32768|8380989440")" -eq 2 ]
     echo "$POOL_FULL" | grep -qx "32768|8380979336"
@@ -1123,7 +1123,7 @@ if [ -n "$PG_BIN" ]; then
     TXN_PID=$!
     for _ in $(seq 1 80); do grep -q "socket: listening" "$TEST_DIR/pool.err" 2>/dev/null && break; sleep 0.02; done
     sleep 0.12
-    TXN_OUT=$("$PG_BIN/psql" "host=127.0.0.1 port=15655 user=x dbname=kosha sslmode=disable" -Atc "SELECT COUNT(*) FROM t;" -c "INSERT INTO t VALUES (7999, 5, 1);" -c "SELECT COUNT(*) FROM t;" 2>&1 || true)
+    TXN_OUT=$("$PG_BIN/psql" "host=127.0.0.1 port=15655 user=x dbname=kosha sslmode=disable" -Atc "SELECT COUNT(*), SUM(val1) FROM t;" -c "INSERT INTO t VALUES (7999, 5, 1);" -c "SELECT COUNT(*), SUM(val1) FROM t;" 2>&1 || true)
     wait "$TXN_PID" || true
     echo "$TXN_OUT" | grep -q "^$((TXN_BASE + 200))|"
     echo "$TXN_OUT" | grep -q "^$((TXN_BASE + 201))|"
@@ -1138,6 +1138,10 @@ echo "✓ Test 30: 64-page row pool (6,000+ rows, overflow pages 8..63, manifest
 
 . tests/groups/tables.sh
 . tests/groups/strict.sh
+. tests/groups/dyn.sh
+. tests/groups/crash.sh
+. tests/groups/tfixes.sh
+. tests/groups/merge.sh
 
 echo ""
-echo "ALL 40 KOSHADB v$(cat VERSION) SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"
+echo "ALL 44 KOSHADB v$(cat VERSION) SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"

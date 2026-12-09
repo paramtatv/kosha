@@ -208,8 +208,39 @@ if mode == "all":
     xl("expand-label key, 32 octets (reference)", t["s_hs"], b"key", b"", ref.expand_label(hx(t["s_hs"]), b"key", b"", 32))
     xl("expand-label iv, 12 octets (reference)", t["s_hs"], b"iv", b"", ref.expand_label(hx(t["s_hs"]), b"iv", b"", 12), 12)
     xl("expand-label traffic upd (reference)", t["c_hs"], b"traffic upd", b"", ref.expand_label(hx(t["c_hs"]), b"traffic upd", b"", 32))
+    # ECDSA on P-256 with the RFC 6979 nonce: the two published signatures, then inputs chosen for their shape
+    def ecd(label, x, h1):
+        sig = ref.ecdsa_der(*ref.ecdsa_sign(x, h1))
+        test(label, [fill("ia", x.to_bytes(32, "big")), fill("ib", h1), fill("exp", sig), f"    var n = {F('ecdsa_test')}(ia, ib, res)",
+             "    var r = 0", f"    if n == {len(sig)} {{", f"        r = same({len(sig)})", "    }"], "r")
+        return sig
+    for label, k in [("1", 1), ("2", 2), ("n - 1", ref.N256 - 1), ("2^64", 1 << 64), ("2^192 + 2^128 + 2^64 + 1", (1 << 192) + (1 << 128) + (1 << 64) + 1),
+                     ("the rfc6979 private key", ref.RFC6979_X), ("a hashed value", int.from_bytes(ref.H(b"scalar"), "big") % ref.N256)]:
+        pt = ref.p256_mul(k, ref.G256)
+        test(f"p256 k G for k = {label} (reference)", [fill("ia", k.to_bytes(32, "big")), fill("exp", pt[0].to_bytes(32, "big") + pt[1].to_bytes(32, "big")),
+             f"    {F('ecmul_test')}(ia, res)"], "same(64)")
+    for msg, _, _, _ in ref.RFC6979:
+        ecd(f"ecdsa p256 rfc6979 A.2.5 message {msg.decode()!r}", ref.RFC6979_X, ref.H(msg))
+    ecd("ecdsa p256 hash above the group order (reference)", ref.RFC6979_X, b"\xff" * 32)
+    ecd("ecdsa p256 private key 1, hash zero (reference)", 1, bytes(32))
+    ecd("ecdsa p256 private key n - 1 (reference)", ref.N256 - 1, ref.H(b"edge"))
+    short = None
+    j = 0
+    while short is None:
+        hh = ref.H(b"short" + j.to_bytes(4, "big"))
+        r_, s_ = ref.ecdsa_sign(ref.RFC6979_X, hh)
+        if r_ >> 248 == 0 or s_ >> 248 == 0:
+            short = hh
+        j += 1
+    sg = ecd("ecdsa p256 signature with a leading zero octet removed (reference)", ref.RFC6979_X, short)
+    assert len(sg) < 72
 elif mode == "base":
     test("", [f"    {F('setup')}()"])
+elif mode in ("ecmul-a", "ecmul-b"):
+    k = 1 if mode.endswith("a") else ref.N256 - 1
+    test("", [fill("ia", k.to_bytes(32, "big")), f"    {F('ecmul_test')}(ia, res)"])
+elif mode == "ecdsa":
+    test("", [fill("ia", ref.RFC6979_X.to_bytes(32, "big")), fill("ib", ref.H(b"sample")), f"    {F('ecdsa_test')}(ia, ib, res)"])
 elif mode in ("x25519-a", "x25519-b"):
     k = bytes(32) if mode.endswith("a") else b"\xff" * 32
     test("", [fill("ia", k), fill("ib", hx(ref.RFC7748[0][1])), f"    {F('x25519')}(res, 0, ia, 0, ib, 0)"])

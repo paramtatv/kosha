@@ -4,6 +4,94 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.7] — Closing the `v0.9.6` Known Limits: Atomic Checkpoints, Dynamic-Table `UPDATE`/`DELETE`, Select Lists & Unique Keys, Lazy Page Loading, Parallel Reads, Client Certificates & `SCRAM-SHA-256-PLUS`, Key Rotation
+
+The `v0.9.6` notes ended with a list of known limits. This release works through that list. It also fixes one fault that list had only suspected (a checkpoint that was not atomic) and changes several answers the server used to give, so read *Changed* before upgrading.
+
+### Fixed
+- **A checkpoint or a commit that wrote several files was not atomic.** Reproduced on `v0.9.6` by ending the process between two file writes: an uncommitted `update` stayed visible, a deleted row disappeared without its transaction, and a transfer over `pgwire` (two `UPDATE`s and an `INSERT` in one `BEGIN … COMMIT`) was left half applied. The new images of all changed pages and the manifest are now written first, as one file, into the WAL file; the real files follow, and a start that finds a complete journal applies it again. A stop at any point leaves either the state before or the state after. A commit that changes one file is written directly, as before. No file format changed.
+- **`SELECT` on a dynamic table ignored `WHERE` and the select list**, and `SELECT COUNT(*)` returned every row. `SELECT` on a damaged dynamic-table store returned the rows it could read (639 of 900 in the test) with no error.
+- **`SELECT id, val1 FROM t` returned all three columns**; `HAVING` was not checked; more than 32 groups and more than 64 rows under `ORDER BY val1 DESC` were cut off silently; `LIMIT 0` returned one row; an empty statement sent through the extended protocol listed table `t`.
+- **`INSERT` into `t` did not check for an existing id.** It now returns `23505` and changes nothing.
+- **`CREATE ROLE <name> ADMIN` created a READER**: `ADMIN` was not a known word and unknown words were ignored. `ADMIN` is now accepted for `SUPERUSER`. `CREATE ROLE` and `CREATE RINGFENCE RULE` answered with the tag `CREATE TABLE`; they now answer `CREATE ROLE` and `CREATE RULE`.
+- **A WAL longer than 4,096 octets was read back without decryption** during recovery under a master key.
+- **`psql \bind` `SELECT`s on dynamic tables failed** with "data without prior row description": Describe always sent the three columns of `t`.
+- With a master key, the ringfence rules, the audit log, the start policy, the login counters and the trusted-proxy key were still plain files; `tde-status` and `tde-encrypt` skipped files above 2 MB and the segment and chunk files of a grown dynamic-table store; deleting the marker file made an encrypted directory look plain. All three are fixed (see *Added*).
+- The server and the CLI disagreed on two visibility rules (a deleter id beyond the status table; which id a save takes when none is committed). The server now follows the CLI.
+- `bench-ops` on a database that already holds its keys added duplicates; it now refuses and adds nothing.
+
+### Added
+- **Dynamic tables: `UPDATE`, `DELETE`, `WHERE`, select lists, `LIMIT`.** `UPDATE name SET col = v[, …] [WHERE …]`, `DELETE FROM name [WHERE …]`, and `SELECT *|COUNT(*)|col|col->>'key', … FROM name [WHERE …] [LIMIT n]`, where `WHERE` is up to four terms joined by `AND` (`= <> != < > <= >=`, `IS [NOT] NULL`). Role and department checks are those of `INSERT`. Anything else on a dynamic table is an error (`0A000`, `42703`, `42P01`, `42601`, `22P02`). A full store is compacted before the next write.
+- **`tables-check` and `tables-repair` (CLI).** `tables-check` lists each store file that fails its check and writes nothing. `tables-repair` rebuilds the store from the sound files: rows of a failing row file are dropped, values of a failing value file become `NULL`, and the counts are printed.
+- **Lazy page loading for table `t`.** A server no longer reads every page at the start of a session. A file with the key range of each page lets a point or `BETWEEN` statement load only the pages it needs: a point lookup on a full 32,768-row table went from `77,385,803` to `2,560,676` instructions. Used only for databases with overflow pages, without a master key, and without `--sessions`.
+- **Single `SELECT`s from different sessions run side by side** under `kosha-front --sessions`; writes and transactions still run one at a time. A session applies the row changes other sessions report and re-reads a page only when its checksum disagrees.
+- **Idle clients are kept.** The front end feeds an idle client's server process every 10 s, so a client may stay idle longer than the runtime's 30 s. `--idle-timeout` and `--idle-in-transaction-timeout` (default 300 s) end idle clients on purpose.
+- **A query string with several statements is one transaction**, as in PostgreSQL: an error undoes the earlier statements of the string. After an error inside `BEGIN … COMMIT` the block is failed: further statements return `25P02` and `COMMIT` answers `ROLLBACK`.
+- **TLS inside the server:**
+  - client certificates (`kosha-serve --tls-client-ca FILE`, `--tls-require-client-cert`): an `Ed25519` certificate signed by the given CA may log in only as the role in its CN, and the role's password is still checked;
+  - ECDSA P-256 server certificates next to `Ed25519`, and with them `SCRAM-SHA-256-PLUS` (`psql "channel_binding=require"`);
+  - `HelloRetryRequest`, for clients that do not send an `x25519` share at first;
+  - the private key reaches the server through its input window and is no longer written into the data directory;
+  - `kosha-serve --front HOST:PORT --engine-tls` passes the client's TLS through the front end to the server, with the client address signed by the front end, so remote clients can use the server's own TLS;
+  - `kosha-front --make-cert DIR --cert-type rsa|ed25519|ecdsa`.
+- **Encryption at rest:**
+  - every remaining engine file is encrypted with a master key (rules, audit log, policy, counters, proxy key); audit heads are still computed over the entries themselves, so recorded heads and anchors stay valid;
+  - `tde-rekey` changes the master key and `tde-decrypt` returns a directory to plain files. Both keep a journal, can be run again after an interruption, and never leave a file that neither key opens;
+  - a directory whose marker is missing but whose files are encrypted is recognised (marker restored with the right key, refused otherwise);
+  - the role catalog is written without its older inner layer (the one that reused a keystream);
+  - with a master key the launcher and the front end no longer record client traffic in `pg.log` / `pg.<n>.log`; `--record-log` asks for it.
+- New test groups: table `t` over the wire (38), dynamic-table statements (39a–39e), crash points (40), sessions on a table with overflow pages (41), plus additions to the TLS, files-at-rest and sessions groups. `tools/crash/` holds the full crash sweeps, `tools/sessions/` the stale-read check, `tools/dyn/` the generator for the dynamic-table modules.
+
+### Changed
+- **`SELECT COUNT(*) FROM t` returns one column.** It used to return count and sum; ask for `SELECT COUNT(*), SUM(val1) FROM t`. Named integer columns are sent as `int8`, `AVG` as numeric with four decimals, and aggregates over no rows are `NULL`.
+- **A duplicate id is an error**, and inside `BEGIN … COMMIT` that error now fails the whole transaction. Scripts that inserted the same id twice, or relied on statements after an error still being applied, behave differently.
+- **`->>` columns are named `?column?`** (was `val`), `NUMERIC` rounds at four decimals (it truncated), and a bound text parameter that is not quoted in the statement is refused with `22P02` (it was stored as an empty value).
+- **A keyed data directory is not readable by `v0.9.6` once this release has written to it** (the marker has a new length; an older binary would otherwise read the now-encrypted rules and catalog as absent). The way back is `tde-decrypt`.
+- **The server takes its TLS key and certificate only through the input window.** `.tls_key` / `.tls_cert` files left in a data directory are ignored; `kosha-serve --tls-cert/--tls-key` does the handover.
+- With `--key-file`, a copy of the master key now sits in a private temporary file (mode 600, outside the data directory) while the server runs, because the key, the TLS key and the certificate travel in one input-window file.
+- `kosha-front` listens with a backlog of 512 and, in queueing mode, ends a client that is idle for 30 s (`--idle-timeout`).
+- **Cost of a session over `pgwire`** (instructions; `psql` TPC-B sessions of the benchmark):
+
+  | Session | `v0.9.5` | `v0.9.6` | `v0.9.7` |
+  |---|---|---|---|
+  | 50 transactions, Simple Query | `1,463,081` | `1,838,865` | `1,761,619` |
+  | 500 transactions, Simple Query | `11,604,767` | `16,417,551` | `15,700,405` |
+  | 50 transactions, Extended Query | `2,122,050` | `2,391,832` | `2,810,699` |
+
+  The everyday statements are recognised while the query text is read, which on its own brought the first two rows to `1,556,625` and `13,691,361`; the checkpoint journal and the session bookkeeping added in the same release take part of that back. **The Extended Query session costs 18% more than in `v0.9.6`**: it does not use the new fast path and pays for the journal and the select-list handling.
+- `bench-ops` after a default run now refuses (the default run stores keys 101–103, which `bench-ops` would insert again); run it on an empty data directory.
+- Images: `build/kosha_t1.elf` `561 KB` (`574,789` octets; `515 KB` before), `build/kosha_pg.elf` `856 KB` (`877,000` octets; `712 KB` before), native CLI binary `11.8 MB` (`10.8 MB` before). **The toolchain refuses a server image somewhere above 963,000 octets** (found while merging; status 1024). To stay under it, SHA-256 is a four-rounds-per-pass loop, the `tde-*` commands live in a module that only the CLI links (`src/tde_admin.t1`), and the TLS, P-256 and `Ed25519` arithmetic shares routines. That costs speed in places: ECDSA signing takes 27.2M instructions (18.6M unrolled), a TLS handshake 49.4M (46.9M before the shrink, 60.4M in `v0.9.6`).
+
+### Upgrading from `v0.9.6`
+- Without a master key no file needs converting, and `v0.9.6` can still read the directory, with two exceptions: a dynamic-table store that this release has compacted or repaired, and a crash that leaves a checkpoint journal in the WAL file (an older binary ignores the journal and sees what `v0.9.6` would have seen after that crash).
+- With a master key: the first write converts the marker, after which `v0.9.6` refuses the directory. Run `make cli ARGS="tde-encrypt"` once to encrypt the files that used to stay plain.
+- Review client scripts against *Changed*.
+- In-server TLS started by hand (without `kosha-serve`) no longer finds its key in the data directory.
+
+### Known limits
+- **Sessions:** writes and transactions run one at a time; only single `SELECT`s share. Several `Execute` messages before one `Sync` are separate commits. Role statements inside a multi-statement string are saved at once and are not undone by a later error. Changes made by the CLI while the front end runs are seen at the next write turn. A direct connection (no front end), and a connection in `--engine-tls` pass-through mode, is still dropped after 30 s idle. Lazy page loading is off under `--sessions`, so each session loads the whole table once. `SELECT` without `ORDER BY` can return rows in a different order in different sessions.
+- **TLS inside the server:** one cipher suite (`TLS_CHACHA20_POLY1305_SHA256`); `TLS_AES_128_GCM_SHA256` was not implemented because a constant-time AES was not achieved in this round, so clients restricted to AES suites cannot connect. No RSA certificates. Client certificates: `Ed25519` only, chain depth 1, no revocation, key-usage or extended-key-usage checks, validity dates checked only when `.clock` exists. `SCRAM-SHA-256-PLUS` is offered only with an ECDSA certificate (libpq cannot compute the binding for an `Ed25519` one). Pass-through does not combine with `--sessions`. A role literally named `@tls` would share signatures with the front end.
+- **Encryption at rest:** writes still cost about 2.5 times as many instructions with a key. `tde-rekey` and `tde-decrypt` are offline commands; the launcher has no option for them. The journal file of those commands stays behind (the runtime has no delete). A replayed older copy of an encrypted file still passes its tag. An unrecognised role catalog still loads as "no roles".
+- **Durability:** the journal covers row pages and the manifest. The text store, vectors, the graph, dynamic tables and the department table are written after the row commit, not atomically with it. A torn write of the journal file itself was not modelled. The server crash sweep stopped at file-write boundaries only; the sweep with the key kept outside the directory was not run.
+- **Dynamic tables:** no key uniqueness; no `ORDER BY`, `OR`, `GROUP BY`, aggregates other than `COUNT(*)`, joins, column-list or multi-row `INSERT`; statements up to 512 octets; `TIMESTAMP`, `UUID`, `JSONB` and `BYTEA` contents are not validated; `->>` matches `"key"` anywhere and does not handle escapes. Opening a full store costs about 134M instructions per session. Files beyond the end of a compacted store stay on disk.
+- **Table `t`:** a fixed set of statement forms (see the `v0.9.6` notes plus the select list); `JOIN` cannot be combined with `GROUP BY`, aggregates or `ORDER BY`. Lazy loading does not help when keys are spread randomly over pages, and the first session after a CLI write pays a full load (about 11% more than before). The server does not verify the manifest CRC on load. `tpcb` on a non-empty database still creates duplicate keys.
+- **Extended protocol:** bound parameters are substituted into the statement text, so a text parameter must be written `'$1'` in the statement. This is an injection surface for applications that pass untrusted text as parameters; it is not fixed.
+- **Weak password verifiers cannot be upgraded automatically.** Under `SCRAM` the server never sees the password; `ALTER ROLE <name> PASSWORD` remains the only way, `auth-weak` lists the roles.
+- `Ed25519`, `X25519` and P-256 run a constant number of instructions; constant time on a real CPU was not measured.
+- One `pgbench` client aborted at `COMMIT` once during development of the sessions work and did not recur; unexplained. The `make bench` failure reported for `v0.9.2` is still unexplained (no recurrence).
+
+### Verification
+- `make test`: 44 groups, 56 check lines, exit status 0 on the final build (`2026-12-09`).
+- Each of the six parts of this release was developed and tested on its own copy of `v0.9.6`, then merged. **The merge itself produced three faults that the suite, or a check written for the purpose, caught and that are fixed:** concurrent sessions on a table with overflow pages lost rows (lazy page loading together with shared row changes; now Test 41), the TLS pass-through path called a front-end routine whose arguments had changed, and the fast path for everyday statements bypassed the failed-transaction check.
+- Checked with tools that share no code with the engine: `psql 17.12` (`verify-full`, client certificates, `channel_binding=require`, `\bind`), `openssl s_client` (`-starttls postgres`, `-cert`, `-groups P-256:X25519`), `pgbench 17.12` through `--sessions`, PostgreSQL 17 itself as the reference for nine multi-statement cases, `tools/tde/check_files.py`, RFC 6979 vectors for ECDSA.
+- Crash sweeps (`tools/crash/`): the process was ended after every file write of 15 scenarios, and at arbitrary instruction counts in 8 of them, including a transaction-id pass on a full 32,768-row table (71 write boundaries, 20 arbitrary stops) and an encrypted directory; 0 failures. These ran on the durability work before the merge; the suite's sample (Test 40) passes on the final build.
+- Instruction counts of the native workloads against `v0.9.6` (same method for both, fresh directory): default run `2,547,396` → `2,557,928` (`+0.4%`); `bench-ops` `24,937,605` → `24,892,004`; `bench-ops 4000` `93,892,853` → `93,676,486`; `xbench 0` `63,217,584` → `63,074,317`; `vbench` `128,101,138` → `127,959,469`; `gbench` `163,516,341` → `163,374,672`; `tpcb 10000` `30,214,500` → `30,026,270`.
+- Benchmarks (median of 3 runs per tier, **on mains power, Low Power Mode off**, the first such run since `v0.9.4`): Workload A `9.0 ms` against PostgreSQL `17.12` `24.0 ms` (`2.67×`), B `13.0` / `38.0` (`2.92×`), C `22.0` / `45.0` (`2.05×`), complex Q1–Q5 `15.0` / `36.0` (`2.40×`), Q6 `7.0` / `23.0` (`3.29×`), vector `18.0` / `58.99` compute (`3.28×`), graph `23.0` / `3,220.87` (`140×`). Live wire, one client: `313–833 TPS` (50 transactions), `1,316–1,724 TPS` (500), `278–714 TPS` (Extended Query); PostgreSQL `1,667–2,500` / `5,556–6,250` / `2,500 TPS`. Workload A was `7.5 ms` in the `v0.9.4` report, also on mains; the instruction count has moved by under 1% since then, the native binary has grown from `9.0 MB` to `11.8 MB`, and the difference was not profiled. Full tables in [BENCHMARKS.md](./BENCHMARKS.md).
+- Several sessions through `kosha-front --sessions 16` (3 runs, mains, measured on the sessions work before the merge while other work loaded the machine): point `SELECT` at 8 clients about `5,040 TPS` (`v0.9.6`: about `110`); four `SELECT`s and one `UPDATE` about `277 TPS` (`20`); TPC-B-like on table `t` about `77 TPS` (`35`); one client `137 TPS` (unchanged). 100 and 250 simultaneous clients were all served.
+- Not measured or not re-measured: the session throughput figures above on the final merged build (where lazy loading is off under `--sessions`, as it was in that work's own build); TLS throughput beyond one session (`76,103,175` instructions for the 50-transaction session with an `Ed25519` certificate, measured before the merge); anything in Low Power Mode.
+
+---
+
 ## [v0.9.6] — Closing the `v0.9.5` Known Limits: Several Sessions at Once, TLS 1.3 Inside the Server, All Data Files Encrypted at Rest, Transaction-Id Reuse, 32,768-Row Dynamic Tables & Errors for Unsupported SQL
 
 ### Fixed

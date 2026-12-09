@@ -185,8 +185,8 @@ if [ -n "$PG_BIN" ]; then
         wait "$pid" || true
     }
     LIM_PGC=$((LIM_BC + 1)); LIM_PGS=$((LIM_BS + 6))
-    LIM_PG=$(lim_psql "$LIM_DIR" 15730 "SELECT COUNT(*) FROM t;" "SELECT * FROM t WHERE id = 9001;" \
-        "INSERT INTO t VALUES (9400, 40, 4);" "UPDATE t SET val1 = 13 WHERE id = 9001;" "DELETE FROM t WHERE id = 9300;" "SELECT COUNT(*) FROM t;")
+    LIM_PG=$(lim_psql "$LIM_DIR" 15730 "SELECT COUNT(*), SUM(val1) FROM t;" "SELECT * FROM t WHERE id = 9001;" \
+        "INSERT INTO t VALUES (9400, 40, 4);" "UPDATE t SET val1 = 13 WHERE id = 9001;" "DELETE FROM t WHERE id = 9300;" "SELECT COUNT(*), SUM(val1) FROM t;")
     echo "$LIM_PG" | grep -qx "$LIM_PGC|$LIM_PGS"
     echo "$LIM_PG" | grep -qx "9001|12|1"
     echo "$LIM_PG" | grep -qx "$LIM_PGC|$((LIM_PGS + 40 + 1 - 1))"
@@ -196,13 +196,13 @@ if [ -n "$PG_BIN" ]; then
     lim_has "$LIM_DIR" "^लेनहिमः | 1" txn 0 9
     [ "$(lim_rows "$LIM_DIR" other)" -eq 0 ]
     [ "$(lim_sum "$LIM_DIR")" = "पङ्क्तिगणः $LIM_PGC | योगफलम् $((LIM_PGS + 40))" ]
-    LIM_PG2=$(lim_psql "$LIM_DIR" 15731 "SELECT COUNT(*) FROM t;" "SELECT * FROM t WHERE id = 9400;" "SELECT * FROM t WHERE id = 9300;" "INSERT INTO t VALUES (9401, 1, 4);" "SELECT COUNT(*) FROM t;")
+    LIM_PG2=$(lim_psql "$LIM_DIR" 15731 "SELECT COUNT(*), SUM(val1) FROM t;" "SELECT * FROM t WHERE id = 9400;" "SELECT * FROM t WHERE id = 9300;" "INSERT INTO t VALUES (9401, 1, 4);" "SELECT COUNT(*), SUM(val1) FROM t;")
     echo "$LIM_PG2" | grep -qx "$LIM_PGC|$((LIM_PGS + 40))"
     echo "$LIM_PG2" | grep -qx "9400|40|4"
     ! echo "$LIM_PG2" | grep -q "^9300|"
     echo "$LIM_PG2" | grep -qx "$((LIM_PGC + 1))|$((LIM_PGS + 41))"
     # a database at the id threshold but not yet frozen (the CLI has not written since) is served as it is
-    LIM_PG3=$(lim_psql "$TEST_DIR/lim_pre" 15732 "SELECT COUNT(*) FROM t;" "INSERT INTO t VALUES (9500, 9, 1);" "SELECT COUNT(*) FROM t;")
+    LIM_PG3=$(lim_psql "$TEST_DIR/lim_pre" 15732 "SELECT COUNT(*), SUM(val1) FROM t;" "INSERT INTO t VALUES (9500, 9, 1);" "SELECT COUNT(*), SUM(val1) FROM t;")
     echo "$LIM_PG3" | grep -qx "$LIM_BC|$LIM_BS"
     echo "$LIM_PG3" | grep -qx "$((LIM_BC + 1))|$((LIM_BS + 9))"
     lim_has "$TEST_DIR/lim_pre" "निवेशःसफलः 9501" insert 9501 1 1      # this CLI write freezes

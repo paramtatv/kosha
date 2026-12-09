@@ -23,23 +23,50 @@ set -euo pipefail
 #                      The launcher also hands the strict policy to every process it starts directly (through
 #                      the name of the machine's input window), so deleting the policy file from the data
 #                      directory does not weaken a server started with --strict.
+#   9. event log      The machine records every octet a client sends in an event log (`make replay-pg` replays
+#                      it). Without a master key that log is DATA/pg.log, as before. With a master key
+#                      (--key-file, DATA/kosha_master.pem, or a directory that is already encrypted) the log
+#                      would hold in the clear what the data files hold encrypted - statements, values,
+#                      passwords of cleartext logins - so it is NOT kept (it goes to /dev/null) unless
+#                      --record-log asks for DATA/pg.log. An older DATA/pg.log is left alone and named in a warning.
 #   6. front end       --front HOST:PORT starts scripts/kosha-front: TLS (--tls-cert/--tls-key, --require-tls),
 #                      queueing of simultaneous clients, and signed client addresses (--sign-address).
 #   8. TLS             --tls-cert FILE --tls-key FILE without --front: the server process itself answers an
-#                      SSLRequest and speaks TLS 1.3 (TLS_CHACHA20_POLY1305_SHA256, x25519, Ed25519
-#                      certificate only). With --front the front end terminates TLS instead (any key type).
+#                      SSLRequest and speaks TLS 1.3 (TLS_CHACHA20_POLY1305_SHA256, x25519; the certificate
+#                      key is Ed25519 or ECDSA P-256). The private key and the certificate reach the server
+#                      through its input window, together with the master key; nothing is written into the
+#                      data directory. With an ECDSA certificate password logins are bound to the TLS session
+#                      (SCRAM-SHA-256-PLUS; psql: channel_binding=require).
+#                      --tls-client-ca FILE: the server asks the client for a certificate (Ed25519 key,
+#                      signed by the Ed25519 key of the certificate in FILE, or being that certificate). A
+#                      verified certificate may only log in as the role named by its common name; the role's
+#                      own login method (password, ...) still applies.
+#                      --tls-require-client-cert: every session must present such a certificate.
+#                      With --front the front end terminates TLS instead (any key type), unless
+#                      --engine-tls is given: then the front end passes the TLS octets through untouched
+#                      (it queues clients and, with --sign-address, tells the server the client address in
+#                      a signed message ahead of the handshake) and the server ends TLS as above.
+#                      --engine-tls cannot be combined with --sessions: taking turns between sessions needs
+#                      a front end that can read the protocol messages.
 #   7. several sessions --sessions N (with --front): N clients are connected at once, each served by its own
 #                      server process on this data directory; statements and transactions take turns (see
-#                      scripts/kosha-front). The audit head is anchored every few seconds between turns.
+#                      scripts/kosha-front). Single SELECTs run side by side; writes and transactions run one
+#                      at a time. A client may stay idle as long as it likes (the front end keeps its server
+#                      process alive); --idle-timeout SECONDS ends idle clients (default: never with
+#                      --sessions, 30 in queueing mode, where an idle client holds everyone else up).
+#                      The audit head is anchored every few seconds between turns.
 #
 # Usage: scripts/kosha-serve [--data DIR] [--port N] [--key-file PATH] [--anchor FILE] [--anchor-cmd CMD]
 #                            [--anchor-check-cmd CMD]
-#                            [--strict] [--steps N] [--loop] [--force]
+#                            [--strict] [--steps N] [--loop] [--force] [--record-log]
 #                            [--front HOST:PORT [--tls-cert FILE --tls-key FILE] [--require-tls] [--sign-address]
-#                             [--sessions N]]
+#                             [--sessions N] [--idle-timeout SECONDS] [--engine-tls]]
+#                            [--tls-client-ca FILE] [--tls-require-client-cert]
 #   --loop   serve one client after another (the server process handles one session, then exits); implied by --front
 #   --force  start even though the audit log does not match the anchor (the mismatch is still reported)
-# Environment defaults: KOSHA_DATA, PGPORT, KOSHA_KEY_FILE, KOSHA_AUDIT_ANCHOR, KOSHA_AUDIT_ANCHOR_CMD, PG_STEPS, KOSHA_LOOP=1
+#   --record-log  keep the client event log in DATA/pg.log although a master key is in use (plain text!)
+# Environment defaults: KOSHA_DATA, PGPORT, KOSHA_KEY_FILE, KOSHA_AUDIT_ANCHOR, KOSHA_AUDIT_ANCHOR_CMD, PG_STEPS, KOSHA_LOOP=1,
+#                       KOSHA_RECORD_LOG=1
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="$(cat "$ROOT/VERSION" 2>/dev/null || echo unknown)"
@@ -59,7 +86,12 @@ TLS_KEY=""
 REQUIRE_TLS=0
 SIGN_ADDRESS=0
 SESSIONS=0
+IDLE_TIMEOUT=""
+ENGINE_TLS_FLAG=0
+TLS_CLIENT_CA=""
+TLS_CLIENT_REQUIRED=0
 ANCHOR_ONLY=0
+RECORD_LOG="${KOSHA_RECORD_LOG:-0}"
 ANCHOR_STATE=""
 PG_ELF="${KOSHA_PG_ELF:-$ROOT/build/kosha_pg.elf}"
 T1_ELF="${KOSHA_T1_ELF:-$ROOT/build/kosha_t1.elf}"
@@ -79,12 +111,17 @@ while [[ $# -gt 0 ]]; do
         --require-tls)  REQUIRE_TLS=1; shift ;;
         --sign-address) SIGN_ADDRESS=1; shift ;;
         --sessions)     SESSIONS="$2"; shift 2 ;;
+        --idle-timeout) IDLE_TIMEOUT="$2"; shift 2 ;;
+        --engine-tls)   ENGINE_TLS_FLAG=1; shift ;;
+        --tls-client-ca) TLS_CLIENT_CA="$2"; shift 2 ;;
+        --tls-require-client-cert) TLS_CLIENT_REQUIRED=1; shift ;;
         --anchor-only)  ANCHOR_ONLY=1; shift ;;
         --anchor-state) ANCHOR_STATE="$2"; shift 2 ;;
         --strict)       STRICT=1; shift ;;
         --loop)         LOOP=1; shift ;;
         --force)        FORCE=1; shift ;;
-        -h|--help)      sed -n '4,43p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --record-log)   RECORD_LOG=1; shift ;;
+        -h|--help)      sed -n '4,69p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "kosha-serve: unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -98,9 +135,22 @@ if [[ ( -n "$TLS_CERT" && -z "$TLS_KEY" ) || ( -z "$TLS_CERT" && -n "$TLS_KEY" )
 fi
 ENGINE_TLS=0
 [[ -z "$FRONT" && -n "$TLS_CERT" ]] && ENGINE_TLS=1
+if [[ "$ENGINE_TLS_FLAG" -eq 1 ]]; then
+    [[ -n "$TLS_CERT" ]] || { echo "kosha-serve: --engine-tls needs --tls-cert and --tls-key" >&2; exit 2; }
+    ENGINE_TLS=1
+fi
+if [[ ( -n "$TLS_CLIENT_CA" || "$TLS_CLIENT_REQUIRED" -eq 1 ) && "$ENGINE_TLS" -eq 0 ]]; then
+    echo "kosha-serve: --tls-client-ca and --tls-require-client-cert apply to TLS inside the server (--tls-cert/--tls-key without --front, or --engine-tls)" >&2; exit 2
+fi
+if [[ "$TLS_CLIENT_REQUIRED" -eq 1 && -z "$TLS_CLIENT_CA" ]]; then
+    echo "kosha-serve: --tls-require-client-cert needs --tls-client-ca FILE" >&2; exit 2
+fi
 [[ "$SESSIONS" =~ ^[0-9]+$ ]] || { echo "kosha-serve: --sessions takes a number" >&2; exit 2; }
 if [[ "$SESSIONS" -gt 0 && -z "$FRONT" ]]; then
     echo "kosha-serve: --sessions needs --front HOST:PORT (the front end starts the server processes)" >&2; exit 2
+fi
+if [[ "$SESSIONS" -gt 0 && "$ENGINE_TLS" -eq 1 ]]; then
+    echo "kosha-serve: --engine-tls cannot be combined with --sessions (the front end must read the messages to pass turns)" >&2; exit 2
 fi
 mkdir -p "$DATA"
 DATA="$(cd "$DATA" && pwd)"
@@ -116,8 +166,7 @@ cleanup() {
     [[ -n "$FRONT_PID" ]] && kill "$FRONT_PID" 2>/dev/null || true
     [[ -n "$CLOCK_PID" ]] && kill "$CLOCK_PID" 2>/dev/null || true
     rm -f "$DATA/.clock" "$DATA/.clock.tmp" "$DATA/.turn" "$DATA/.turn.tmp"
-    [[ "${ENGINE_TLS:-0}" -eq 1 ]] && rm -f "$DATA/.tls_key" "$DATA/.tls_cert" "$DATA/.tls_key.der"
-    [[ -n "$STATE_DIR" ]] && rm -f "$STATE_DIR/head" "$STATE_DIR/strict" && rmdir "$STATE_DIR" 2>/dev/null || true
+    [[ -n "$STATE_DIR" ]] && rm -f "$STATE_DIR/head" "$STATE_DIR/strict" "$STATE_DIR/input" "$STATE_DIR/input.tmp" "$STATE_DIR/key.der" "$STATE_DIR/tls_key" "$STATE_DIR/tls_cert" "$STATE_DIR/tls_ca" "$STATE_DIR/flags" && rmdir "$STATE_DIR" 2>/dev/null || true
 }
 STATE_DIR=""
 trap cleanup EXIT
@@ -252,36 +301,102 @@ anchor_check
 CLOCK_PID=$!
 date +%s > "$DATA/.clock"
 
-# 8. TLS inside the server (no front end): the certificate (DER) and the 32-octet Ed25519 seed are placed in
-#    the data directory for the server process to read, and removed again when the launcher stops
+# 8. TLS inside the server: private key, certificate and (optionally) the client-certificate CA are handed to
+#    the server process through its input window, in one file together with the master key. That file lives
+#    in a private directory outside the data directory and is removed when the launcher stops.
+tlv() {  # tag file -> tag octet, two length octets (high first), the file's octets
+    local n; n="$(wc -c < "$2" | tr -d ' ')"
+    [[ "$n" -le 65535 ]] || return 1
+    printf "\\$(printf '%03o' "$1")\\$(printf '%03o' $((n / 256)))\\$(printf '%03o' $((n % 256)))"
+    cat "$2"
+}
 if [[ "$ENGINE_TLS" -eq 1 ]]; then
     [[ -r "$TLS_CERT" && -r "$TLS_KEY" ]] || { echo "kosha-serve: --tls-cert / --tls-key not readable" >&2; exit 2; }
     OPENSSL="${KOSHA_OPENSSL:-openssl}"
-    ( umask 077
-      "$OPENSSL" x509 -in "$TLS_CERT" -outform DER -out "$DATA/.tls_cert" 2>/dev/null &&
-      "$OPENSSL" pkey -in "$TLS_KEY" -outform DER -out "$DATA/.tls_key.der" 2>/dev/null ) ||
-        { rm -f "$DATA/.tls_key.der" "$DATA/.tls_cert"; echo "kosha-serve: could not read the certificate or key with $OPENSSL" >&2; exit 2; }
-    if [[ "$(wc -c < "$DATA/.tls_key.der" | tr -d ' ')" != 48 ]] ||
-       ! "$OPENSSL" x509 -in "$TLS_CERT" -noout -text 2>/dev/null | grep -q "Public Key Algorithm: ED25519"; then
-        rm -f "$DATA/.tls_key.der" "$DATA/.tls_cert"
-        echo "kosha-serve: TLS inside the server takes an Ed25519 key and certificate only (use --front for other key types)" >&2; exit 2
+    [[ -n "$STATE_DIR" ]] || STATE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kosha_serve.XXXXXX")"
+    case "$STATE_DIR/" in
+        "$DATA/"*) echo "kosha-serve: the temporary directory is inside the data directory; set TMPDIR elsewhere" >&2; exit 2 ;;
+    esac
+    tls_fail() { rm -f "$STATE_DIR/key.der" "$STATE_DIR/tls_key" "$STATE_DIR/tls_cert" "$STATE_DIR/tls_ca" "$STATE_DIR/flags" "$STATE_DIR/input.tmp"; echo "kosha-serve: $1" >&2; exit 2; }
+    CERT_TEXT="$("$OPENSSL" x509 -in "$TLS_CERT" -noout -text 2>/dev/null || true)"
+    ( umask 077; "$OPENSSL" x509 -in "$TLS_CERT" -outform DER -out "$STATE_DIR/tls_cert" 2>/dev/null ) && [[ -n "$CERT_TEXT" ]] ||
+        tls_fail "could not read the certificate with $OPENSSL"
+    TLS_KIND=""
+    if grep -q "Public Key Algorithm: ED25519" <<< "$CERT_TEXT"; then
+        TLS_KIND="Ed25519"
+        ( umask 077; "$OPENSSL" pkey -in "$TLS_KEY" -outform DER -out "$STATE_DIR/key.der" 2>/dev/null ) || tls_fail "could not read the key with $OPENSSL"
+        [[ "$(wc -c < "$STATE_DIR/key.der" | tr -d ' ')" == 48 ]] || tls_fail "the key is not an Ed25519 key but the certificate is"
+        ( umask 077; tail -c 32 "$STATE_DIR/key.der" > "$STATE_DIR/tls_key" )
+    elif grep -q "Public Key Algorithm: id-ecPublicKey" <<< "$CERT_TEXT" && grep -Eq "prime256v1|P-256" <<< "$CERT_TEXT"; then
+        TLS_KIND="ECDSA P-256"
+        ( umask 077; "$OPENSSL" ec -in "$TLS_KEY" -outform DER -out "$STATE_DIR/key.der" 2>/dev/null ) || tls_fail "could not read the key with $OPENSSL (the certificate has an ECDSA P-256 key)"
+        # SEC 1 ECPrivateKey: SEQUENCE { INTEGER 1, OCTET STRING (32 octets) scalar, ... }
+        KEY_HEX="$(xxd -p "$STATE_DIR/key.der" | tr -d '\n')"
+        [[ "${KEY_HEX:4:10}" == "0201010420" ]] || tls_fail "the key is not an ECDSA P-256 key but the certificate is"
+        ( umask 077; printf '%s' "${KEY_HEX:14:64}" | xxd -r -p > "$STATE_DIR/tls_key" )
+        KEY_HEX=""
+    else
+        tls_fail "TLS inside the server takes an Ed25519 or ECDSA P-256 key and certificate (use --front without --engine-tls for other key types)"
     fi
-    ( umask 077; tail -c 32 "$DATA/.tls_key.der" > "$DATA/.tls_key" ); rm -f "$DATA/.tls_key.der"
-    CERT_OCTETS="$(wc -c < "$DATA/.tls_cert" | tr -d ' ')"
-    [[ "$CERT_OCTETS" -ge 64 && "$CERT_OCTETS" -le 8192 ]] || { echo "kosha-serve: certificate must be 64..8192 octets in DER (is $CERT_OCTETS)" >&2; exit 2; }
-    [[ -s "$DATA/.entropy" || -n "$KEY_FILE" || -f "$MASTER" ]] || { echo "kosha-serve: TLS needs .entropy or a master key" >&2; exit 2; }
-    echo "kosha-serve: TLS 1.3 inside the server (certificate $CERT_OCTETS octets); clients may use sslmode=verify-full"
+    rm -f "$STATE_DIR/key.der"
+    [[ "$(wc -c < "$STATE_DIR/tls_key" | tr -d ' ')" == 32 ]] || tls_fail "could not take the private key out of $TLS_KEY"
+    [[ "$("$OPENSSL" x509 -in "$TLS_CERT" -noout -pubkey 2>/dev/null)" == "$("$OPENSSL" pkey -in "$TLS_KEY" -pubout 2>/dev/null)" ]] ||
+        tls_fail "--tls-key is not the private key of --tls-cert"
+    CERT_OCTETS="$(wc -c < "$STATE_DIR/tls_cert" | tr -d ' ')"
+    [[ "$CERT_OCTETS" -ge 64 && "$CERT_OCTETS" -le 8192 ]] || tls_fail "certificate must be 64..8192 octets in DER (is $CERT_OCTETS)"
+    [[ -s "$DATA/.entropy" || -n "$KEY_FILE" || -f "$MASTER" ]] || tls_fail "TLS needs .entropy or a master key"
+    if [[ -n "$TLS_CLIENT_CA" ]]; then
+        [[ -r "$TLS_CLIENT_CA" ]] || tls_fail "--tls-client-ca not readable: $TLS_CLIENT_CA"
+        "$OPENSSL" x509 -in "$TLS_CLIENT_CA" -outform DER -out "$STATE_DIR/tls_ca" 2>/dev/null || tls_fail "could not read --tls-client-ca with $OPENSSL"
+        "$OPENSSL" x509 -in "$TLS_CLIENT_CA" -noout -text 2>/dev/null | grep -q "Public Key Algorithm: ED25519" ||
+            tls_fail "--tls-client-ca must be a certificate with an Ed25519 key (client certificates are Ed25519 only)"
+        [[ "$(wc -c < "$STATE_DIR/tls_ca" | tr -d ' ')" -le 4096 ]] || tls_fail "--tls-client-ca must be at most 4096 octets in DER"
+    fi
+    ( umask 077
+      {
+          printf 'KOSHAIN1'
+          [[ -z "$KEY_FILE" ]] || tlv 1 "$KEY_FILE"
+          tlv 2 "$STATE_DIR/tls_key"
+          tlv 3 "$STATE_DIR/tls_cert"
+          [[ -z "$TLS_CLIENT_CA" ]] || tlv 4 "$STATE_DIR/tls_ca"
+          if [[ "$TLS_CLIENT_REQUIRED" -eq 1 ]]; then printf '\001' > "$STATE_DIR/flags"; tlv 5 "$STATE_DIR/flags"; fi
+      } > "$STATE_DIR/input.tmp" ) || tls_fail "could not put the key material together"
+    mv -f "$STATE_DIR/input.tmp" "$STATE_DIR/input"
+    rm -f "$STATE_DIR/tls_key" "$STATE_DIR/tls_cert" "$STATE_DIR/tls_ca" "$STATE_DIR/flags"
+    INPUT_NAME="tls"
+    [[ -n "$KEY_FILE" ]] && INPUT_NAME="kosha_master.pem"
+    [[ "$STRICT" -eq 1 && -z "$KEY_FILE" ]] && INPUT_NAME="policy"
+    [[ "$STRICT" -eq 1 ]] && INPUT_NAME="$INPUT_NAME+strict"
+    KEY_ENV=(YANTRA_INPUT="$STATE_DIR/input" YANTRA_INPUT_NAME="$INPUT_NAME")
+    # files an earlier release staged in the data directory for each run are not used any more
+    rm -f "$DATA/.tls_key" "$DATA/.tls_cert" "$DATA/.tls_key.der"
+    echo "kosha-serve: TLS 1.3 inside the server ($TLS_KIND certificate, $CERT_OCTETS octets; key handed over outside the data directory); clients may use sslmode=verify-full"
+    [[ "$TLS_KIND" == "ECDSA P-256" ]] && echo "kosha-serve: password logins over TLS are offered SCRAM-SHA-256-PLUS (channel_binding=require works)"
+    if [[ -n "$TLS_CLIENT_CA" ]]; then
+        if [[ "$TLS_CLIENT_REQUIRED" -eq 1 ]]; then
+            echo "kosha-serve: client certificates are REQUIRED (Ed25519, signed by $TLS_CLIENT_CA; common name = role)"
+        else
+            echo "kosha-serve: client certificates are asked for (Ed25519, signed by $TLS_CLIENT_CA; common name = role)"
+        fi
+    fi
 fi
 
 # 6. front end (TLS, queueing, signed client addresses)
 if [[ -n "$FRONT" ]]; then
     FRONT_ARGS=(--listen "$FRONT" --backend "127.0.0.1:$PORT" --data "$DATA" --engine "$T1_ELF")
-    [[ -n "$TLS_CERT" ]] && FRONT_ARGS+=(--tls-cert "$TLS_CERT" --tls-key "$TLS_KEY")
+    if [[ "$ENGINE_TLS" -eq 1 ]]; then
+        FRONT_ARGS+=(--tls-passthrough)
+    elif [[ -n "$TLS_CERT" ]]; then
+        FRONT_ARGS+=(--tls-cert "$TLS_CERT" --tls-key "$TLS_KEY")
+    fi
     [[ "$REQUIRE_TLS" -eq 1 ]] && FRONT_ARGS+=(--require-tls)
     [[ "$SIGN_ADDRESS" -eq 1 ]] && FRONT_ARGS+=(--sign-address)
     [[ -n "$KEY_FILE" ]] && FRONT_ARGS+=(--key-file "$KEY_FILE")
+    [[ -n "$IDLE_TIMEOUT" ]] && FRONT_ARGS+=(--idle-timeout "$IDLE_TIMEOUT")
     if [[ "$SESSIONS" -gt 0 ]]; then
         FRONT_ARGS+=(--sessions "$SESSIONS" --pg-elf "$PG_ELF" --steps "$STEPS")
+        # with a master key the per-session event logs (plain text) are kept only on request
+        [[ "$RECORD_LOG" == "1" ]] && FRONT_ARGS+=(--record-log)
         if [[ -n "$ANCHOR" || -n "$ANCHOR_CMD" ]]; then
             [[ -n "$STATE_DIR" ]] || STATE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kosha_serve.XXXXXX")"
             HOOK="$(printf '%q ' "$ROOT/scripts/kosha-serve" --anchor-only --anchor-state "$STATE_DIR/head" --data "$DATA")"
@@ -303,11 +418,23 @@ if [[ "$SESSIONS" -gt 0 ]]; then
     exit "$STATUS"
 fi
 
-echo "KoshaDB v$VERSION pgwire v3.0 listening on 127.0.0.1:$PORT (data: $DATA, log: $DATA/pg.log)..."
+# 9. the client event log is plain text: with a master key it is kept only on request
+EVENT_LOG="$DATA/pg.log"
+if [[ -n "$KEY_FILE" || -f "$MASTER" || -f "$DATA/कोषगुप्तिः" ]]; then
+    if [[ "$RECORD_LOG" == "1" ]]; then
+        echo "kosha-serve: WARNING: --record-log: client traffic is written in the clear to $DATA/pg.log although the data files are encrypted" >&2
+    else
+        EVENT_LOG="/dev/null"
+        if [[ -s "$DATA/pg.log" ]]; then
+            echo "kosha-serve: WARNING: $DATA/pg.log is an event log of an earlier run and holds client traffic in the clear; remove it (new runs with a master key do not write it; --record-log to keep one)" >&2
+        fi
+    fi
+fi
+echo "KoshaDB v$VERSION pgwire v3.0 listening on 127.0.0.1:$PORT (data: $DATA, log: $EVENT_LOG)..."
 while :; do
     STATUS=0
     # In the background and waited for, so that a signal to the launcher stops the server at once
-    env YANTRA_STEPS="$STEPS" ${KEY_ENV[@]+"${KEY_ENV[@]}"} yantra-run --files "$DATA" --record-events "$DATA/pg.log" --listen "127.0.0.1:$PORT" "$PG_ELF" &
+    env YANTRA_STEPS="$STEPS" ${KEY_ENV[@]+"${KEY_ENV[@]}"} yantra-run --files "$DATA" --record-events "$EVENT_LOG" --listen "127.0.0.1:$PORT" "$PG_ELF" &
     SERVER_PID=$!
     wait "$SERVER_PID" || STATUS=$?
     SERVER_PID=""

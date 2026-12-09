@@ -7,14 +7,36 @@ front end (Python standard library only) sits in front of it and adds what the m
   TLS             --tls-cert/--tls-key: answers the PostgreSQL SSLRequest (psql sslmode=require) and
                   PostgreSQL 17 direct TLS (sslnegotiation=direct). TLS ends HERE: the hop from this
                   process to the server is plain text on loopback. --require-tls refuses plain clients.
+  TLS pass-through --tls-passthrough: for a server that ends TLS itself (kosha-serve --engine-tls). This
+                  process does not open the TLS session; it queues clients and relays the octets as they
+                  are. With --sign-address the client address travels in one signed message that this
+                  process sends to the server ahead of the client's first octet (it cannot be put into a
+                  StartupMessage that only the server can read). Not with --sessions: passing turns
+                  between sessions needs the protocol messages in clear here.
   queueing        any number of clients may connect at the same time; they are served ONE AT A TIME, in
                   arrival order. A waiting client is held until the server is free (--queue-timeout).
                   This is queueing, not concurrency: one session runs at a time.
   several sessions --sessions N: this process starts one server process per client (up to N at a time)
-                  on the same data directory, so N clients are connected and logged in at once. They
-                  take turns: one statement or one BEGIN..COMMIT block runs at a time, and a process
-                  that gets the turn after another one re-reads the data files first (the front end
-                  tells it through the file `.turn`). Sessions interleave; transactions do not overlap.
+                  on the same data directory, so N clients are connected and logged in at once.
+                  Turns: a single SELECT (simple or extended protocol) takes a READ turn, and any number
+                  of sessions hold read turns together, each in its own process, so reads run in
+                  parallel. Everything else (a write, BEGIN..COMMIT, a string of several statements, a
+                  login) takes the turn alone. Transactions do not overlap.
+                  After a turn that may have written, this process looks at the data files and tells
+                  each other server process, at its next turn, what changed, in private messages the
+                  server understands. For table t the writing process reports the rows it changed and a
+                  checksum of each page it wrote; the other processes apply those row changes to the
+                  rows they hold and compare the checksum, and read a page file again only when that
+                  fails or the changes are no longer kept (--no-row-changes: always read the page).
+                  Every other store (dynamic tables, vectors, graph, text values, roles) is read again
+                  as a whole when it changed. A process that nobody wrote under reads nothing again.
+                  The private messages are honoured only with a number this process writes to `.turn`
+                  in the data directory at start, and a client that sends one is disconnected.
+                  Idle clients stay connected: the machine ends a server process whose socket is silent
+                  for 30 s, so this process sends it a keep-alive the server answers with nothing.
+                  --idle-timeout S ends a session idle outside a transaction for S seconds (0 = never,
+                  the default with --sessions); --idle-in-transaction-timeout S (default 300) ends one
+                  that sits inside BEGIN.. and so keeps every writer waiting.
                   Do not point a separately started server at the same data directory in this mode.
   client address  --sign-address: the real IPv4 address of each client is signed with the trusted-proxy
                   key (kosha auth-proxy-sign; create the key once with `kosha auth-proxy-init`) and
@@ -24,15 +46,21 @@ front end (Python standard library only) sits in front of it and adds what the m
                   server would see every remote client as 127.0.0.1.
 
 Usage: scripts/kosha-front [--listen HOST:PORT] [--backend HOST:PORT] [--tls-cert FILE --tls-key FILE]
-                           [--require-tls] [--sign-address --data DIR [--key-file FILE]]
+                           [--tls-passthrough] [--require-tls] [--sign-address --data DIR [--key-file FILE]]
                            [--queue-timeout SECONDS] [--max-waiting N]
-                           [--sessions N [--pg-elf FILE] [--steps N] [--turn-hook CMD]]
-       scripts/kosha-front --make-cert DIR [--cert-name NAME]     (self-signed certificate via openssl)
+                           [--sessions N [--pg-elf FILE] [--steps N] [--turn-hook CMD]
+                            [--exclusive-reads] [--no-row-changes] [--idle-in-transaction-timeout S]
+                            [--stats-file FILE] [--record-log]]
+                           [--idle-timeout SECONDS]
+       scripts/kosha-front --make-cert DIR [--cert-name NAME] [--cert-type rsa|ed25519|ecdsa]
+                           (self-signed certificate via openssl; ed25519 and ecdsa are the key types
+                            that TLS inside the server accepts, rsa works with this front end only)
 
 Start the server with `scripts/kosha-serve --loop` (or `kosha-serve --front ...`, which starts both).
 """
 import argparse
 import os
+import secrets
 import select
 import signal
 import socket
@@ -42,13 +70,38 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SSL_REQUEST = 80877103
 GSSENC_REQUEST = 80877104
 CANCEL_REQUEST = 80877102
+PASS_ADDRESS = 80877199       # signed client address ahead of a passed-through TLS session (see src/pgwire.t1)
 PROTOCOL_3 = 196608
 FORWARDED = ("client_ip=", "proxy_seq=", "proxy_sig=")
+
+# What a server process holds in memory, as the flags of the private 'r' message (see src/pgwire.t1)
+STORE_T, STORE_DYN, STORE_VEC, STORE_GRAPH, STORE_TEXT, STORE_AUTH, STORE_DEPT = 1, 2, 4, 8, 16, 32, 64
+STORE_ALL = 127
+STORE_BITS = (STORE_T, STORE_DYN, STORE_VEC, STORE_GRAPH, STORE_TEXT, STORE_AUTH, STORE_DEPT)
+TURN_SHARED = 256
+TURN_FLUSH = 512
+TURN_SESSIONS = 1024              # this front end hands out turns and takes the 'w' reports
+TURN_REPORT = 2048                # other sessions are connected: table-t writes are to be reported
+KEEPALIVE_EVERY = 10.0            # seconds; the machine's limit is 30
+DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+PAGE_PREFIX = "कोषपृष्ठम्"                  # table-t page files: this + the page number in Devanagari digits
+FILE_STORES = {
+    "कोषसूची": STORE_T,                      # manifest
+    "कोषविभागः": STORE_DEPT,
+    "कोषसदिशः": STORE_VEC,
+    "कोषआलेखः": STORE_GRAPH,
+    "कोषपाठः": STORE_TEXT,
+}
+FILES_UNREAD = ("कोषअग्रलेखः", "कोषवृक्षः")   # write-ahead log and CLI index: the server never reads them
+DYN_PREFIX = "कोषसारण"                       # dynamic tables: catalog, segments, value chunks, totals
+AUTH_FILES = ("कोषअधिकारः", "कोषपरिमण्डलः", "कोषनीतिः", "कोषजालताला", "कोषप्रतिनिधिकुञ्जी",
+              "कोषप्रतिनिधिगणकः", "कोषसुरक्षालेखः", "कोषसत्रगणकः")
 
 
 def log(msg):
@@ -116,34 +169,339 @@ def strip_forwarded(options):
     return " ".join(kept)
 
 
-class Turns:
-    """One statement or transaction at a time over several server processes that share a data directory."""
+def file_store(name):
+    """(flags, page) for a file of the data directory; None for one no server process holds in memory."""
+    if name.startswith(".") or name.startswith("pg.") or name.startswith("session.") or name.endswith(".tmp"):
+        return None
+    if name in FILES_UNREAD:
+        return None
+    if name.startswith(PAGE_PREFIX):
+        digits = name[len(PAGE_PREFIX):].translate(DEVANAGARI_DIGITS)
+        if digits.isdigit() and int(digits) < 64:
+            return (0, int(digits))
+        return (STORE_T, -1)
+    if name in FILE_STORES:
+        return (FILE_STORES[name], -1)
+    if name.startswith(DYN_PREFIX):
+        return (STORE_DYN, -1)
+    if name in AUTH_FILES:
+        return (STORE_AUTH, -1)
+    return (STORE_ALL, -1)                    # a file this script does not know: everything is read again
+
+
+CLIENT_MESSAGES = b"QPBEDCSHXFdcfp"    # what a client may send after the startup packet; our own private
+                                       # messages to the server process ('r', 'k') are not among them
+
+
+def reload_message(flags, pages, token=0):
+    """The private message a server process reads before a client's own: what to read again / keep-alive.
+    Anything but the keep-alive is honoured only with the number this front end wrote to `.turn`."""
+    return b"r" + struct.pack("!IQQQ", 28, flags, pages, token)
+
+
+def short_word(value):
+    """A word of the private messages 'w' and 'k': a length octet (0..8), then the value without leading
+    zero octets."""
+    raw = value.to_bytes(8, "big").lstrip(b"\0")
+    return bytes([len(raw)]) + raw
+
+
+def read_words(body, at, count):
+    """`count` short words of `body` from offset `at`; returns (values, next offset) or None."""
+    values = []
+    for _ in range(count):
+        if at >= len(body) or body[at] > 8 or at + 1 + body[at] > len(body):
+            return None
+        values.append(int.from_bytes(body[at + 1:at + 1 + body[at]], "big"))
+        at += 1 + body[at]
+    return values, at
+
+
+def parse_written(message):
+    """The server's private message 'w': the rows of table t one write turn changed and a checksum of each
+    page it wrote. Returns (too_many, {page: [(kind, key, val1 before, val2 before, val1 after, val2
+    after)]}, {page: checksum}), or None when the message is not as expected."""
+    body = message[5:]
+    if len(body) < 3:
+        return None
+    over, count, pages = body[0], body[1], body[2]
+    changes = {}
+    at = 3
+    for _ in range(count):
+        got = read_words(body, at, 7)
+        if got is None:
+            return None
+        (kind, key, page, old1, old2, new1, new2), at = got
+        changes.setdefault(page, []).append((kind, key, old1, old2, new1, new2))
+    sums = {}
+    for _ in range(pages):
+        if at >= len(body):
+            return None
+        page = body[at]
+        got = read_words(body, at + 1, 1)
+        if got is None:
+            return None
+        sums[page] = got[0][0]
+        at = got[1]
+    if at != len(body):
+        return None
+    return bool(over), changes, sums
+
+
+def read_only(sql):
+    """True for a query string that is one SELECT and cannot write (so it may share the turn)."""
+    text = sql.strip()
+    while text.endswith(";"):
+        text = text[:-1].rstrip()
+    if not text or ";" in text:
+        return False                           # several statements: one transaction, takes the turn alone
+    upper = text.upper()
+    if not upper.startswith("SELECT"):
+        return False
+    if "CYPHER" in upper:
+        for word in ("CREATE", "MERGE", "DELETE", "REMOVE", "SET"):
+            if word in upper:
+                return False
+    return True
+
+
+class Stores:
+    """Which data files changed since the last look, as store flags and table-t pages.
+
+    A file counts as changed when its (modification time, size, inode) differ. A file modified within the
+    last two seconds is also compared by content (CRC-32) at the next look, so that a rewrite to the same
+    size inside one tick of a coarse file-system clock is still seen."""
+    RACY_NS = 2000000000
 
     def __init__(self, data):
-        self.lock = threading.Lock()
-        self.path = os.path.join(data, ".turn")
-        self.counter = int(time.time() * 1000)
-        self.last = None
-        self.write()
+        self.data = data
+        self.snap = {}
+        self.epoch = dict((bit, 0) for bit in STORE_BITS)     # bumped when that store changed
+        self.page_epoch = [0] * 64
+        # per page, the latest changes as (page epoch they led to, row changes or None, writer's checksum)
+        self.page_log = [[] for _ in range(64)]
+        self.spoil = False
+        self.looks = 0
+        self.scan()
 
-    def write(self):
-        self.counter += 1
+    LOG_KEEP = 48                 # page epochs kept per page
+    CHANGES_PER_PAGE = 96         # more row changes than this for one page: the page file is read instead
+    CHANGES_PER_TURN = 480
+
+    def note(self, pages, written):
+        """After a look that found `pages` changed: keep what the writer reported about them (`written`, as
+        parse_written returns it, or None), so other processes can be given the row changes."""
+        for page in range(64):
+            if not (pages >> page) & 1:
+                continue
+            rows = None
+            total = None
+            if written is not None and not written[0] and page in written[2]:
+                rows = written[1].get(page, [])
+                total = written[2][page]
+            log_ = self.page_log[page]
+            log_.append((self.page_epoch[page], rows, total))
+            if len(log_) > self.LOG_KEEP:
+                del log_[0]
+
+    def since(self, page, epoch):
+        """Row changes that take page `page` from `epoch` to now, with the newest checksum; None when
+        they are not all known."""
+        want = self.page_epoch[page] - epoch
+        log_ = self.page_log[page]
+        if want <= 0 or want > len(log_):
+            return None
+        rows = []
+        for entry in log_[-want:]:
+            if entry[1] is None:
+                return None
+            rows.extend(entry[1])
+        if log_[-want][0] != epoch + 1 or len(rows) > self.CHANGES_PER_PAGE:
+            return None
+        return rows, log_[-1][2]
+
+    def crc(self, name):
+        try:
+            with open(os.path.join(self.data, name), "rb") as handle:
+                return zlib.crc32(handle.read())
+        except OSError:
+            return -1
+
+    def scan(self):
+        """Look at the directory; bump the epochs of what changed; return (flags, pages) of the change."""
+        flags = 0
+        pages = 0
+        now = time.time_ns()
+        seen = {}
+        try:
+            entries = list(os.scandir(self.data))
+        except OSError:
+            entries = []
+        for entry in entries:
+            kind = file_store(entry.name)
+            if kind is None:
+                continue
+            try:
+                st = entry.stat()
+            except OSError:
+                continue
+            key = (st.st_mtime_ns, st.st_size, st.st_ino)
+            racy = now - st.st_mtime_ns < self.RACY_NS
+            old = self.snap.get(entry.name)
+            changed = old is None or old[0] != key
+            crc = None
+            if racy or (old is not None and old[1] is not None):
+                crc = self.crc(entry.name)
+                if not changed and old[1] is not None and old[1] != crc:
+                    changed = True
+            seen[entry.name] = (key, crc if racy else None)
+            if changed:
+                if kind[1] >= 0:
+                    pages |= 1 << kind[1]
+                else:
+                    flags |= kind[0]
+        for name in self.snap:
+            if name not in seen:
+                kind = file_store(name)
+                if kind is not None:
+                    flags |= STORE_T if kind[1] >= 0 else kind[0]
+        self.snap = seen
+        self.looks += 1
+        for bit in STORE_BITS:
+            if flags & bit:
+                self.epoch[bit] += 1
+        for page in range(64):
+            if (pages >> page) & 1:
+                self.page_epoch[page] += 1
+        return flags, pages
+
+
+class Seen:
+    """What one server process has in memory, as the epochs it has caught up with."""
+
+    def __init__(self, stores=None):
+        self.epoch = dict(stores.epoch) if stores else None       # None = unknown: read everything again
+        self.page_epoch = list(stores.page_epoch) if stores else None
+
+    def behind(self, stores, deltas=True):
+        """(flags, pages, changes) this process needs to be current; then it counts as current. `flags` and
+        `pages` are what it must read again; `changes` is the body of a 'k' message with the row changes
+        of the pages that can be brought up to date without reading them (empty when there are none)."""
+        changes = b""
+        rows_sent = 0
+        pages_sent = 0
+        if self.epoch is None:
+            flags, pages = STORE_ALL, 0
+        else:
+            flags = 0
+            pages = 0
+            for bit in STORE_BITS:
+                if self.epoch[bit] != stores.epoch[bit]:
+                    flags |= bit
+            if not flags & STORE_T:
+                for page in range(64):
+                    if self.page_epoch[page] == stores.page_epoch[page]:
+                        continue
+                    known = stores.since(page, self.page_epoch[page]) if deltas else None
+                    if known is None or rows_sent + len(known[0]) > Stores.CHANGES_PER_TURN:
+                        pages |= 1 << page
+                        continue
+                    rows_sent += len(known[0])
+                    pages_sent += 1
+                    changes += short_word(page) + short_word(len(known[0]))
+                    for row in known[0]:
+                        if stores.spoil:
+                            # test aid: a wrong new value, which the checksum has to catch
+                            row = row[:4] + (row[4] ^ 1, row[5])
+                        changes += b"".join(short_word(value) for value in row)
+                    changes += short_word(known[1])
+        if changes:
+            changes = short_word(pages_sent) + changes
+        self.epoch = dict(stores.epoch)
+        self.page_epoch = list(stores.page_epoch)
+        return flags, pages, changes
+
+    def wrote(self, stores, flags, pages):
+        """This process itself made the change (flags, pages): it need not read its own writes again."""
+        if self.epoch is None:
+            return
+        for bit in STORE_BITS:
+            if flags & bit:
+                self.epoch[bit] = stores.epoch[bit]
+        for page in range(64):
+            if (pages >> page) & 1:
+                self.page_epoch[page] = stores.page_epoch[page]
+
+
+class Turns:
+    """Read turns are shared, a write turn is held alone; waiting sessions are served in arrival order."""
+
+    def __init__(self, data):
+        self.cond = threading.Condition()
+        self.queue = []                      # waiting [ticket, shared]
+        self.ticket = 0
+        self.readers = 0
+        self.writer = False
+        self.writes = 0                      # write turns given out so far
+        self.stats = {"shared": 0, "exclusive": 0, "reloads": 0, "page_reloads": 0, "full_reloads": 0,
+                      "keepalives": 0, "audit_flushes": 0, "max_readers": 0, "row_change_turns": 0}
+        self.path = os.path.join(data, ".turn")
+        self.stores = Stores(data)
+        # The file marks the directory as served by this process (kosha-serve removes it at exit). It holds
+        # a number drawn afresh at each start: a server process honours our private messages only when
+        # they carry it, so a client that reaches a server process cannot pass itself off as the front end.
+        self.token = secrets.randbits(62) + 2
         tmp = self.path + ".tmp"
-        with open(tmp, "w") as handle:
-            handle.write("%d\n" % self.counter)
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as handle:
+            handle.write("%d\n" % self.token)
         os.replace(tmp, self.path)
 
-    def acquire(self, holder, timeout):
-        if not self.lock.acquire(timeout=timeout):
-            return False
-        if self.last != holder:
-            # another process ran since this one last did (or it is new): it must reload before going on
-            self.write()
-            self.last = holder
-        return True
+    def acquire(self, shared, timeout):
+        deadline = time.time() + timeout
+        with self.cond:
+            self.ticket += 1
+            me = [self.ticket, shared]
+            self.queue.append(me)
+            while True:
+                first = self.queue[0] is me
+                if shared:
+                    ahead_all_shared = True
+                    for other in self.queue:
+                        if other is me:
+                            break
+                        if not other[1]:
+                            ahead_all_shared = False
+                            break
+                    ok = not self.writer and ahead_all_shared
+                else:
+                    ok = first and not self.writer and self.readers == 0
+                if ok:
+                    self.queue.remove(me)
+                    if shared:
+                        self.readers += 1
+                        self.stats["shared"] += 1
+                        if self.readers > self.stats["max_readers"]:
+                            self.stats["max_readers"] = self.readers
+                    else:
+                        self.writer = True
+                        self.writes += 1
+                        self.stats["exclusive"] += 1
+                    self.cond.notify_all()
+                    return True
+                left = deadline - time.time()
+                if left <= 0:
+                    self.queue.remove(me)
+                    self.cond.notify_all()
+                    return False
+                self.cond.wait(left)
 
-    def release(self):
-        self.lock.release()
+    def release(self, shared):
+        with self.cond:
+            if shared:
+                self.readers -= 1
+            else:
+                self.writer = False
+            self.cond.notify_all()
 
 
 class Framer:
@@ -176,8 +534,14 @@ class Front:
         self.last_seq = 0
         self.tls = None
         self.turns = Turns(args.data) if args.sessions else None
+        if self.turns is not None and args.spoil_row_changes:
+            self.turns.stores.spoil = True
         self.slots = threading.Semaphore(args.sessions) if args.sessions else None
         self.serial = 0
+        self.keyed = bool(args.key_file) or os.path.exists(os.path.join(args.data, "kosha_master.pem"))
+        self.stats_written = 0.0
+        self.live = 0                         # clients connected right now / the most at once
+        self.most = 0
         self.children = set()
         self.children_lock = threading.Lock()
         if args.tls_cert:
@@ -264,6 +628,10 @@ class Front:
         env["YANTRA_STEPS"] = str(self.args.steps)
         self.input_env(env)
         logfile = os.path.join(self.args.data, "pg.%d.log" % (serial % max(self.args.sessions, 1)))
+        if self.keyed and not self.args.record_log:
+            # the event log holds everything the session received and sent, in plain text: with a master
+            # key in use it would undo the encryption of the data files, so it is not kept
+            logfile = os.devnull
         errors = subprocess.DEVNULL
         if self.args.session_log_dir:
             errors = open(os.path.join(self.args.session_log_dir, "session.%d.err" % serial), "wb")
@@ -296,18 +664,140 @@ class Front:
             except OSError:
                 pass
 
+    def write_stats(self, final=False):
+        if not self.args.stats_file or self.turns is None:
+            return
+        now = time.time()
+        if not final and now - self.stats_written < 0.5:
+            return
+        self.stats_written = now
+        stats = dict(self.turns.stats)
+        stats["looks"] = self.turns.stores.looks
+        stats["sessions_started"] = self.serial
+        stats["most_clients"] = self.most
+        tmp = self.args.stats_file + ".tmp"
+        try:
+            with open(tmp, "w") as handle:
+                for key in sorted(stats):
+                    handle.write("%s %d\n" % (key, stats[key]))
+            os.replace(tmp, self.args.stats_file)
+        except OSError:
+            pass
+
+    def take_turn(self, backend, shared, state):
+        """Wait for the turn, keeping the server process alive meanwhile. False on queue timeout."""
+        deadline = time.time() + self.args.queue_timeout
+        while True:
+            left = deadline - time.time()
+            if left <= 0:
+                return False
+            if self.turns.acquire(shared, min(left, KEEPALIVE_EVERY)):
+                return True
+            if state.get("logged_in"):
+                backend.sendall(reload_message(0, 0))
+            else:
+                # before the login the server understands only startup packets: another SSLRequest ('N')
+                backend.sendall(struct.pack("!II", 8, SSL_REQUEST))
+                if backend.recv(1) != b"N":
+                    return False
+            state["fed"] = time.time()
+            self.turns.stats["keepalives"] += 1
+
+    def start_turn(self, backend, shared, state, extra=0):
+        """The turn is held: tell the process what to read again and what kind of turn this is."""
+        flags, pages, changes = state["seen"].behind(self.turns.stores, not self.args.no_row_changes)
+        mode = TURN_SESSIONS | (TURN_SHARED if shared else 0) | (TURN_REPORT if self.live > 1 else 0)
+        out = b""
+        if flags or pages or extra or state.get("mode") != mode:
+            out = reload_message(flags | mode | extra, pages, self.turns.token)
+            state["mode"] = mode
+            if flags or pages:
+                self.turns.stats["reloads"] += 1
+                if flags & STORE_T:
+                    self.turns.stats["full_reloads"] += 1
+                elif pages:
+                    self.turns.stats["page_reloads"] += 1
+        if changes:
+            out += b"k" + struct.pack("!I", 4 + len(changes)) + changes
+            self.turns.stats["row_change_turns"] += 1
+        if out:
+            backend.sendall(out)
+            state["fed"] = time.time()
+
+    def end_write_turn(self, state):
+        """Still holding the turn alone: see what this session wrote, so the others read it again."""
+        flags, pages = self.turns.stores.scan()
+        self.turns.stores.note(pages, state.pop("written", None))
+        state["seen"].wrote(self.turns.stores, flags, pages)
+        self.turns.release(False)
+
+    @staticmethod
+    def keep_written(state, message):
+        """A 'w' message of the turn in hand (there can be several when requests were sent ahead)."""
+        new = parse_written(message)
+        old = state.get("written")
+        if new is None or ("written" in state and old is None):
+            state["written"] = None
+            return
+        if old is not None:
+            for page, rows in new[1].items():
+                old[1].setdefault(page, []).extend(rows)
+            old[2].update(new[2])
+            new = (old[0] or new[0], old[1], old[2])
+        state["written"] = new
+
+    def flush_audit(self, client, backend, state, from_backend):
+        """A read turn ended with an error: the server may hold an audit entry it could not write while
+        others were reading. Take the turn alone, let it write, and swallow the answer to our Sync."""
+        if not self.take_turn(backend, False, state):
+            return False
+        try:
+            self.start_turn(backend, False, state, TURN_FLUSH)
+            backend.sendall(b"S" + struct.pack("!I", 4))
+            self.turns.stats["audit_flushes"] += 1
+            while True:
+                data = backend.recv(16384)
+                if not data:
+                    return False
+                done = False
+                for message in from_backend.feed(data):
+                    if message[:1] == b"Z":
+                        done = True
+                    elif message[:1] == b"w":
+                        self.keep_written(state, message)
+                    else:
+                        client.sendall(message)          # e.g. the FATAL of a session whose role was dropped
+                if done:
+                    return True
+        finally:
+            self.end_write_turn(state)
+
     def serve_pooled(self, client, peer, user, address, protocol, pairs):
-        """One client = one server process; turns are taken per statement / per transaction."""
+        """One client = one server process. A single SELECT shares the turn with other readers; anything
+        else (writes, transactions, several statements, the login) holds it alone."""
         if not self.slots.acquire(timeout=self.args.queue_timeout):
             fatal(client, "53300", "all %d server sessions are in use (queue timeout)" % self.args.sessions)
             return
         proc = None
         backend = None
-        holding = False
+        held = None                            # None, "r" (shared) or "w" (alone)
+        state = {"seen": Seen(), "logged_in": False, "fed": time.time(), "mode": None}
+        with self.count_lock:
+            self.live += 1
+            if self.live > self.most:
+                self.most = self.live
         try:
             with self.seq_lock:
                 self.serial += 1
                 serial = self.serial
+            # The process reads the data files as it starts. Holding a read turn until it has finished
+            # (it answers our SSLRequest only then) keeps writers out meanwhile, so what it read is whole
+            # and it need not be read again at the session's first statement.
+            if not self.turns.acquire(True, self.args.queue_timeout):
+                fatal(client, "53300", "the server is busy with another transaction (queue timeout)")
+                return
+            held = "r"
+            state["seen"] = Seen(self.turns.stores)
             proc, port = self.spawn_backend(serial)
             deadline = time.time() + 15
             while True:
@@ -318,11 +808,20 @@ class Front:
                     if time.time() >= deadline or proc.poll() is not None:
                         fatal(client, "08006", "the database server process did not start")
                         return
-                    time.sleep(0.02)
-            if not self.turns.acquire(serial, self.args.queue_timeout):
+                    time.sleep(0.01)
+            backend.settimeout(self.args.start_timeout)
+            backend.sendall(struct.pack("!II", 8, SSL_REQUEST))
+            answer = backend.recv(1)
+            if answer != b"N":
+                fatal(client, "08006", "the database server process did not start" if not answer else
+                      "the server process offers TLS itself; behind this front end it must not (remove .tls_key)")
+                return
+            self.turns.release(True)
+            held = None
+            if not self.take_turn(backend, False, state):
                 fatal(client, "53300", "the server is busy with another transaction (queue timeout)")
                 return
-            holding = True
+            held = "w"
             if self.args.sign_address:
                 pairs = self.signed_pairs(client, user, address, pairs)
                 if pairs is None:
@@ -334,10 +833,36 @@ class Front:
             pending = 1
             to_backend = Framer()
             from_backend = Framer()
+            waiting = []                       # client messages held back until a read turn has ended
+            statements = {}                    # prepared statement name -> True when it is one SELECT
+            turn_error = False
+            in_transaction = False
+            last_client = time.time()
             socks = [client, backend]
             while True:
-                waiting = [s for s in socks if isinstance(s, ssl.SSLSocket) and s.pending()]
-                ready = waiting or select.select(socks, [], [], 60)[0]
+                buffered = [s for s in socks if isinstance(s, ssl.SSLSocket) and s.pending()]
+                ready = buffered or select.select(socks, [], [], 1.0 if self.args.fast_tick else 5.0)[0]
+                now = time.time()
+                if not ready:
+                    if not state["logged_in"]:
+                        if now - last_client > 60:
+                            return               # a login that never finishes
+                        continue
+                    idle = now - last_client
+                    if pending == 0 and not to_backend.buf:
+                        # the server process is waiting for the client's next request
+                        if in_transaction and self.args.idle_in_transaction_timeout and idle > self.args.idle_in_transaction_timeout:
+                            fatal(client, "25P03", "terminating connection due to idle-in-transaction timeout")
+                            return
+                        if not in_transaction and self.args.idle_timeout and idle > self.args.idle_timeout:
+                            fatal(client, "57P05", "terminating connection due to idle-session timeout")
+                            return
+                        # a keep-alive stops the machine from ending the process after 30 s of silence
+                        if now - state["fed"] >= self.args.keepalive:
+                            backend.sendall(reload_message(0, 0))
+                            state["fed"] = now
+                            self.turns.stats["keepalives"] += 1
+                    continue
                 for sock in ready:
                     try:
                         data = sock.recv(16384)
@@ -348,30 +873,95 @@ class Front:
                             log("session %d: %s closed the connection" % (serial, "client" if sock is client else "server process"))
                         return
                     if sock is client:
-                        for message in to_backend.feed(data):
-                            # Parse, Close, Flush and a Sync that ends a batch of only those touch no data and
-                            # go through without the turn (a client library may block in a prepare call while
-                            # another of its connections is inside a transaction)
-                            if not holding and message[:1] not in (b"P", b"C", b"H", b"S"):
-                                if not self.turns.acquire(serial, self.args.queue_timeout):
-                                    fatal(client, "53300", "the server is busy with another transaction (queue timeout)")
-                                    return
-                                holding = True
-                            kind = message[:1]
-                            if kind in (b"Q", b"S", b"F"):
-                                pending += 1
-                            backend.sendall(message)
-                            if kind == b"X":
+                        last_client = time.time()
+                        arrived = to_backend.feed(data)
+                        for message in arrived:
+                            if message[0] not in CLIENT_MESSAGES:
+                                fatal(client, "08P01", "invalid frontend message type %d" % message[0])
                                 return
+                        waiting.extend(arrived)
                     else:
-                        client.sendall(data)
-                        for message in from_backend.feed(data):
-                            if message[:1] == b"Z":
+                        # whole messages only, so that the server's private report of what the turn wrote
+                        # ('w') can be kept from the client
+                        messages = from_backend.feed(data)
+                        passed = b"".join(m for m in messages if m[:1] != b"w")
+                        if passed:
+                            client.sendall(passed)
+                        for message in messages:
+                            kind = message[:1]
+                            if kind == b"w":
+                                self.keep_written(state, message)
+                            elif kind == b"E":
+                                turn_error = True
+                            elif kind == b"Z":
                                 pending = max(pending - 1, 0)
-                                if pending == 0 and message[5:6] == b"I" and holding:
-                                    self.turns.release()
-                                    holding = False
+                                status = message[5:6]
+                                in_transaction = status in (b"T", b"E")
+                                if pending == 0 and not state["logged_in"]:
+                                    state["logged_in"] = True
+                                    state["fed"] = time.time()
+                                if pending == 0 and status == b"I" and held:
+                                    if held == "w":
+                                        self.end_write_turn(state)
+                                        held = None
+                                    else:
+                                        self.turns.release(True)
+                                        held = None
+                                        if turn_error and AUTH_FILES[0] in self.turns.stores.snap:
+                                            if not self.flush_audit(client, backend, state, from_backend):
+                                                return
+                                    turn_error = False
+                                    self.write_stats()
+                # hand the client's messages on, as far as the turn allows
+                while waiting:
+                    if held == "r":
+                        break                    # a read turn is one whole request: the rest waits for its end
+                    message = waiting[0]
+                    kind = message[:1]
+                    if not state["logged_in"] or held == "w":
+                        pass                     # the login exchange, or the turn is ours alone: straight through
+                    elif kind in (b"P", b"C", b"H", b"S", b"X"):
+                        if kind == b"P":
+                            parts = message[5:].split(b"\0", 2)
+                            if len(parts) >= 2:
+                                statements[parts[0]] = (not self.args.exclusive_reads) and read_only(parts[1].decode("utf-8", "replace"))
+                    else:
+                        shared = False
+                        if not self.args.exclusive_reads:
+                            if kind == b"Q":
+                                shared = read_only(message[5:].rstrip(b"\0").decode("utf-8", "replace"))
+                            elif kind == b"B":
+                                shared = self.batch_reads(waiting, statements)
+                        if not self.take_turn(backend, shared, state):
+                            fatal(client, "53300", "the server is busy with another transaction (queue timeout)")
+                            return
+                        held = "r" if shared else "w"
+                        self.start_turn(backend, shared, state)
+                        turn_error = False
+                        if shared and kind == b"B":
+                            # the whole batch up to its Sync goes in one piece
+                            while waiting:
+                                part = waiting.pop(0)
+                                backend.sendall(part)
+                                if part[:1] == b"S":
+                                    pending += 1
+                                    break
+                            state["fed"] = time.time()
+                            continue
+                    waiting.pop(0)
+                    if kind == b"P" and state["logged_in"] and held == "w":
+                        parts = message[5:].split(b"\0", 2)
+                        if len(parts) >= 2:
+                            statements[parts[0]] = (not self.args.exclusive_reads) and read_only(parts[1].decode("utf-8", "replace"))
+                    if state["logged_in"] and kind in (b"Q", b"S", b"F"):
+                        pending += 1
+                    backend.sendall(message)
+                    state["fed"] = time.time()
+                    if kind == b"X" and state["logged_in"]:
+                        return
         finally:
+            with self.count_lock:
+                self.live -= 1
             if backend is not None:
                 try:
                     backend.close()
@@ -379,9 +969,38 @@ class Front:
                     pass
             # the process finishes its last writes and exits before the turn passes on
             self.reap(proc)
-            if holding:
-                self.turns.release()
+            if held == "w":
+                self.end_write_turn(state)
+            elif held == "r":
+                self.turns.release(True)
             self.slots.release()
+            self.write_stats(True)
+
+    @staticmethod
+    def batch_reads(waiting, statements):
+        """True when the client's messages in hand are one complete extended-protocol request (through its
+        Sync) that only binds and runs statements known to be single SELECTs."""
+        local = dict(statements)
+        bound = False
+        for message in waiting:
+            kind = message[:1]
+            if kind == b"P":
+                parts = message[5:].split(b"\0", 2)
+                if len(parts) < 2:
+                    return False
+                local[parts[0]] = read_only(parts[1].decode("utf-8", "replace"))
+            elif kind == b"B":
+                parts = message[5:].split(b"\0", 2)
+                if len(parts) < 2 or not local.get(parts[1], False):
+                    return False
+                bound = True
+            elif kind in (b"D", b"E", b"C", b"H"):
+                continue
+            elif kind == b"S":
+                return bound
+            else:
+                return False
+        return False
 
     def signed_pairs(self, client, user, address, pairs):
         """Replace any forwarded-address options with ones signed by the trusted-proxy key (turn held)."""
@@ -406,14 +1025,15 @@ class Front:
         """--turn-hook: run a host command now and then with no statement in progress (e.g. audit anchoring)."""
         while True:
             time.sleep(self.args.turn_hook_interval)
-            if not self.turns.acquire("hook", 30):
+            if not self.turns.acquire(False, 30):
                 continue
             try:
                 subprocess.run(self.args.turn_hook, shell=True, timeout=120)
             except (OSError, subprocess.SubprocessError) as exc:
                 log("--turn-hook failed: %s" % exc)
             finally:
-                self.turns.release()
+                self.turns.stores.scan()
+                self.turns.release(False)
 
     def connect_backend(self, deadline):
         host, port = self.args.backend
@@ -425,11 +1045,68 @@ class Front:
                     return None
                 time.sleep(0.05)
 
+    def passthrough_head(self, client, address):
+        """--tls-passthrough: read the client's first 8 octets; returns them, or None when it was turned away."""
+        while True:
+            head = read_exact(client, 8)
+            length, code = struct.unpack("!II", head)
+            if length == 8 and code == GSSENC_REQUEST:
+                client.sendall(b"N")
+                continue
+            break
+        if self.args.require_tls and not (length == 8 and code == SSL_REQUEST):
+            fatal(client, "28000", "this server accepts TLS connections only (use sslmode=require)")
+            return None
+        if self.args.sign_address and ":" in address:
+            fatal(client, "28000", "IPv6 clients cannot be address-checked by this server")
+            return None
+        return head
+
+    def passthrough_address(self, address):
+        """The message that tells the server the client address ahead of the TLS handshake (turn held)."""
+        seq = self.next_seq()
+        sig = self.sign("@tls", address, seq)
+        if not sig:
+            return None
+        text = ("-c client_ip=%s -c proxy_seq=%d -c proxy_sig=%s" % (address, seq, sig)).encode() + b"\x00"
+        return struct.pack("!II", len(text) + 8, PASS_ADDRESS) + text
+
     def serve(self, client, peer):
         backend = None
         held = False
         try:
             client.settimeout(30)
+            if self.args.tls_passthrough:
+                address = peer[0][7:] if peer[0].startswith("::ffff:") else peer[0]
+                head = self.passthrough_head(client, address)
+                if head is None:
+                    return
+                with self.count_lock:
+                    if self.waiting >= self.args.max_waiting:
+                        return
+                    self.waiting += 1
+                deadline = time.time() + self.args.queue_timeout
+                try:
+                    held = self.turn.acquire(timeout=self.args.queue_timeout)
+                finally:
+                    with self.count_lock:
+                        self.waiting -= 1
+                if not held:
+                    return
+                if self.args.sign_address:
+                    pre = self.passthrough_address(address)
+                    if pre is None:
+                        log("%s: the front end could not sign the client address" % address)
+                        return
+                    head = pre + head
+                backend = self.connect_backend(max(deadline, time.time() + 5))
+                if backend is None:
+                    return
+                backend.settimeout(None)
+                client.settimeout(None)
+                backend.sendall(head)
+                self.relay_raw(client, backend)
+                return
             client, payload, used_tls = self.negotiate(client)
             if self.args.require_tls and not used_tls:
                 fatal(client, "28000", "this server accepts TLS connections only (use sslmode=require)")
@@ -481,7 +1158,7 @@ class Front:
             backend.settimeout(None)
             client.settimeout(None)
             backend.sendall(startup)
-            self.relay(client, backend)
+            self.relay(client, backend, self.args.idle_timeout if self.args.idle_timeout is not None else 30.0)
         except (ConnectionError, OSError, ssl.SSLError, struct.error) as exc:
             if self.args.verbose:
                 log("%s: %s" % (peer[0], exc))
@@ -497,13 +1174,41 @@ class Front:
                 time.sleep(self.args.settle)
                 self.turn.release()
 
-    @staticmethod
-    def relay(client, backend):
+    def relay_raw(self, client, backend):
+        """TLS pass-through: the bytes are the client's TLS records, which the front end cannot read, so
+        nothing is parsed and nothing is added (no keep-alive: an idle client is dropped by the machine's
+        own 30 s limit, as on a direct connection)."""
         socks = [client, backend]
         while True:
-            pending = [s for s in socks if isinstance(s, ssl.SSLSocket) and s.pending()]
-            ready = pending or select.select(socks, [], [], 60)[0]
+            for sock in select.select(socks, [], [])[0]:
+                data = sock.recv(16384)
+                if not data:
+                    return
+                (backend if sock is client else client).sendall(data)
+
+    def relay(self, client, backend, idle_limit):
+        """Queueing mode: pass bytes both ways. While the client is silent between requests the server
+        process gets a keep-alive, for at most idle_limit seconds (0 = without limit; the default of 30 is
+        what the machine itself allowed before, because an idle client here keeps every other one waiting)."""
+        socks = [client, backend]
+        to_backend = Framer()
+        from_backend = Framer()
+        logged_in = False
+        pending = 1
+        last_client = time.time()
+        fed = time.time()
+        while True:
+            buffered = [s for s in socks if isinstance(s, ssl.SSLSocket) and s.pending()]
+            ready = buffered or select.select(socks, [], [], 1.0 if self.args.fast_tick else 5.0)[0]
             if not ready:
+                now = time.time()
+                if logged_in and pending == 0 and not to_backend.buf:
+                    if idle_limit and now - last_client > idle_limit:
+                        fatal(client, "57P05", "terminating connection due to idle-session timeout")
+                        return
+                    if now - fed >= self.args.keepalive:
+                        backend.sendall(reload_message(0, 0))
+                        fed = now
                 continue
             for sock in ready:
                 try:
@@ -512,7 +1217,22 @@ class Front:
                     continue
                 if not data:
                     return
-                (backend if sock is client else client).sendall(data)
+                if sock is client:
+                    last_client = time.time()
+                    for message in to_backend.feed(data):
+                        if message[0] not in CLIENT_MESSAGES:
+                            fatal(client, "08P01", "invalid frontend message type %d" % message[0])
+                            return
+                        if logged_in and message[:1] in (b"Q", b"S", b"F"):
+                            pending += 1
+                        backend.sendall(message)
+                    fed = time.time()
+                else:
+                    client.sendall(data)
+                    for message in from_backend.feed(data):
+                        if message[:1] == b"Z":
+                            pending = max(pending - 1, 0)
+                            logged_in = True
 
     def run(self):
         host, port = self.args.listen
@@ -520,14 +1240,17 @@ class Front:
         listener = socket.socket(family, socket.SOCK_STREAM)
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind((host, port))
-        listener.listen(128)
+        listener.listen(512)
         log("listening on %s:%d -> %s:%d (TLS %s%s, address signing %s, %s)" % (
             host, listener.getsockname()[1], self.args.backend[0], self.args.backend[1],
-            "on" if self.tls else "off", ", required" if self.args.require_tls else "",
+            "passed through to the server" if self.args.tls_passthrough else "on" if self.tls else "off",
+            ", required" if self.args.require_tls else "",
             "on" if self.args.sign_address else "off",
             "one server process per session" if self.turns is not None else "sessions one at a time"))
         if self.turns is not None:
-            log("up to %d sessions at once, each in its own server process; statements and transactions take turns" % self.args.sessions)
+            log("up to %d sessions at once, each in its own server process; %s" % (self.args.sessions,
+                "every statement takes the turn alone" if self.args.exclusive_reads else
+                "single SELECTs share the turn, writes and transactions hold it alone"))
             if self.args.turn_hook:
                 threading.Thread(target=self.hook_loop, daemon=True).start()
         while True:
@@ -542,15 +1265,23 @@ def host_port(text, default_host="127.0.0.1"):
     return default_host, int(text)
 
 
-def make_cert(directory, name):
+def make_cert(directory, name, kind="rsa"):
+    """Self-signed certificate. rsa (2048 bits) for this front end; ed25519 and ecdsa (P-256, signed with
+    SHA-256) are the two key types the server's own TLS accepts (kosha-serve --tls-cert/--tls-key)."""
     os.makedirs(directory, exist_ok=True)
     cert = os.path.join(directory, "kosha-front.crt")
     key = os.path.join(directory, "kosha-front.key")
+    openssl = os.environ.get("KOSHA_OPENSSL", "openssl")
+    genpkey = {"rsa": ["-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"],
+               "ed25519": ["-algorithm", "ED25519"],
+               "ecdsa": ["-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:prime256v1"]}[kind]
+    digest = [] if kind == "ed25519" else ["-sha256"]
     old_umask = os.umask(0o077)
     try:
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "365",
-                        "-subj", "/CN=%s" % name, "-addext", "subjectAltName=DNS:%s,IP:127.0.0.1" % name,
-                        "-keyout", key, "-out", cert], check=True, capture_output=True)
+        subprocess.run([openssl, "genpkey"] + genpkey + ["-out", key], check=True, capture_output=True)
+        subprocess.run([openssl, "req", "-x509", "-new", "-key", key, "-days", "365"] + digest +
+                       ["-subj", "/CN=%s" % name, "-addext", "subjectAltName=DNS:%s,IP:127.0.0.1" % name,
+                        "-out", cert], check=True, capture_output=True)
     finally:
         os.umask(old_umask)
     print(cert)
@@ -563,6 +1294,7 @@ def main():
     parser.add_argument("--backend", default="127.0.0.1:%s" % os.environ.get("PGPORT", "5432"))
     parser.add_argument("--tls-cert")
     parser.add_argument("--tls-key")
+    parser.add_argument("--tls-passthrough", action="store_true")
     parser.add_argument("--require-tls", action="store_true")
     parser.add_argument("--sign-address", action="store_true")
     parser.add_argument("--data", default=os.environ.get("KOSHA_DATA", os.path.join(ROOT, "data")))
@@ -577,18 +1309,41 @@ def main():
     parser.add_argument("--turn-hook", default="")
     parser.add_argument("--session-log-dir", default="")
     parser.add_argument("--turn-hook-interval", type=float, default=5.0)
+    parser.add_argument("--record-log", action="store_true", default=os.environ.get("KOSHA_RECORD_LOG", "") == "1",
+                        help="--sessions with a master key: keep the per-session event logs pg.<n>.log (plain "
+                             "text of every session) in the data directory; without a key they are always kept")
+    parser.add_argument("--spoil-row-changes", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--no-row-changes", action="store_true",
+                    help="with --sessions: after another session's write, read the changed page files again "
+                         "instead of applying the row changes the writer reported")
+    parser.add_argument("--exclusive-reads", action="store_true",
+                        help="--sessions: give every statement the turn alone (the behaviour before v0.9.7)")
+    parser.add_argument("--idle-timeout", type=float, default=None,
+                        help="end a session idle outside a transaction for this many seconds "
+                             "(0 = never; default 0 with --sessions, 30 without)")
+    parser.add_argument("--idle-in-transaction-timeout", type=float, default=300.0,
+                        help="--sessions: end a session idle inside BEGIN.. for this many seconds (0 = never)")
+    parser.add_argument("--keepalive", type=float, default=KEEPALIVE_EVERY, help=argparse.SUPPRESS)
+    parser.add_argument("--fast-tick", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--start-timeout", type=float, default=60.0, help=argparse.SUPPRESS)
+    parser.add_argument("--stats-file", default="", help="--sessions: write turn counters to this file")
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--make-cert", metavar="DIR")
     parser.add_argument("--cert-name", default="localhost")
+    parser.add_argument("--cert-type", default="rsa", choices=["rsa", "ed25519", "ecdsa"])
     args = parser.parse_args()
 
     if args.make_cert:
-        make_cert(args.make_cert, args.cert_name)
+        make_cert(args.make_cert, args.cert_name, args.cert_type)
         return 0
     if bool(args.tls_cert) != bool(args.tls_key):
         parser.error("--tls-cert and --tls-key go together")
-    if args.require_tls and not args.tls_cert:
-        parser.error("--require-tls needs --tls-cert and --tls-key")
+    if args.tls_passthrough and args.tls_cert:
+        parser.error("--tls-passthrough leaves TLS to the server: do not give --tls-cert/--tls-key here")
+    if args.tls_passthrough and args.sessions:
+        parser.error("--tls-passthrough cannot be combined with --sessions (passing turns needs the messages in clear)")
+    if args.require_tls and not args.tls_cert and not args.tls_passthrough:
+        parser.error("--require-tls needs --tls-cert and --tls-key (or --tls-passthrough)")
     args.listen = host_port(args.listen)
     args.backend = host_port(args.backend)
     if not args.sign_address and args.listen[0] not in ("127.0.0.1", "::1", "localhost"):
@@ -598,6 +1353,10 @@ def main():
     args.data = os.path.abspath(args.data)
     if args.sessions < 0 or args.sessions > 256:
         parser.error("--sessions takes a number from 1 to 256")
+    if args.sessions and args.idle_timeout is None:
+        args.idle_timeout = 0.0
+    if args.keepalive <= 0 or args.keepalive > 25:
+        parser.error("--keepalive must be above 0 and at most 25 seconds (the machine's limit is 30)")
     front = Front(args)
 
     def stop(signum, frame):

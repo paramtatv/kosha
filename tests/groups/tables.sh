@@ -141,8 +141,12 @@ TBSQL
         q = "\047"
         print "CREATE TABLE blob (id INT, note TEXT);"
         print "BEGIN;"
-        for (i = 1; i <= 9100; i++) printf "INSERT INTO blob VALUES (%d, %s%s%05d%s);\n", i, q, pad, i, q
-        print "COMMIT;"
+        for (i = 1; i <= 9100; i++) {
+            printf "INSERT INTO blob VALUES (%d, %s%s%05d%s);\n", i, q, pad, i, q
+            # the last 150 run outside the transaction: since v0.9.7 an error inside BEGIN..COMMIT takes the
+            # whole transaction back (as in PostgreSQL), and this test is about the rows that fit staying
+            if (i == 8950) print "COMMIT;"
+        }
         print "SELECT * FROM pg_tables;"
     }' > "$TEST_DIR/tb_val.sql"
     tb_sess "$TB_B" 15769 "$TEST_DIR/tb_val.sql" > "$TEST_DIR/tb_val.out"
@@ -227,7 +231,7 @@ SELECT * FROM t WHERE id BETWEEN 32761 AND 32768;
 SELECT * FROM t WHERE id BETWEEN 1 AND 3;
 SELECT COUNT(*), SUM(val1) FROM t;
 SELECT COUNT(*), SUM(val1) FROM t WHERE id BETWEEN 30001 AND 32768;
-SELECT COUNT(*) FROM t WHERE val1 >= 501400;
+SELECT COUNT(*), SUM(val1) FROM t WHERE val1 >= 501400;
 BEGIN;
 UPDATE t SET val1 = 777 WHERE id = 20000;
 DELETE FROM t WHERE id = 3;

@@ -122,6 +122,93 @@ def expand_label(secret, label: bytes, ctx: bytes, n: int) -> bytes:
 
 H = lambda b: hashlib.sha256(b).digest()
 
+# ---- P-256 (affine arithmetic, nothing shared with the generator's projective formulas) and ECDSA
+P256 = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff
+N256 = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551
+B256 = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b
+G256 = (0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296,
+        0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5)
+
+
+def p256_add(a, c):
+    if a is None:
+        return c
+    if c is None:
+        return a
+    if a[0] == c[0]:
+        if (a[1] + c[1]) % P256 == 0:
+            return None
+        lam = 3 * (a[0] * a[0] - 1) * pow(2 * a[1], -1, P256) % P256
+    else:
+        lam = (c[1] - a[1]) * pow(c[0] - a[0], -1, P256) % P256
+    x = (lam * lam - a[0] - c[0]) % P256
+    return (x, (lam * (a[0] - x) - a[1]) % P256)
+
+
+def p256_mul(k, a):
+    r = None
+    while k:
+        if k & 1:
+            r = p256_add(r, a)
+        a = p256_add(a, a)
+        k >>= 1
+    return r
+
+
+def rfc6979_k(x: int, h1: bytes) -> int:
+    """Deterministic nonce for P-256 with HMAC-SHA256 (RFC 6979 section 3.2)."""
+    v, k = b"\x01" * 32, b"\x00" * 32
+    xo = x.to_bytes(32, "big")
+    ho = (int.from_bytes(h1, "big") % N256).to_bytes(32, "big")
+    for tag in (b"\x00", b"\x01"):
+        k = hmac256(k, v + tag + xo + ho)
+        v = hmac256(k, v)
+    while True:
+        v = hmac256(k, v)
+        t = int.from_bytes(v, "big")
+        if 1 <= t < N256:
+            return t
+        k = hmac256(k, v + b"\x00")
+        v = hmac256(k, v)
+
+
+def ecdsa_sign(x: int, h1: bytes):
+    """(r, s) for private key x over the 32-octet hash h1, nonce from RFC 6979."""
+    k = rfc6979_k(x, h1)
+    r = p256_mul(k, G256)[0] % N256
+    s = pow(k, -1, N256) * (int.from_bytes(h1, "big") + r * x) % N256
+    return r, s
+
+
+def ecdsa_verify(pub, h1: bytes, r: int, s: int) -> bool:
+    if not (0 < r < N256 and 0 < s < N256):
+        return False
+    w = pow(s, -1, N256)
+    pt = p256_add(p256_mul(int.from_bytes(h1, "big") * w % N256, G256), p256_mul(r * w % N256, pub))
+    return pt is not None and pt[0] % N256 == r
+
+
+def der_int(v: int) -> bytes:
+    b = v.to_bytes((v.bit_length() + 8) // 8 or 1, "big")
+    return b"\x02" + bytes([len(b)]) + b
+
+
+def ecdsa_der(r: int, s: int) -> bytes:
+    body = der_int(r) + der_int(s)
+    return b"\x30" + bytes([len(body)]) + body
+
+
+# RFC 6979 A.2.5: P-256, SHA-256
+RFC6979_X = 0xC9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721
+RFC6979 = [
+    (b"sample", 0xA6E3C57DD01ABE90086538398355DD4C3B17AA873382B0F24D6129493D8AAD60,
+     0xEFD48B2AACB6A8FD1140DD9CD45E81D69D2C877B56AAF991C34D0EA84EAF3716,
+     0xF7CB1C942D657C41D436C7A1B6E29F65F3E900DBB9AFF4064DC4AB2F843ACDA8),
+    (b"test", 0xD16B6AE827F17175E040871A1C7EC3500192C4C92677336EC2537ACAEE0008E0,
+     0xF1ABB023518351CD71D881567B1EA663ED3EFCF6C5132B354F28D3B0B7D38367,
+     0x019F4113742A2B14BD25926B49C649155F267E60D3814B4C0CC84250E46F0083),
+]
+
 # ---- published vectors (hex), each asserted against the code above when this file is imported
 RFC7748 = [
     ("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4",
@@ -218,6 +305,16 @@ def selfcheck():
     chk("8448 derived2", der2, t["derived2"])
     chk("8448 master", hkdf_extract(der2, z), t["master"])
     chk("8448 s finished key", expand_label(s_hs, b"finished", b"", 32), t["s_finished_key"])
+    if (G256[1] ** 2 - G256[0] ** 3 + 3 * G256[0] - B256) % P256 or p256_mul(N256, G256) is not None:
+        bad.append("p256 parameters")
+    pub = p256_mul(RFC6979_X, G256)
+    if "%064X" % pub[0] != "60FED4BA255A9D31C961EB74C6356D68C049B8923B61FA6CE669622E60F29FB6":
+        bad.append("rfc6979 public key")
+    for msg, k, r, s in RFC6979:
+        if rfc6979_k(RFC6979_X, H(msg)) != k or ecdsa_sign(RFC6979_X, H(msg)) != (r, s):
+            bad.append(f"rfc6979 {msg!r}")
+        if not ecdsa_verify(pub, H(msg), r, s) or ecdsa_verify(pub, H(msg + b"x"), r, s):
+            bad.append(f"ecdsa verify {msg!r}")
     return bad
 
 
