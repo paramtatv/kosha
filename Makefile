@@ -2,9 +2,9 @@
 # Unified Relational (Dynamic CREATE TABLE + 8 PG Types + JSONB) + pgvector + Apache AGE
 # + Hybrid GraphRAG + SCRAM-SHA-256 / .pem Auth / IPv4 Ringfence / TDE + Extended Query pgwire v3.0
 
-T1_SRCS  := src/crc32c.t1 src/crypto.t1 src/btree.t1 src/locks.t1 src/security.t1 src/auth_catalog.t1 src/ha_raft.t1 src/complex_bench.t1 src/text_store.t1 src/vector_store.t1 src/graph_store.t1 src/schema_catalog.t1 src/kosha.t1
+T1_SRCS  := src/crc32c.t1 src/crypto.t1 src/ed25519.t1 src/btree.t1 src/locks.t1 src/security.t1 src/auth_catalog.t1 src/ha_raft.t1 src/complex_bench.t1 src/text_store.t1 src/vector_store.t1 src/graph_store.t1 src/schema_catalog.t1 src/kosha.t1
 T1_ELF   := build/kosha_t1.elf
-PG_SRCS  := src/crc32c.t1 src/crypto.t1 src/security.t1 src/auth_catalog.t1 src/text_store.t1 src/vector_store.t1 src/graph_store.t1 src/schema_catalog.t1 src/pgwire.t1
+PG_SRCS  := src/crc32c.t1 src/crypto.t1 src/ed25519.t1 src/tls13.t1 src/security.t1 src/auth_catalog.t1 src/text_store.t1 src/vector_store.t1 src/graph_store.t1 src/schema_catalog.t1 src/pgwire.t1
 PG_ELF   := build/kosha_pg.elf
 DATA_DIR := data
 PGPORT   ?= 5432

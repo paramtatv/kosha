@@ -836,7 +836,8 @@ EXTEOF
     }
     lch_psql() { PGPASSWORD='Launch-Root-1' "$PG_BIN/psql" "host=127.0.0.1 port=$1 user=root dbname=kosha sslmode=disable" -c "SELECT current_user;" 2>&1 || true; }
     launch 15640 --key-file "$LCH_OUT/master.pem" --anchor "$LCH_OUT/audit.anchor"
-    [ -s "$LCH_DIR/.clock" ] && [ -s "$LCH_DIR/kosha_master.pem" ]
+    # the key is handed to the machine through its input window: it is NOT in the data directory, even now
+    [ -s "$LCH_DIR/.clock" ] && [ ! -e "$LCH_DIR/kosha_master.pem" ]
     [ "$(wc -c < "$LCH_DIR/.entropy" | tr -d ' ')" -eq 64 ]
     lch_psql 15640 | grep -q "root"
     wait "$LCH_PID" || true
@@ -844,8 +845,12 @@ EXTEOF
     [ ! -e "$LCH_DIR/kosha_master.pem" ] && [ ! -e "$LCH_DIR/.clock" ]
     [ "$(grep -cE '^[^ ]+ [0-9]+ [0-9a-f]{64}$' "$LCH_OUT/audit.anchor")" -eq 1 ]
     cp "$LCH_DIR/कोषसुरक्षालेखः" "$TEST_DIR/launch_audit.old"
-    # the next start checks the log against that head, and records the new one afterwards
+    # the next start checks the log against that head, and records the new one afterwards; a copy of the key
+    # left lying in the data directory (as releases before v0.9.5 staged it) is removed at start
+    cp "$LCH_OUT/master.pem" "$LCH_DIR/kosha_master.pem"
     launch 15641 --key-file "$LCH_OUT/master.pem" --anchor "$LCH_OUT/audit.anchor"
+    [ ! -e "$LCH_DIR/kosha_master.pem" ]
+    grep -q "removed the copy of the master key" "$TEST_DIR/launch.out"
     lch_psql 15641 | grep -q "root"
     wait "$LCH_PID" || true
     grep -q "audit log matches the anchored head" "$TEST_DIR/launch.out"
@@ -862,7 +867,148 @@ EXTEOF
     ./scripts/kosha-serve --data "$LCH_DIR" --port 15643 > "$TEST_DIR/launch.out" 2> "$TEST_DIR/launch.err" || LCH_RC=$?
     [ "$LCH_RC" -eq 2 ]
     grep -q "pass --key-file" "$TEST_DIR/launch.err"
-    echo "✓ Test 26: kosha-serve launcher (.entropy, .clock, external master key, audit anchoring & rollback alert) verified!"
+    echo "✓ Test 26: kosha-serve launcher (.entropy, .clock, master key never in the data directory, audit anchoring & rollback alert) verified!"
+
+    # Test 27: start policy enforced by the server itself, --strict, --anchor-cmd, and stopping on a signal
+    lcli() { env YANTRA_STEPS=400000000 YANTRA_FILES="$LCH_DIR" YANTRA_INPUT="$LCH_OUT/master.pem" YANTRA_INPUT_NAME=kosha_master.pem sassembly-run build/kosha_t1.elf "$@" 2>/dev/null; }
+    direct_pg() {   # <port>: the server started WITHOUT the launcher (no clock file)
+        env YANTRA_STEPS=$SEC_STEPS YANTRA_INPUT="$LCH_OUT/master.pem" YANTRA_INPUT_NAME=kosha_master.pem yantra-run --files "$LCH_DIR" --record-events "$TEST_DIR/pol.log" --listen "127.0.0.1:$1" build/kosha_pg.elf > "$TEST_DIR/sec.out" 2> "$TEST_DIR/pol.err" &
+        SEC_PID=$!
+        for _ in $(seq 1 80); do grep -q "socket: listening" "$TEST_DIR/pol.err" 2>/dev/null && break; sleep 0.02; done
+        sleep 0.12
+    }
+    lch_pw() { PGPASSWORD="$2" "$PG_BIN/psql" "host=127.0.0.1 port=$1 user=root dbname=kosha sslmode=disable" -c "${3:-SELECT current_user;}" 2>&1 || true; }
+    lcli auth-policy | grep -q "नीतिः | 0 | 0"
+    direct_pg 15670; lch_pw 15670 'Launch-Root-1' | grep -q "root"; wait "$SEC_PID" || true
+    lcli auth-policy 1 0 | grep -q "नीतिः | 1 | 0"
+    # clock required: a server started without the launcher refuses every login, and says why
+    direct_pg 15671; lch_pw 15671 'Launch-Root-1' | grep -q "server policy requires the host clock"; wait "$SEC_PID" || true
+    launch 15672 --key-file "$LCH_OUT/master.pem" --anchor-cmd "cat >> '$LCH_OUT/remote.heads'"
+    lch_pw 15672 'Launch-Root-1' | grep -q "root"
+    wait "$LCH_PID" || true
+    # --anchor-cmd received the new head (a copy that can live on another machine)
+    [ "$(grep -cE '^[^ ]+ [0-9]+ [0-9a-f]{64}$' "$LCH_OUT/remote.heads")" -eq 1 ]
+    # --strict also refuses password logins of roles below 4096 iterations, and the launcher names them
+    launch 15673 --key-file "$LCH_OUT/master.pem" --strict
+    grep -q "strict start policy recorded" "$TEST_DIR/launch.out"
+    grep -q "WARNING: 1 role(s) still have a password verifier below 4096" "$TEST_DIR/launch.err"
+    lch_pw 15673 'Launch-Root-1' | grep -q "refuses password verifiers below 4096 iterations"
+    wait "$LCH_PID" || true
+    lcli auth-policy | grep -q "नीतिः | 1 | 1"
+    lcli auth-policy 1 0 >/dev/null
+    launch 15674 --key-file "$LCH_OUT/master.pem"
+    lch_pw 15674 'Launch-Root-1' "ALTER ROLE root PASSWORD 'Launch-Root-2';" >/dev/null
+    wait "$LCH_PID" || true
+    launch 15675 --key-file "$LCH_OUT/master.pem" --strict
+    ! grep -q "WARNING: .* role(s) still have" "$TEST_DIR/launch.err"
+    lch_pw 15675 'Launch-Root-2' | grep -q "root"
+    wait "$LCH_PID" || true
+    # a damaged policy file fails closed (both rules on); setting it again repairs it
+    printf 'damaged-policy-file-of-32-octets' > "$LCH_DIR/कोषनीतिः"
+    lcli auth-policy | grep -q "नीतिः | 1 | 1"
+    lcli auth-policy 0 0 | grep -q "नीतिः | 0 | 0"
+    # a signal to the launcher stops the server at once (no server left listening, no clock left behind)
+    launch 15676 --key-file "$LCH_OUT/master.pem"
+    kill "$LCH_PID"; wait "$LCH_PID" 2>/dev/null || true
+    sleep 0.3
+    ! pgrep -f "listen 127.0.0.1:15676" >/dev/null
+    [ ! -e "$LCH_DIR/.clock" ]
+    echo "✓ Test 27: server-enforced start policy (clock required, weak verifiers refused, fails closed), --strict, --anchor-cmd & signal stop verified!"
+
+    # Test 28: Ed25519 (RFC 8032) keys: the catalog keeps only the public key
+    ED_VEC="$TEST_DIR/ed_vectors"
+    PYTHONDONTWRITEBYTECODE=1 python3 tools/ed25519/gen.py "$ED_VEC.gen.t1" >/dev/null
+    cmp -s "$ED_VEC.gen.t1" src/ed25519.t1
+    PYTHONDONTWRITEBYTECODE=1 python3 tools/ed25519/mktest.py "$ED_VEC.t1" all >/dev/null
+    sassembly-build --entry वक्रपरीक्षा मुख्यम् -o "$ED_VEC.elf" src/ed25519.t1 "$ED_VEC.t1" >/dev/null 2>&1
+    ED_RUN=$(YANTRA_STEPS=4000000000 sassembly-run "$ED_VEC.elf" 2>/dev/null)
+    [ "$(echo "$ED_RUN" | grep -c ' PASS$')" -eq 36 ]
+    ! echo "$ED_RUN" | grep -q "FAIL"
+    ED_DIR="$TEST_DIR/sec_ed"
+    mkdir -p "$ED_DIR"
+    ecli() { YANTRA_STEPS=400000000 YANTRA_FILES="$ED_DIR" sassembly-run build/kosha_t1.elf "$@" 2>/dev/null; }
+    ecli >/dev/null
+    ecli auth-init root 'Ed-Root-1' 64 | grep -q "अधिकारप्रारम्भः | 1"
+    ecli keygen-ed edbot "$(rand_secret)" 2 1 | grep -q "कुञ्जीनिर्माणम् | 32769"
+    ecli keygen hbot "$(rand_secret)" 1 1 | grep -q "कुञ्जीनिर्माणम् | 1"
+    # each .pem holds a 2-octet version and a 32-octet secret (for edbot: the private seed, which the
+    # server never receives; its catalog entry is the public key derived from it)
+    pem_secret() { grep -v -- '-----' "$1" | base64 -d | xxd -p -c 64 | cut -c5-68; }
+    [ "$(pem_secret "$ED_DIR/edbot.pem" | tr -d '\n' | wc -c | tr -d ' ')" -eq 64 ]
+    ed_tok() { ecli auth-token "$1" "$2" "$3" | grep -E '^KOSHA-(PEM|EDS)-V1:' | head -1; }
+    ed_try() {   # <port> <user> <token>
+        run_sec_pg "$ED_DIR" "$1" "$TEST_DIR/ed.log" "$TEST_DIR/ed.err"
+        PGPASSWORD="$3" "$PG_BIN/psql" "host=127.0.0.1 port=$1 user=$2 dbname=kosha sslmode=disable" -c "SELECT current_user;" 2>&1 || true
+        wait "$SEC_PID" || true
+    }
+    ED_T1=$(ed_tok edbot.pem edbot 1700000000000001)
+    echo "$ED_T1" | grep -q "^KOSHA-EDS-V1:32769:1700000000000001:"
+    ed_try 15677 edbot "$ED_T1" | grep -q "edbot"
+    # single use; a shared-key token is refused for an Ed25519 role; a damaged or oversized signature is
+    # refused without stopping the server abnormally; the role still works afterwards
+    ed_try 15678 edbot "$ED_T1" | grep -q "FATAL:  access denied"
+    ed_try 15679 edbot "$(ed_tok hbot.pem edbot 1700000000000002)" | grep -q "FATAL:  access denied"
+    ED_T3=$(ed_tok edbot.pem edbot 1700000000000003)
+    ed_try 15680 edbot "${ED_T3%????}AAA=" | grep -q "FATAL:  access denied"
+    ! grep -q "did not reach a successful finisher" "$TEST_DIR/ed.err"
+    ed_try 15681 edbot "KOSHA-EDS-V1:32769:1700000000000004:$(head -c 150 /dev/urandom | base64 | tr -d '\n')" | grep -q "FATAL:  access denied"
+    ! grep -q "did not reach a successful finisher" "$TEST_DIR/ed.err"
+    ed_try 15682 hbot "$(ed_tok hbot.pem hbot 1700000000000005)" | grep -q "hbot"
+    run_sec_pg "$ED_DIR" 15683 "$TEST_DIR/ed.log" "$TEST_DIR/ed.err"
+    ./scripts/kosha-psql --key edbot.pem --data "$ED_DIR" -h 127.0.0.1 -p 15683 -U edbot -d kosha -c "SELECT current_user;" 2>&1 | grep -q "edbot"
+    wait "$SEC_PID" || true
+    # rotation: a new key pair revokes the old .pem
+    cp "$ED_DIR/edbot.pem" "$ED_DIR/edbot_old.pem"
+    ecli keygen-ed edbot "$(rand_secret)" 2 1 | grep -q "कुञ्जीनिर्माणम् | 32770"
+    ed_try 15684 edbot "$(ed_tok edbot_old.pem edbot 1900000000000006)" | grep -q "FATAL:  access denied"
+    ed_try 15685 edbot "$(ed_tok edbot.pem edbot 1900000000000007)" | grep -q "edbot"
+    ecli audit-verify | grep -q "लेखपरीक्षा | 1 "
+    echo "✓ Test 28: Ed25519 keys (36 RFC 8032 / SHA-512 checks, public key only in the catalog, single-use signed tokens, rotation) verified!"
+
+    # Test 29: scripts/kosha-front (TLS, queueing of simultaneous clients, signed client addresses)
+    FR_TLS="$TEST_DIR/front_tls"
+    ./scripts/kosha-front --make-cert "$FR_TLS" >/dev/null
+    [ -s "$FR_TLS/kosha-front.crt" ] && [ -s "$FR_TLS/kosha-front.key" ]
+    ecli auth-proxy-init "$(rand_secret)" >/dev/null
+    run_sec_pg "$ED_DIR" 15686 "$TEST_DIR/ed.log" "$TEST_DIR/ed.err"
+    PGPASSWORD='Ed-Root-1' "$PG_BIN/psql" "host=127.0.0.1 port=15686 user=root dbname=kosha sslmode=disable" \
+        -c "CREATE RINGFENCE RULE 10 root 127.0.0.1/32 SCRAM;" -c "CREATE RINGFENCE RULE 99 all 0.0.0.0/0 DENY;" >/dev/null 2>&1
+    wait "$SEC_PID" || true
+    front_up() {   # <server port> <front port> [extra kosha-serve args]; leaves FR_PID
+        local sport="$1" fport="$2"; shift 2
+        ./scripts/kosha-serve --data "$ED_DIR" --port "$sport" --front "127.0.0.1:$fport" --tls-cert "$FR_TLS/kosha-front.crt" --tls-key "$FR_TLS/kosha-front.key" "$@" > "$TEST_DIR/front.out" 2> "$TEST_DIR/front.err" &
+        FR_PID=$!
+        for _ in $(seq 1 200); do grep -q "kosha-front: listening" "$TEST_DIR/front.err" 2>/dev/null && grep -q "socket: listening" "$TEST_DIR/front.err" 2>/dev/null && break; sleep 0.05; done
+        sleep 0.15
+    }
+    front_down() { kill "$FR_PID" 2>/dev/null || true; wait "$FR_PID" 2>/dev/null || true; sleep 0.2; }
+    fq() {   # <front port> <extra conninfo> <sql>
+        PGPASSWORD='Ed-Root-1' PGCONNECT_TIMEOUT=60 "$PG_BIN/psql" "host=127.0.0.1 port=$1 user=root dbname=kosha $2" -Atc "$3" 2>&1 || true
+    }
+    front_up 15687 15688 --sign-address
+    # TLS three ways: SSLRequest upgrade, certificate verification, and PostgreSQL 17 direct TLS; SCRAM
+    # runs inside it (the client then sends the "y,," channel-binding header, which the server accepts)
+    [ "$(fq 15688 "sslmode=require" "SELECT 41;")" = "41" ]
+    [ "$(fq 15688 "sslmode=verify-full sslrootcert=$FR_TLS/kosha-front.crt" "SELECT 42;")" = "42" ]
+    [ "$(fq 15688 "sslmode=require sslnegotiation=direct" "SELECT 43;")" = "43" ]
+    # the ringfence saw 127.0.0.1 signed by the front end; an address claimed by the client itself is dropped
+    [ "$(fq 15688 "sslmode=require options='-c client_ip=10.9.9.9'" "SELECT 44;")" = "44" ]
+    # six clients at the same moment: all are served, one session at a time
+    FR_PIDS=""
+    for i in 1 2 3 4 5 6; do ( fq 15688 "sslmode=require" "SELECT $((50 + i));" > "$TEST_DIR/front.c$i" ) & FR_PIDS="$FR_PIDS $!"; done
+    wait $FR_PIDS
+    for i in 1 2 3 4 5 6; do [ "$(cat "$TEST_DIR/front.c$i")" = "$((50 + i))" ]; done
+    front_down
+    ! pgrep -f "listen 127.0.0.1:15687" >/dev/null
+    # --require-tls: a plain-text client is turned away by the front end
+    front_up 15689 15690 --require-tls
+    fq 15690 "sslmode=disable" "SELECT 45;" | grep -q "accepts TLS connections only"
+    [ "$(fq 15690 "sslmode=require" "SELECT 46;")" = "46" ]
+    front_down
+    # a public listener without address signing is refused: every remote client would look like 127.0.0.1
+    FR_ERR=$(./scripts/kosha-front --listen 0.0.0.0:15691 2>&1 || true)
+    echo "$FR_ERR" | grep -q "needs --sign-address"
+    echo "✓ Test 29: kosha-front (TLS upgrade, verify-full & direct TLS, SCRAM over TLS, 6 queued clients, signed client address, TLS-only mode) verified!"
 
     # Release labels: everything that names the current release agrees with the file VERSION
     KOSHA_VERSION="$(cat VERSION)"
@@ -871,5 +1017,127 @@ EXTEOF
     ! grep -n "KoshaDB) v[0-9]" Makefile scripts/* tests/*.sh
 fi
 
+# 30. Row pool beyond 4,096 rows: 64 pages x 512 slots, overflow pages 8..63, manifest format 2
+BIG_DIR="$TEST_DIR/pool_big"
+EDGE_DIR="$TEST_DIR/pool_edge"
+SMALL_DIR="$TEST_DIR/pool_small"
+mkdir -p "$BIG_DIR" "$EDGE_DIR" "$SMALL_DIR"
+# pool_has <dir> <pattern> <command...>: run one CLI command, keep its output in a file, look for the pattern
+pool_has() {
+    local dir="$1" pat="$2"; shift 2
+    YANTRA_STEPS=4000000000 YANTRA_FILES="$dir" sassembly-run build/kosha_t1.elf "$@" > "$TEST_DIR/pool.cli" 2>&1 || true
+    grep -q "$pat" "$TEST_DIR/pool.cli"
+}
+pool_keys() { pool_has "$1" "वृक्षकुञ्ज्यः" status; sed -n 's/.*वृक्षकुञ्ज्यः \([0-9]*\) .*/\1/p' "$TEST_DIR/pool.cli"; }
+# 6,000 rows in one bulk transaction: 8 full home pages + overflow pages 8, 9, 10 (full) and 11 (368 rows)
+pool_has "$BIG_DIR" "निवेशाः 6000 | अन्वेषणानि 20000 | योगफलम् 1091630000 | लिखितपृष्ठानि 12" bench-ops 6000
+[ -f "$BIG_DIR/कोषपृष्ठम्८" ] && [ -f "$BIG_DIR/कोषपृष्ठम्११" ] && [ ! -e "$BIG_DIR/कोषपृष्ठम्१२" ]
+[ "$(wc -c < "$BIG_DIR/कोषपृष्ठम्११" | tr -d ' ')" -eq 14760 ]
+[ "$(xxd -p -l 4 "$BIG_DIR/कोषसूची")" = "49534f4b" ]
+# a fresh process re-reads everything through manifest format 2
+pool_has "$BIG_DIR" "वृक्षकुञ्ज्यः 6000 " status
+pool_has "$BIG_DIR" "पङ्क्तिगणः 6000 | योगफलम् 330045000" select 0
+pool_has "$BIG_DIR" "वृक्षप्राप्तम् 4100 | पृष्ठम् 8 | मानम् 71500 " find 4100
+pool_has "$BIG_DIR" "वृक्षप्राप्तम् 5999 | पृष्ठम् 11 | मानम् 99985 " find 5999
+pool_has "$BIG_DIR" "परासगणः 11 | योगफलम् 1099175" range 5990 6005
+# a later single-row transaction lands in the open overflow page and survives a restart
+pool_has "$BIG_DIR" "निवेशःसफलः 9001" insert 9001 4242 3
+pool_has "$BIG_DIR" "वृक्षप्राप्तम् 9001 | पृष्ठम् 11 | मानम् 4242 " find 9001
+pool_has "$BIG_DIR" "वृक्षकुञ्ज्यः 6001 " status
+if [ -n "$PG_BIN" ]; then
+    pool_psql() {  # pool_psql <dir> <port> <statement>...
+        local dir="$1" port="$2"; shift 2
+        local args=() s
+        for s in "$@"; do args+=(-c "$s"); done
+        YANTRA_STEPS=4000000000 yantra-run --files "$dir" --record-events "$TEST_DIR/pool.log" --listen "127.0.0.1:$port" build/kosha_pg.elf > "$TEST_DIR/pool.out" 2> "$TEST_DIR/pool.err" &
+        local pid=$!
+        for _ in $(seq 1 100); do
+            if grep -q "socket: listening" "$TEST_DIR/pool.err" 2>/dev/null; then break; fi
+            sleep 0.05
+        done
+        "$PG_BIN/psql" "host=127.0.0.1 port=$port user=paramtatv dbname=kosha sslmode=disable" -At "${args[@]}" 2>&1 || true
+        wait "$pid" || true
+    }
+    # the pgwire server loads all 12 pages, reads and changes rows that live in overflow pages
+    POOL_PG=$(pool_psql "$BIG_DIR" 15650 "SELECT COUNT(*) FROM t;" "SELECT * FROM t WHERE id = 5999;" \
+        "INSERT INTO t VALUES (7001, 777, 3);" "UPDATE t SET val1 = 123456 WHERE id = 5999;" "DELETE FROM t WHERE id = 5000;" \
+        "SELECT * FROM t WHERE id = 5999;" "SELECT COUNT(*) FROM t;")
+    echo "$POOL_PG" | grep -qx "6001|330049242"
+    echo "$POOL_PG" | grep -qx "5999|99985|5"
+    echo "$POOL_PG" | grep -qx "5999|123456|5"
+    echo "$POOL_PG" | grep -qx "6001|329988490"
+    POOL_PG2=$(pool_psql "$BIG_DIR" 15651 "SELECT COUNT(*) FROM t;" "SELECT * FROM t WHERE id = 7001;" "SELECT * FROM t WHERE id = 5000;")
+    echo "$POOL_PG2" | grep -qx "6001|329988490"
+    echo "$POOL_PG2" | grep -qx "7001|777|3"
+    ! echo "$POOL_PG2" | grep -q "^5000|"
+    # the CLI engine reads what the server wrote: same rows, the new one in an overflow page
+    [ "$(xxd -p -l 4 "$BIG_DIR/कोषसूची")" = "49534f4b" ]
+    pool_has "$BIG_DIR" "पङ्क्तिगणः 6001 | योगफलम् 329988490" select 0
+    pool_has "$BIG_DIR" "वृक्षप्राप्तम् 7001 | पृष्ठम् 11 | मानम् 777 " find 7001
+    # exactly 4,096 rows fill the eight home pages (old manifest format); one INSERT over psql opens page 8
+    pool_has "$EDGE_DIR" "निवेशाः 4096 | अन्वेषणानि 20000 | योगफलम् 811922000 | लिखितपृष्ठानि 8" bench-ops 4096
+    [ "$(xxd -p -l 4 "$EDGE_DIR/कोषसूची")" = "48534f4b" ] && [ ! -e "$EDGE_DIR/कोषपृष्ठम्८" ]
+    POOL_EDGE=$(pool_psql "$EDGE_DIR" 15652 "SELECT COUNT(*) FROM t;" "INSERT INTO t VALUES (5001, 11, 2);" "SELECT COUNT(*) FROM t;")
+    echo "$POOL_EDGE" | grep -qx "4096|166819840"
+    echo "$POOL_EDGE" | grep -qx "4097|166819851"
+    [ "$(xxd -p -l 4 "$EDGE_DIR/कोषसूची")" = "49534f4b" ] && [ "$(wc -c < "$EDGE_DIR/कोषपृष्ठम्८" | tr -d ' ')" -eq 80 ]
+    POOL_EDGE2=$(pool_psql "$EDGE_DIR" 15653 "SELECT COUNT(*) FROM t;" "SELECT * FROM t WHERE id = 5001;")
+    echo "$POOL_EDGE2" | grep -qx "5001|11|2"
+    pool_has "$EDGE_DIR" "वृक्षप्राप्तम् 5001 | पृष्ठम् 8 | मानम् 11 " find 5001
+    pool_has "$EDGE_DIR" "वृक्षकुञ्ज्यः 4097 " status
+    # at the limit (64 x 512 = 32,768 rows) an INSERT is refused with an error, not dropped; a freed slot is reused
+    FULL_DIR="$TEST_DIR/pool_full"
+    mkdir -p "$FULL_DIR"
+    pool_has "$FULL_DIR" "निवेशाः 32768 | अन्वेषणानि 20000 | योगफलम् 4887667280 | लिखितपृष्ठानि 64" bench-ops 32768
+    [ -f "$FULL_DIR/कोषपृष्ठम्६३" ]
+    pool_has "$FULL_DIR" "कोषःपूर्णः 40001" insert 40001 1 1
+    POOL_FULL=$(pool_psql "$FULL_DIR" 15654 "SELECT COUNT(*) FROM t;" "INSERT INTO t VALUES (50000, 1, 1);" "SELECT COUNT(*) FROM t;" \
+        "DELETE FROM t WHERE id = 7;" "INSERT INTO t VALUES (50000, 1, 1);" "SELECT COUNT(*) FROM t;")
+    echo "$POOL_FULL" | grep -q "ERROR:  row pool full"
+    [ "$(echo "$POOL_FULL" | grep -cx "32768|8380989440")" -eq 2 ]
+    echo "$POOL_FULL" | grep -qx "32768|8380979336"
+    pool_has "$FULL_DIR" "वृक्षकुञ्ज्यः 32768 " status
+fi
+# ARIES recovery with overflow pages present: one committed insert is redone, one open transaction undone
+BIG_BEFORE=$(pool_keys "$BIG_DIR")
+pool_has "$BIG_DIR" "दुर्घटनाप्रयोगः" crash-sim
+pool_has "$BIG_DIR" "पुनर्प्राप्तिः | पुनःकृतम् 1 | प्रत्यावर्तितम् 1 " recover
+[ "$(pool_keys "$BIG_DIR")" -eq $((BIG_BEFORE + 1)) ]
+pool_has "$BIG_DIR" "वृक्षप्राप्तम् 4100 | पृष्ठम् 8 | मानम् 71500 " find 4100
+[ "$(xxd -p -l 4 "$BIG_DIR/कोषसूची")" = "49534f4b" ]
+# a small database still writes the old manifest format and no overflow page file
+pool_has "$SMALL_DIR" "निवेशाः 100 " bench-ops 100
+[ "$(xxd -p -l 4 "$SMALL_DIR/कोषसूची")" = "48534f4b" ] && [ ! -e "$SMALL_DIR/कोषपृष्ठम्८" ]
+# more than 127 write commands on one database: every row stays visible (the transaction-status table and
+# the manifest buffer grow on demand; before v0.9.5 rows written by transaction 128 and later were lost)
+TXN_DIR="$TEST_DIR/pool_txn"
+mkdir -p "$TXN_DIR"
+YANTRA_STEPS=20000000 YANTRA_FILES="$TXN_DIR" sassembly-run build/kosha_t1.elf >/dev/null 2>&1
+TXN_BASE=$(pool_keys "$TXN_DIR")
+for i in $(seq 1 200); do YANTRA_STEPS=20000000 YANTRA_FILES="$TXN_DIR" sassembly-run build/kosha_t1.elf insert $((7000 + i)) "$i" 1 >/dev/null 2>&1; done
+[ "$(pool_keys "$TXN_DIR")" -eq $((TXN_BASE + 200)) ]
+pool_has "$TXN_DIR" "पङ्क्तिगणः $((TXN_BASE + 200)) " select 0
+[ "$(wc -c < "$TXN_DIR/कोषसूची" | tr -d ' ')" -gt 1280 ]
+if [ -n "$PG_BIN" ]; then
+    YANTRA_STEPS=4000000000 yantra-run --files "$TXN_DIR" --record-events "$TEST_DIR/pool.log" --listen "127.0.0.1:15655" build/kosha_pg.elf > /dev/null 2> "$TEST_DIR/pool.err" &
+    TXN_PID=$!
+    for _ in $(seq 1 80); do grep -q "socket: listening" "$TEST_DIR/pool.err" 2>/dev/null && break; sleep 0.02; done
+    sleep 0.12
+    TXN_OUT=$("$PG_BIN/psql" "host=127.0.0.1 port=15655 user=x dbname=kosha sslmode=disable" -Atc "SELECT COUNT(*) FROM t;" -c "INSERT INTO t VALUES (7999, 5, 1);" -c "SELECT COUNT(*) FROM t;" 2>&1 || true)
+    wait "$TXN_PID" || true
+    echo "$TXN_OUT" | grep -q "^$((TXN_BASE + 200))|"
+    echo "$TXN_OUT" | grep -q "^$((TXN_BASE + 201))|"
+    [ "$(pool_keys "$TXN_DIR")" -eq $((TXN_BASE + 201)) ]
+fi
+echo "✓ Test 30: 64-page row pool (6,000+ rows, overflow pages 8..63, manifest format 2, pgwire read/write, ARIES, full-pool error, old-format small DB & 200+ write transactions) verified!"
+. tests/groups/sessions.sh
+. tests/groups/hardening.sh
+. tests/groups/tde.sh
+. tests/groups/limits.sh
+. tests/groups/tls.sh
+
+. tests/groups/tables.sh
+. tests/groups/strict.sh
+
 echo ""
-echo "ALL 29 KOSHADB v$(cat VERSION) SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"
+echo "ALL 40 KOSHADB v$(cat VERSION) SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"

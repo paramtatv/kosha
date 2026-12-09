@@ -3,6 +3,7 @@ set -euo pipefail
 
 # कोषDB (KoshaDB) Passwordless .pem Access Helper (release: see the file VERSION) for Official psql 17.12
 # Usage: ./scripts/kosha-psql --key <user.pem> [--data <dir>] -U <user> [psql args...]
+# <user.pem> is a file name inside the data directory (the engine reads nothing outside it).
 
 KEY_FILE=""
 DATA_DIR="${YANTRA_FILES:-data}"
@@ -48,7 +49,13 @@ if [[ -n "$KEY_FILE" ]]; then
     if [[ ! "$NONCE" =~ ^[0-9]{16,18}$ ]]; then
         NONCE="$(date +%s)000000"
     fi
-    TOK="$(YANTRA_STEPS=50000000 YANTRA_FILES="$DATA_DIR" sassembly-run "$SCRIPT_DIR/build/kosha_t1.elf" auth-token "$KEY_FILE" "$USER_NAME" "$NONCE" | awk '/^KOSHA-PEM-V1:/{print; exit}')"
+    # KOSHA-PEM-V1 = shared HMAC key, KOSHA-EDS-V1 = Ed25519 signature (keygen-ed). A master key kept outside
+    # the data directory is handed over the same way the launcher does it (KOSHA_KEY_FILE).
+    KEY_ENV=()
+    if [[ -n "${KOSHA_KEY_FILE:-}" ]]; then
+        KEY_ENV=(YANTRA_INPUT="$KOSHA_KEY_FILE" YANTRA_INPUT_NAME=kosha_master.pem)
+    fi
+    TOK="$(env YANTRA_STEPS=400000000 YANTRA_FILES="$DATA_DIR" ${KEY_ENV[@]+"${KEY_ENV[@]}"} sassembly-run "$SCRIPT_DIR/build/kosha_t1.elf" auth-token "$KEY_FILE" "$USER_NAME" "$NONCE" 2>/dev/null | awk '/^KOSHA-(PEM|EDS)-V1:/{print; exit}')"
     if [[ -z "$TOK" ]]; then
         echo "Error: failed to sign passwordless token from $KEY_FILE" >&2
         exit 1

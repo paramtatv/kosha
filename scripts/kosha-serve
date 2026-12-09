@@ -6,16 +6,40 @@ set -euo pipefail
 #
 #   1. .entropy        created once from /dev/urandom if the data directory has none (password salts, key seeds)
 #   2. .clock          epoch seconds, rewritten every second while the server runs (lock expiry, proxy freshness)
-#   3. master key      --key-file PATH keeps kosha_master.pem OUTSIDE the data directory: it is copied in for
-#                      the run and removed afterwards, so it is not stored beside the data at rest
-#   4. audit anchor    --anchor FILE (also outside the data directory): before the server starts the audit log
-#                      is checked against the last head recorded there; after each session the new head is
+#   3. master key      --key-file PATH keeps kosha_master.pem OUTSIDE the data directory. The key is handed to
+#                      the machine through its input window (YANTRA_INPUT) and is never written into the data
+#                      directory, not even while the server runs.
+#   4. audit anchor    --anchor FILE (outside the data directory): before the server starts the audit log is
+#                      checked against the last head recorded there; after each session the new head is
 #                      appended. A log that was rewritten or rolled back between runs stops the launcher.
+#                      --anchor-cmd CMD also pipes each new head line to CMD (e.g. `ssh loghost 'cat >> kosha.heads'`
+#                      or `logger -t kosha-audit`), so a copy can live on another machine.
+#                      --anchor-check-cmd CMD reads the recorded heads back from that other place (CMD prints
+#                      them, e.g. `ssh loghost cat kosha.heads`) and the check at start uses THAT copy; if CMD
+#                      fails or prints no head the launcher does not start (--force overrides).
+#   5. start policy    --strict records, in the data directory, that the SERVER must refuse logins when the
+#                      host clock is missing and refuse password logins of roles below 4096 iterations. The
+#                      server enforces this itself, however it is started (undo: kosha auth-policy 0 0).
+#                      The launcher also hands the strict policy to every process it starts directly (through
+#                      the name of the machine's input window), so deleting the policy file from the data
+#                      directory does not weaken a server started with --strict.
+#   6. front end       --front HOST:PORT starts scripts/kosha-front: TLS (--tls-cert/--tls-key, --require-tls),
+#                      queueing of simultaneous clients, and signed client addresses (--sign-address).
+#   8. TLS             --tls-cert FILE --tls-key FILE without --front: the server process itself answers an
+#                      SSLRequest and speaks TLS 1.3 (TLS_CHACHA20_POLY1305_SHA256, x25519, Ed25519
+#                      certificate only). With --front the front end terminates TLS instead (any key type).
+#   7. several sessions --sessions N (with --front): N clients are connected at once, each served by its own
+#                      server process on this data directory; statements and transactions take turns (see
+#                      scripts/kosha-front). The audit head is anchored every few seconds between turns.
 #
-# Usage: scripts/kosha-serve [--data DIR] [--port N] [--key-file PATH] [--anchor FILE] [--steps N] [--loop] [--force]
-#   --loop   serve one client after another (the server process handles one session, then exits)
+# Usage: scripts/kosha-serve [--data DIR] [--port N] [--key-file PATH] [--anchor FILE] [--anchor-cmd CMD]
+#                            [--anchor-check-cmd CMD]
+#                            [--strict] [--steps N] [--loop] [--force]
+#                            [--front HOST:PORT [--tls-cert FILE --tls-key FILE] [--require-tls] [--sign-address]
+#                             [--sessions N]]
+#   --loop   serve one client after another (the server process handles one session, then exits); implied by --front
 #   --force  start even though the audit log does not match the anchor (the mismatch is still reported)
-# Environment defaults: KOSHA_DATA, PGPORT, KOSHA_KEY_FILE, KOSHA_AUDIT_ANCHOR, PG_STEPS, KOSHA_LOOP=1
+# Environment defaults: KOSHA_DATA, PGPORT, KOSHA_KEY_FILE, KOSHA_AUDIT_ANCHOR, KOSHA_AUDIT_ANCHOR_CMD, PG_STEPS, KOSHA_LOOP=1
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="$(cat "$ROOT/VERSION" 2>/dev/null || echo unknown)"
@@ -23,79 +47,163 @@ DATA="${KOSHA_DATA:-$ROOT/data}"
 PORT="${PGPORT:-5432}"
 KEY_FILE="${KOSHA_KEY_FILE:-}"
 ANCHOR="${KOSHA_AUDIT_ANCHOR:-}"
+ANCHOR_CMD="${KOSHA_AUDIT_ANCHOR_CMD:-}"
+ANCHOR_CHECK_CMD="${KOSHA_AUDIT_ANCHOR_CHECK_CMD:-}"
 STEPS="${PG_STEPS:-4000000000}"
 LOOP="${KOSHA_LOOP:-0}"
 FORCE=0
+STRICT=0
+FRONT=""
+TLS_CERT=""
+TLS_KEY=""
+REQUIRE_TLS=0
+SIGN_ADDRESS=0
+SESSIONS=0
+ANCHOR_ONLY=0
+ANCHOR_STATE=""
 PG_ELF="${KOSHA_PG_ELF:-$ROOT/build/kosha_pg.elf}"
 T1_ELF="${KOSHA_T1_ELF:-$ROOT/build/kosha_t1.elf}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --data)     DATA="$2"; shift 2 ;;
-        --port)     PORT="$2"; shift 2 ;;
-        --key-file) KEY_FILE="$2"; shift 2 ;;
-        --anchor)   ANCHOR="$2"; shift 2 ;;
-        --steps)    STEPS="$2"; shift 2 ;;
-        --loop)     LOOP=1; shift ;;
-        --force)    FORCE=1; shift ;;
-        -h|--help)  sed -n '4,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --data)         DATA="$2"; shift 2 ;;
+        --port)         PORT="$2"; shift 2 ;;
+        --key-file)     KEY_FILE="$2"; shift 2 ;;
+        --anchor)       ANCHOR="$2"; shift 2 ;;
+        --anchor-cmd)   ANCHOR_CMD="$2"; shift 2 ;;
+        --anchor-check-cmd) ANCHOR_CHECK_CMD="$2"; shift 2 ;;
+        --steps)        STEPS="$2"; shift 2 ;;
+        --front)        FRONT="$2"; LOOP=1; shift 2 ;;
+        --tls-cert)     TLS_CERT="$2"; shift 2 ;;
+        --tls-key)      TLS_KEY="$2"; shift 2 ;;
+        --require-tls)  REQUIRE_TLS=1; shift ;;
+        --sign-address) SIGN_ADDRESS=1; shift ;;
+        --sessions)     SESSIONS="$2"; shift 2 ;;
+        --anchor-only)  ANCHOR_ONLY=1; shift ;;
+        --anchor-state) ANCHOR_STATE="$2"; shift 2 ;;
+        --strict)       STRICT=1; shift ;;
+        --loop)         LOOP=1; shift ;;
+        --force)        FORCE=1; shift ;;
+        -h|--help)      sed -n '4,43p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "kosha-serve: unknown argument: $1" >&2; exit 2 ;;
     esac
 done
 
 [[ -f "$PG_ELF" && -f "$T1_ELF" ]] || { echo "kosha-serve: build/kosha_pg.elf or build/kosha_t1.elf is missing (run: make build)" >&2; exit 2; }
+if [[ -z "$FRONT" && ( "$REQUIRE_TLS" -eq 1 || "$SIGN_ADDRESS" -eq 1 ) ]]; then
+    echo "kosha-serve: --require-tls and --sign-address need --front HOST:PORT" >&2; exit 2
+fi
+if [[ ( -n "$TLS_CERT" && -z "$TLS_KEY" ) || ( -z "$TLS_CERT" && -n "$TLS_KEY" ) ]]; then
+    echo "kosha-serve: --tls-cert and --tls-key go together" >&2; exit 2
+fi
+ENGINE_TLS=0
+[[ -z "$FRONT" && -n "$TLS_CERT" ]] && ENGINE_TLS=1
+[[ "$SESSIONS" =~ ^[0-9]+$ ]] || { echo "kosha-serve: --sessions takes a number" >&2; exit 2; }
+if [[ "$SESSIONS" -gt 0 && -z "$FRONT" ]]; then
+    echo "kosha-serve: --sessions needs --front HOST:PORT (the front end starts the server processes)" >&2; exit 2
+fi
 mkdir -p "$DATA"
 DATA="$(cd "$DATA" && pwd)"
 MASTER="$DATA/kosha_master.pem"
 MARKER="$DATA/.external_key"
-STAGED=0
 CLOCK_PID=""
+FRONT_PID=""
+SERVER_PID=""
 
 cleanup() {
+    [[ "$ANCHOR_ONLY" -eq 1 ]] && return 0
+    [[ -n "$SERVER_PID" ]] && kill "$SERVER_PID" 2>/dev/null || true
+    [[ -n "$FRONT_PID" ]] && kill "$FRONT_PID" 2>/dev/null || true
     [[ -n "$CLOCK_PID" ]] && kill "$CLOCK_PID" 2>/dev/null || true
-    rm -f "$DATA/.clock" "$DATA/.clock.tmp"
-    if [[ "$STAGED" -eq 1 ]]; then rm -f "$MASTER"; fi
+    rm -f "$DATA/.clock" "$DATA/.clock.tmp" "$DATA/.turn" "$DATA/.turn.tmp"
+    [[ "${ENGINE_TLS:-0}" -eq 1 ]] && rm -f "$DATA/.tls_key" "$DATA/.tls_cert" "$DATA/.tls_key.der"
+    [[ -n "$STATE_DIR" ]] && rm -f "$STATE_DIR/head" "$STATE_DIR/strict" && rmdir "$STATE_DIR" 2>/dev/null || true
 }
+STATE_DIR=""
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-cli() { YANTRA_STEPS=1000000000 YANTRA_FILES="$DATA" sassembly-run "$T1_ELF" "$@" 2>/dev/null; }
-
-# 1. entropy pool
-if [[ ! -s "$DATA/.entropy" ]]; then
-    ( umask 077; head -c 64 /dev/urandom > "$DATA/.entropy" )
-    echo "kosha-serve: created $DATA/.entropy from /dev/urandom"
-fi
-
-# 3. master key kept outside the data directory
+# 3. master key kept outside the data directory: handed over through the machine's input window
+KEY_ENV=()
 if [[ -n "$KEY_FILE" ]]; then
     [[ -r "$KEY_FILE" ]] || { echo "kosha-serve: key file not readable: $KEY_FILE" >&2; exit 2; }
-    case "$(cd "$(dirname "$KEY_FILE")" && pwd)/" in
+    KEY_FILE="$(cd "$(dirname "$KEY_FILE")" && pwd)/$(basename "$KEY_FILE")"
+    case "$KEY_FILE" in
         "$DATA/"*) echo "kosha-serve: --key-file must be outside the data directory" >&2; exit 2 ;;
     esac
     if [[ -f "$MASTER" ]]; then
         if cmp -s "$KEY_FILE" "$MASTER"; then
-            # left behind by an interrupted run, or still kept in place: take it over and remove it on exit
-            STAGED=1
+            # a copy left in the data directory (an earlier release staged it there for each run)
+            rm -f "$MASTER"
+            echo "kosha-serve: removed the copy of the master key that was lying in the data directory"
         else
-            echo "kosha-serve: $MASTER exists and differs from --key-file; refusing to overwrite it" >&2; exit 2
+            echo "kosha-serve: $MASTER exists and differs from --key-file; refusing to start" >&2; exit 2
         fi
-    else
-        ( umask 077; cp "$KEY_FILE" "$MASTER" )
-        STAGED=1
     fi
     : > "$MARKER"
+    KEY_ENV=(YANTRA_INPUT="$KEY_FILE" YANTRA_INPUT_NAME=kosha_master.pem)
+    if [[ "$STRICT" -eq 1 ]]; then
+        KEY_ENV=(YANTRA_INPUT="$KEY_FILE" YANTRA_INPUT_NAME=kosha_master.pem+strict)
+        export KOSHA_INPUT_NAME=kosha_master.pem+strict
+    fi
 elif [[ -f "$MARKER" && ! -f "$MASTER" ]]; then
     echo "kosha-serve: this data directory uses a master key kept elsewhere; pass --key-file (or KOSHA_KEY_FILE)" >&2
     exit 2
 fi
 
+if [[ "$STRICT" -eq 1 && -z "$KEY_FILE" && "$ANCHOR_ONLY" -eq 0 ]]; then
+    # no key to hand over: a short input (too short to be taken for a key) carries the policy name
+    STATE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kosha_serve.XXXXXX")"
+    printf 'strict\n' > "$STATE_DIR/strict"
+    KEY_ENV=(YANTRA_INPUT="$STATE_DIR/strict" YANTRA_INPUT_NAME=policy+strict)
+    export KOSHA_INPUT_FILE="$STATE_DIR/strict" KOSHA_INPUT_NAME=policy+strict
+fi
+
+cli() { env YANTRA_STEPS=1000000000 YANTRA_FILES="$DATA" ${KEY_ENV[@]+"${KEY_ENV[@]}"} sassembly-run "$T1_ELF" "$@" 2>/dev/null; }
+
+# 1. entropy pool
+if [[ "$ANCHOR_ONLY" -eq 0 && ! -s "$DATA/.entropy" ]]; then
+    ( umask 077; head -c 64 /dev/urandom > "$DATA/.entropy" )
+    echo "kosha-serve: created $DATA/.entropy from /dev/urandom"
+fi
+
+# 5. start policy and weak password verifiers
+if [[ "$STRICT" -eq 1 && "$ANCHOR_ONLY" -eq 0 ]]; then
+    POLICY="$(cli auth-policy 1 1 | grep 'नीतिः' | tail -1 || true)"
+    [[ "$POLICY" == "नीतिः | 1 | 1" ]] || { echo "kosha-serve: could not record the strict start policy: [$POLICY]" >&2; exit 2; }
+    echo "kosha-serve: strict start policy recorded (server refuses logins without the host clock and weak password verifiers)"
+fi
+WEAK=""
+[[ "$ANCHOR_ONLY" -eq 1 ]] || WEAK="$(cli auth-weak | awk -F' [|] ' '/दुर्बलकूटाः/{print $2}' | tail -1 || true)"
+if [[ "$WEAK" =~ ^[0-9]+$ && "$WEAK" -gt 0 ]]; then
+    echo "kosha-serve: WARNING: $WEAK role(s) still have a password verifier below 4096 iterations (list: kosha auth-weak; fix: ALTER ROLE <name> PASSWORD '<new>')" >&2
+fi
+
 # 4. audit anchor: compare the log with the last recorded head
 anchor_check() {
-    [[ -n "$ANCHOR" && -s "$ANCHOR" ]] || return 0
-    local last entries hex out verdict
-    last="$(grep -E '^[^ ]+ [0-9]+ [0-9a-f]{64}$' "$ANCHOR" | tail -1 || true)"
-    [[ -n "$last" ]] || return 0
+    local last entries hex out verdict where
+    if [[ -n "$ANCHOR_CHECK_CMD" ]]; then
+        # the copy kept elsewhere is the reference: someone who can write this host cannot rewrite it
+        where="the copy read by --anchor-check-cmd"
+        if ! out="$(sh -c "$ANCHOR_CHECK_CMD" 2>/dev/null)"; then
+            echo "kosha-serve: ALERT: --anchor-check-cmd failed; the audit log cannot be compared with the off-host heads" >&2
+            if [[ "$FORCE" -ne 1 ]]; then echo "kosha-serve: not starting (use --force to start anyway)" >&2; exit 3; fi
+            return 0
+        fi
+        last="$(printf '%s\n' "$out" | grep -E '^[^ ]+ [0-9]+ [0-9a-f]{64}$' | tail -1 || true)"
+        if [[ -z "$last" ]]; then
+            if [[ "$(cli audit-head | grep -E '^[0-9]+ [0-9a-f]{64}$' | tail -1 | cut -d' ' -f1)" =~ ^[1-9] ]]; then
+                echo "kosha-serve: ALERT: the audit log has entries but --anchor-check-cmd returned no recorded head" >&2
+                if [[ "$FORCE" -ne 1 ]]; then echo "kosha-serve: not starting (use --force to start anyway)" >&2; exit 3; fi
+            fi
+            return 0
+        fi
+    else
+        [[ -n "$ANCHOR" && -s "$ANCHOR" ]] || return 0
+        where="$ANCHOR"
+        last="$(grep -E '^[^ ]+ [0-9]+ [0-9a-f]{64}$' "$ANCHOR" | tail -1 || true)"
+        [[ -n "$last" ]] || return 0
+    fi
     entries="$(echo "$last" | awk '{print $2}')"
     hex="$(echo "$last" | awk '{print $3}')"
     out="$(cli audit-verify "$entries" "$hex" | grep 'लेखपरीक्षा' | tail -1 || true)"
@@ -103,22 +211,39 @@ anchor_check() {
     case "$verdict" in
         1) echo "kosha-serve: audit log matches the anchored head ($entries entries)" ;;
         2) echo "kosha-serve: WARNING: more than 64 audit entries were written since the last anchored head; the log is intact but cannot be compared with it" >&2 ;;
-        *) echo "kosha-serve: ALERT: the audit log does NOT match the head anchored in $ANCHOR (entries=$entries): [$out]" >&2
+        *) echo "kosha-serve: ALERT: the audit log does NOT match the head anchored in $where (entries=$entries): [$out]" >&2
            if [[ "$FORCE" -ne 1 ]]; then echo "kosha-serve: not starting (use --force to start anyway)" >&2; exit 3; fi ;;
     esac
 }
+LAST_HEAD=""
 anchor_record() {
-    [[ -n "$ANCHOR" ]] || return 0
-    local head
+    [[ -n "$ANCHOR" || -n "$ANCHOR_CMD" ]] || return 0
+    local head line
     head="$(cli audit-head | grep -E '^[0-9]+ [0-9a-f]{64}$' | tail -1 || true)"
     [[ -n "$head" && "${head%% *}" != "0" ]] || return 0
-    mkdir -p "$(dirname "$ANCHOR")"
-    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $head" >> "$ANCHOR"
+    [[ "$head" != "$LAST_HEAD" ]] || return 0
+    LAST_HEAD="$head"
+    line="$(date -u +%Y-%m-%dT%H:%M:%SZ) $head"
+    if [[ -n "$ANCHOR" ]]; then
+        mkdir -p "$(dirname "$ANCHOR")"
+        echo "$line" >> "$ANCHOR"
+    fi
+    if [[ -n "$ANCHOR_CMD" ]]; then
+        echo "$line" | sh -c "$ANCHOR_CMD" || echo "kosha-serve: WARNING: --anchor-cmd failed; this audit head was NOT copied off the host: $line" >&2
+    fi
 }
 if [[ -n "$ANCHOR" ]]; then
     case "$(mkdir -p "$(dirname "$ANCHOR")" && cd "$(dirname "$ANCHOR")" && pwd)/" in
         "$DATA/"*) echo "kosha-serve: --anchor must be outside the data directory" >&2; exit 2 ;;
     esac
+fi
+if [[ "$ANCHOR_ONLY" -eq 1 ]]; then
+    # one anchoring pass, run by the front end between two turns (--sessions); the last recorded head is
+    # remembered in --anchor-state so the same head is not appended twice
+    [[ -n "$ANCHOR_STATE" && -s "$ANCHOR_STATE" ]] && LAST_HEAD="$(cat "$ANCHOR_STATE")"
+    anchor_record
+    [[ -n "$ANCHOR_STATE" && -n "$LAST_HEAD" ]] && printf '%s' "$LAST_HEAD" > "$ANCHOR_STATE"
+    exit 0
 fi
 anchor_check
 
@@ -127,10 +252,65 @@ anchor_check
 CLOCK_PID=$!
 date +%s > "$DATA/.clock"
 
+# 8. TLS inside the server (no front end): the certificate (DER) and the 32-octet Ed25519 seed are placed in
+#    the data directory for the server process to read, and removed again when the launcher stops
+if [[ "$ENGINE_TLS" -eq 1 ]]; then
+    [[ -r "$TLS_CERT" && -r "$TLS_KEY" ]] || { echo "kosha-serve: --tls-cert / --tls-key not readable" >&2; exit 2; }
+    OPENSSL="${KOSHA_OPENSSL:-openssl}"
+    ( umask 077
+      "$OPENSSL" x509 -in "$TLS_CERT" -outform DER -out "$DATA/.tls_cert" 2>/dev/null &&
+      "$OPENSSL" pkey -in "$TLS_KEY" -outform DER -out "$DATA/.tls_key.der" 2>/dev/null ) ||
+        { rm -f "$DATA/.tls_key.der" "$DATA/.tls_cert"; echo "kosha-serve: could not read the certificate or key with $OPENSSL" >&2; exit 2; }
+    if [[ "$(wc -c < "$DATA/.tls_key.der" | tr -d ' ')" != 48 ]] ||
+       ! "$OPENSSL" x509 -in "$TLS_CERT" -noout -text 2>/dev/null | grep -q "Public Key Algorithm: ED25519"; then
+        rm -f "$DATA/.tls_key.der" "$DATA/.tls_cert"
+        echo "kosha-serve: TLS inside the server takes an Ed25519 key and certificate only (use --front for other key types)" >&2; exit 2
+    fi
+    ( umask 077; tail -c 32 "$DATA/.tls_key.der" > "$DATA/.tls_key" ); rm -f "$DATA/.tls_key.der"
+    CERT_OCTETS="$(wc -c < "$DATA/.tls_cert" | tr -d ' ')"
+    [[ "$CERT_OCTETS" -ge 64 && "$CERT_OCTETS" -le 8192 ]] || { echo "kosha-serve: certificate must be 64..8192 octets in DER (is $CERT_OCTETS)" >&2; exit 2; }
+    [[ -s "$DATA/.entropy" || -n "$KEY_FILE" || -f "$MASTER" ]] || { echo "kosha-serve: TLS needs .entropy or a master key" >&2; exit 2; }
+    echo "kosha-serve: TLS 1.3 inside the server (certificate $CERT_OCTETS octets); clients may use sslmode=verify-full"
+fi
+
+# 6. front end (TLS, queueing, signed client addresses)
+if [[ -n "$FRONT" ]]; then
+    FRONT_ARGS=(--listen "$FRONT" --backend "127.0.0.1:$PORT" --data "$DATA" --engine "$T1_ELF")
+    [[ -n "$TLS_CERT" ]] && FRONT_ARGS+=(--tls-cert "$TLS_CERT" --tls-key "$TLS_KEY")
+    [[ "$REQUIRE_TLS" -eq 1 ]] && FRONT_ARGS+=(--require-tls)
+    [[ "$SIGN_ADDRESS" -eq 1 ]] && FRONT_ARGS+=(--sign-address)
+    [[ -n "$KEY_FILE" ]] && FRONT_ARGS+=(--key-file "$KEY_FILE")
+    if [[ "$SESSIONS" -gt 0 ]]; then
+        FRONT_ARGS+=(--sessions "$SESSIONS" --pg-elf "$PG_ELF" --steps "$STEPS")
+        if [[ -n "$ANCHOR" || -n "$ANCHOR_CMD" ]]; then
+            [[ -n "$STATE_DIR" ]] || STATE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kosha_serve.XXXXXX")"
+            HOOK="$(printf '%q ' "$ROOT/scripts/kosha-serve" --anchor-only --anchor-state "$STATE_DIR/head" --data "$DATA")"
+            [[ -n "$KEY_FILE" ]] && HOOK+="$(printf '%q ' --key-file "$KEY_FILE")"
+            [[ -n "$ANCHOR" ]] && HOOK+="$(printf '%q ' --anchor "$ANCHOR")"
+            [[ -n "$ANCHOR_CMD" ]] && HOOK+="$(printf '%q ' --anchor-cmd "$ANCHOR_CMD")"
+            FRONT_ARGS+=(--turn-hook "$HOOK")
+        fi
+    fi
+    "$ROOT/scripts/kosha-front" "${FRONT_ARGS[@]}" &
+    FRONT_PID=$!
+fi
+
+if [[ "$SESSIONS" -gt 0 ]]; then
+    echo "KoshaDB v$VERSION pgwire v3.0: up to $SESSIONS sessions at once through the front end on $FRONT (data: $DATA)..."
+    STATUS=0
+    wait "$FRONT_PID" || STATUS=$?
+    FRONT_PID=""
+    exit "$STATUS"
+fi
+
 echo "KoshaDB v$VERSION pgwire v3.0 listening on 127.0.0.1:$PORT (data: $DATA, log: $DATA/pg.log)..."
 while :; do
     STATUS=0
-    YANTRA_STEPS="$STEPS" yantra-run --files "$DATA" --record-events "$DATA/pg.log" --listen "127.0.0.1:$PORT" "$PG_ELF" || STATUS=$?
+    # In the background and waited for, so that a signal to the launcher stops the server at once
+    env YANTRA_STEPS="$STEPS" ${KEY_ENV[@]+"${KEY_ENV[@]}"} yantra-run --files "$DATA" --record-events "$DATA/pg.log" --listen "127.0.0.1:$PORT" "$PG_ELF" &
+    SERVER_PID=$!
+    wait "$SERVER_PID" || STATUS=$?
+    SERVER_PID=""
     anchor_record
     if [[ "$LOOP" != "1" ]]; then exit "$STATUS"; fi
 done

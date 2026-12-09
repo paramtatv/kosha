@@ -4,6 +4,136 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.6] — Closing the `v0.9.5` Known Limits: Several Sessions at Once, TLS 1.3 Inside the Server, All Data Files Encrypted at Rest, Transaction-Id Reuse, 32,768-Row Dynamic Tables & Errors for Unsupported SQL
+
+### Fixed
+- **`ROLLBACK` gave any session full rights.** `ROLLBACK` reloads the stores, and the reload also reset the session to the built-in level-3 identity. A READER could send `ROLLBACK;` and then `INSERT` or `CREATE ROLE`. Present in every release with roles (`v0.9.0`–`v0.9.5`). The session identity is now set once per connection and survives a reload. **Upgrade if you use roles.**
+- **Writes that named another table changed table `t`.** `DELETE FROM nosuch WHERE id = 101` deleted row 101 of `t`; `UPDATE nosuch …` and `INSERT INTO nosuch …` wrote to `t` as well. Any statement beginning with `I`, `U` or `D` was run as one of the three (`DO 101` deleted row 101). The key was "the first number after `WHERE`", so `DELETE FROM t WHERE id > 102` deleted row 102. A write is now run only if its whole text is a form the server implements (see *Changed*); everything else is an error and changes nothing.
+- **Statements the server does not implement returned rows of table `t`.** `SELECT version()`, `SHOW …`, `VACUUM`, `SELECT * FROM nosuch`, `SELECT nosuchcol FROM t` all listed `t`. `WHERE id > n` was answered as `id = n`, `WHERE val1 = n` as `val1 >= n`, `WHERE name = '…'` and anything after an `AND`/`OR` were ignored, and `ORDER BY id` sorted by `val1`. These now return `ERROR` with SQLSTATE `0A000`, `42P01` or `42703`.
+- **Only the first statement of a query string ran.** `psql -c "BEGIN; INSERT …; COMMIT;"` ran `BEGIN` and dropped the rest without a message, leaving the session inside a transaction. Every statement of a Simple Query string now runs, in order, up to the first error. A `;` inside `'…'` or `$$…$$` does not split.
+- **A statement longer than 512 octets was cut short and run.** It is now refused with `ERROR 54000 "statement too long"`; a query string may be 8,192 octets.
+- **An empty query string listed table `t`.** It now gets `EmptyQueryResponse`.
+- **All prepared statements shared one slot.** A second `Parse` replaced the first whatever its name, so `pgbench -M prepared` executed the wrong statement. Up to 16 named statements are kept per session; `Bind`/`Describe`/`Close` find them by name, and an unknown name is `ERROR 26000`.
+- **The WAL was lost without a message once it passed 4,096 octets.** After 15 uncheckpointed commits the recovery buffer was smaller than the file, the host refused the read, and the next start overwrote the log: 15 committed inserts gone. Recovery now reads up to 57,400 octets (204 records) and the engine checkpoints before the log can grow past that. Staging holds 1,024 records instead of 128, and no longer drops records when full.
+- **At transaction id 16,384 an insert was reported as stored and was not.** Ids are now reused (see *Added*), so the limit is not reached.
+- **Dynamic tables lost rows past 512 and the whole catalog past about 36,000 octets.** 600 inserts all answered `INSERT 0 1`; rows 513–600 were dropped, and after a restart no table loaded at all. Also: a 17th table, a 9th column and a value past the 16,384-octet pool were dropped silently, `CREATE TABLE` of an existing name appended columns to it, and `DROP TABLE` never freed anything. Each case now either works or returns an error (see *Added*).
+- **"Encryption at rest" covered only the role catalog.** The master key encrypted `कोषअधिकारः` and keyed the audit chain; row pages, the manifest, the WAL, the index, `TEXT` values, dynamic tables, vectors, the graph and the Raft log were plain files. They are now encrypted when a master key is present (see *Added*).
+
+### Added
+- **Several sessions at once (`kosha-serve --front HOST:PORT --sessions N`).** The front end starts one server process per client on the same data directory, up to `N` at a time, and passes a turn between them: one statement at a time, or one whole `BEGIN … COMMIT`. A server re-reads its state when another session has had the turn since. `pgbench -c 8` runs in simple, extended and prepared mode. This is interleaving, not parallel execution.
+- **TLS 1.3 inside the server (`src/tls13.t1`, pure `.t1`).** `kosha-serve --tls-cert CERT --tls-key KEY` without `--front` makes the server process itself answer `SSLRequest` and speak TLS: `TLS_CHACHA20_POLY1305_SHA256`, `x25519`, an `Ed25519` certificate. `psql "sslmode=verify-full sslrootcert=…"` and `openssl s_client -starttls postgres` connect to it. With `--front` the front end still terminates TLS, as before.
+- **All data files encrypted at rest.** With a master key, each file is written as `KOSHATDE` | epoch | sequence | `HMAC-SHA256` tag | ChaCha20 ciphertext, with keys derived per file name. The tag is checked before any octet is used. A data directory that is encrypted is refused without its key, with the wrong key, or when a file fails its tag (CLI message, or `FATAL 55000` / `XX001` over `pgwire`); nothing is written in that state. `tde-status` lists each file's state, `tde-encrypt` converts a plain database, and a plain database given a key is read as it is and encrypted file by file as it is written. Without a key, files are byte-identical to `v0.9.5`.
+- **Transaction ids are reused.** When the counter passes 1,023 and no transaction is open, the engine removes dead rows, rewrites every row under id 1 and resets the counter. Each step is one file write and leaves the same visible rows, so an interrupted pass is completed later. The manifest stays under 8,248 octets and the file format is unchanged. `txn [n]` shows the counter or runs `n` empty transactions.
+- **Dynamic tables up to 32,768 rows and 4 MB of values.** Rows past 512 go to segment files of 64 rows, values past 16,384 octets to 4,096-octet chunks, each with its own CRC; only changed files are written. `DROP TABLE` frees rows, values, names and the table slot. A full store, a 17th table, a 9th column and an existing name return `ERROR` (`54000`, `54011`, `42P07`); a store that fails its checks returns `XX001` on writes instead of being treated as empty.
+- **Start policy that does not live in the data directory.** `kosha-serve --strict` also hands the policy to every server it starts, through the name of the machine's input window. Deleting the policy file no longer weakens a running installation.
+- **Audit anchor checked against an off-host copy (`--anchor-check-cmd CMD`).** At start the launcher compares the audit log with the heads the command prints (for example over `ssh`); a mismatch, a failing command, or no head for a non-empty log stops the start with status 3 unless `--force`.
+- **`tools/tde/check_files.py DATA_DIR [KEY_FILE]`** decrypts every encrypted file with an independent RFC 8439 ChaCha20 written in Python and recomputes each tag with Python's `hmac`; it writes nothing. The test suite runs it on a 6,000-row encrypted database.
+- **`Ed25519` key generation and signing with a fixed instruction count.** Scalar multiplication uses fixed 4-bit windows and a masked table read; conditional steps are masks. Twelve different seeds each took exactly the same number of instructions.
+- New test groups: several sessions, hardening (30 simultaneous clients, 4,300 `psql` inserts into overflow pages, policy and anchor checks), data files at rest, transaction-id reuse and WAL limits, TLS inside the server, dynamic tables, unsupported statements.
+
+### Changed
+- **What the server accepts on table `t` is now exact.** Reads: `SELECT <columns> FROM t` with `WHERE id = n`, `WHERE id BETWEEN a AND b`, `WHERE val1 >= n` or `WHERE val1 > n`; optional `JOIN depts d ON …`, `GROUP BY val2 [HAVING …]`, `ORDER BY val1 DESC`, `LIMIT k`. Writes: `INSERT INTO t VALUES (n, n, n)`, `UPDATE t SET val1 = n | name = '…' WHERE id = n`, `DELETE FROM t WHERE id = n`. Scripts that relied on the old behaviour (a multi-row `VALUES`, a negative number, `WHERE id > n`, a table alias) now get an error where they used to get a wrong result.
+- Opening a large table over `pgwire` costs about half as much: a point lookup on a full 32,768-row table went from `154,112,867` to `77,391,357` instructions as measured by the dynamic-tables test group (page buffers sized in one step, a four-octets-per-step CRC for databases above 400,000 octets, rows decoded in place).
+- `kosha-serve --tls-cert/--tls-key` no longer needs `--front`.
+- **Statements over `pgwire` cost more instructions than in `v0.9.5`,** because each one is checked before it runs and socket input and output pass through code that can also speak TLS: a point `SELECT` `6.9K` → `10.1K`, `UPDATE … WHERE id = n` `12.5K` → `17.7K`, `INSERT` `38.8K` → `43.9K`. A session of 50 TPC-B transactions went from `1,463,081` to `1,838,865` instructions (`+26%`), 500 transactions from `11,604,767` to `16,417,551` (`+41%`), the Extended Query run from `2,122,050` to `2,391,832` (`+13%`). Session start got cheaper (`339,238` → `213,453`).
+- `src/tls13.t1` is new and is linked into the server image only. The images grew from `428 KB` / `424 KB` to `515 KB` (`526,997` octets, CLI) / `712 KB` (`728,816` octets, server); the native CLI binary from `9.0 MB` to `10.8 MB`.
+
+### Upgrading from `v0.9.5`
+- No file needs converting. Without a master key every file is written as before.
+- **If you use a master key:** files become encrypted as they are next written; run `make cli ARGS="tde-encrypt"` (with the key available) to convert the rest at once. Afterwards a `v0.9.5` binary cannot read the data directory, and the directory cannot be opened without the key.
+- A dynamic-table store that has grown past 512 rows is seen as empty by a `v0.9.5` binary, and a write from it would overwrite the catalog. Do not run older binaries on such a directory.
+- Review client scripts against *Changed*: statements that used to "work" by accident now return errors.
+- If you used roles on any earlier release, treat rights granted to READER and WRITER roles as having been unenforced (see the first item under *Fixed*).
+
+### Known limits
+- **Sessions take turns.** `--sessions` does not execute statements in parallel, a long transaction holds every other session, and a server re-reads all stores after another session's write. A server process whose client is idle for more than 30 s exits (a runtime limit), and that client's next statement fails.
+- **A query string with several statements is not one transaction.** Statements before an error stay applied unless the string itself contains `BEGIN`.
+- **TLS inside the server is minimal:** one cipher suite, `x25519` only, an `Ed25519` certificate of at most 8,192 octets, no `HelloRetryRequest`, no client certificates, no `SCRAM-SHA-256-PLUS`. A handshake costs about 60M instructions. The key seed sits in the data directory (mode 600) while the launcher runs and is removed when it stops. Per-connection randomness is derived from the install secret (`.entropy` or the master key), a persisted counter and the host clock; without a secret TLS is not offered. The server listens on loopback and does not learn the client's address, so remote clients still need `kosha-front --sign-address`.
+- **Encryption at rest:**
+  - Still plain: the audit log (role names, addresses), ringfence rules, the trusted-proxy key, the start policy, counters, and the socket event log `pg.log`, which holds statement text when the client did not use TLS.
+  - Writes cost about three times as many instructions with a key (the tag is `HMAC-SHA256` over the whole file); a commit on a full 20 KB page costs about 16M.
+  - No command changes the key or decrypts a directory. Deleting the marker file while the key is present is not detected.
+  - `tde-status` and `tde-encrypt` cover files up to 2 MB and do not list the segment and chunk files of a grown dynamic-table store (those files are encrypted when written).
+  - The role catalog's older inner layer, which reuses a keystream, is still there underneath the new one.
+- **Transaction-id reuse** rewrites every page and the index once per 1,023 write transactions; its cost on a full table was not measured, and an interrupted pass was simulated by a stop hook, not by killing the process. **An ordinary checkpoint is still not atomic:** a crash between a page write and the manifest write can leave rows under an id the manifest does not know (reasoned from the code, not reproduced, not fixed).
+- **Dynamic tables:** opening a full store costs about 345M instructions per session; there is no repair tool for a store reported damaged; `UPDATE` and `DELETE` are not implemented for them; `SELECT … ->> 'key' … WHERE` ignores the `WHERE`; statements on them are not validated the way statements on `t` are.
+- **Table `t` over `pgwire`:** the select list is checked but not applied (`SELECT id, val1 FROM t` returns all three columns); `HAVING` is not validated; keys are not unique (`INSERT` does not check for an existing id); an empty statement sent through the extended protocol still lists `t`; every session loads all pages (a point lookup on a full table is about 77M instructions).
+- **`--strict` through the input window** protects only servers started by the launcher. **The off-host anchor check** is as trustworthy as the host the command reads from.
+- **Weak password verifiers are refused, not upgraded:** the server never sees the password under `SCRAM`, so each such role needs `ALTER ROLE <name> PASSWORD`.
+- **`Ed25519` signing:** the instruction count is constant; constant wall-clock time on a real CPU was not measured.
+- Two differences between the server and the CLI were seen and left alone: the server marks transaction 1 committed when it saves, and it treats a deleter id beyond the status table as "deleted" where the CLI treats it as "visible". `bench-ops` on a database that already has rows creates duplicate keys.
+- **The one unexplained `make bench` failure reported for `v0.9.2` is still unexplained** (no recurrence).
+
+### Verification
+- `make test`: 40 groups, 45 check lines, exit status 0 on the final build (`2026-12-09`).
+- Checked with tools that share no code with the engine: `psql 17.12` (`sslmode=verify-full`, wrong CA refused, `SCRAM-SHA-256` inside TLS, `\bind`), `openssl s_client -starttls postgres`, `pgbench 17.12 -c 8` through `--sessions`, and `tools/tde/check_files.py` (its ChaCha20 is checked against the RFC 8439 block vector; 16 of 16 encrypted files of a 6,000-row database verified).
+- Instruction counts of the native workloads against `v0.9.5`, all within `0.1%`: default run `2,545,339` → `2,547,396`; `bench-ops` `24,930,866` → `24,936,007`; `bench-ops 4000` `93,875,516` → `93,889,657`; `xbench 0` `61,143,208` → `61,144,817`; `vbench` `125,972,716` → `125,974,312`; `gbench` `161,387,919` → `161,389,515`; `tpcb 10000` `27,230,805` → `27,235,950`.
+- Benchmarks (median of 3 runs per tier; **host on battery in macOS Low Power Mode, as for `v0.9.5`; a run on mains power was not done**): Workload A `10.5 ms` against PostgreSQL `17.12` `32.0 ms` (`3.05×`), B `17.0` / `52.0` (`3.06×`), C `30.0` / `64.0` (`2.13×`), complex Q1–Q5 `21.0` / `53.0` (`2.52×`), Q6 `10.0` / `32.0` (`3.20×`), vector `27.0` / `88.34` compute (`3.27×`), graph `35.0` / `4,733.09` (`135×`). Live wire, one client: `250–313 TPS` (50 transactions), `877–962 TPS` (500), `263–294 TPS` (Extended Query); PostgreSQL `1,250` / `3,571–4,545` / `1,250–1,667 TPS`. Full tables in [BENCHMARKS.md](./BENCHMARKS.md).
+- Not measured: throughput of several sessions through `--sessions` (`pgbench -c 8` was run for correctness only), TLS throughput (one `psql` session with a handshake took `0.52 s`, about 62M instructions), the front end under more than 30 simultaneous clients, and anything on mains power.
+
+---
+
+## [v0.9.5] — Closing the `v0.9.4` Known Limits: `Ed25519` Keys, 32,768-Row Pool, Master Key Never in the Data Directory, Server-Enforced Start Policy & TLS Front End
+
+### Fixed
+- **The master key sat in the data directory while the server ran.** `kosha-serve --key-file` now hands the key to the machine through its input window (`YANTRA_INPUT`): it is read from the file you name and is never written into the data directory, not even during a session. A copy left there by an earlier release is removed at start. `scripts/kosha-psql` does the same when `KOSHA_KEY_FILE` is set.
+- **Lock expiry, proxy freshness and the per-address throttle silently did nothing when the server was started without the launcher.** A start policy stored in the data directory (`कोषनीतिः`) is now enforced by the server itself at every login: with `clock` on, a server that has no host clock refuses all logins and says why. A policy file that is present but damaged turns both rules on.
+- **Roles with a 64-iteration password verifier could keep logging in indefinitely.** With `strong` on, the server refuses a password login for any role below 4096 iterations, with a message that names the fix. The launcher also prints how many such roles exist at every start. (A verifier cannot be upgraded automatically: the server never sees the password under `SCRAM`.)
+- **A database stopped showing new rows after about 127 CLI write commands, and became unreadable after about 150.** The transaction-status table held 128 ids and the manifest was read into a 1,280-octet buffer. Both now grow on demand to `16,384` ids; a small database is stored and read exactly as before. Past the last id a write is refused with `लेनदेनसीमा` instead of being stored invisibly.
+- **The `pgwire` server ignored any page holding more than 34 rows.** A page file larger than its fast `1,408`-octet buffer was skipped, because the host refuses a buffer smaller than the file and the larger-buffer fallback never ran: a 1,000-row database showed `COUNT = 0` over `psql`. The fallback now runs.
+- **A row past the pool limit was dropped while the client was told it was stored.** The CLI now prints `कोषःपूर्णः <id>` and `pgwire` sends `ERROR 54000 "row pool full"`.
+- **An oversized signature or `SCRAM` proof stopped the server abnormally.** A base64 field longer than 88 characters ran past a 64-octet buffer before the length check (reachable before authentication; it ended that one session's server process). Both fields are now length-checked before they are decoded.
+- **Password logins failed over TLS.** A client on an encrypted connection sends the `SCRAM` header `y,,`; the server accepted only `n,,`. It now accepts both and checks that the `c=` field of the final message repeats the header, as RFC 5802 requires.
+- **A signal to `kosha-serve` did not stop the server.** The launcher waited for the server in the foreground, so `SIGTERM` was acted on only after the server exited by itself (up to 30 s), leaving a server listening. The server now stops at once.
+
+### Added
+- **`Ed25519` keys (`src/ed25519.t1`, RFC 8032, with FIPS 180-4 `SHA-512`, pure `.t1`).** `keygen-ed <user> <secret | -> [level] [dept]` derives a key pair, stores only the **public** key in the role catalog and writes the private seed to `<user>.pem`. `auth-token` and `scripts/kosha-psql --key` then sign a single-use token `KOSHA-EDS-V1:<version>:<nonce>:<signature>`. Unlike the shared `HMAC` key of `keygen`, nothing in the data directory can produce such a token. A role's key version tells the kind (`32768` and above are `Ed25519`); a token of the other kind is refused. Verification rejects `S >= L`, non-canonical keys and keys not on the curve. Cost: about `34M` instructions per login.
+- **Row pool of `32,768` rows (64 pages of 512).** A key still starts at page `key mod 8` and fills pages `0..7` exactly as before; only when all eight are full do rows go to overflow pages `8..63` (files `कोषपृष्ठम्८` … `कोषपृष्ठम्६३`). The manifest keeps its old format until an overflow page is in use, then switches to magic `1263489865` with one more word.
+- **`auth-policy [<clock 0|1> <strong 0|1>]`** shows or sets the start policy; `kosha-serve --strict` sets both rules.
+- **`kosha-serve --anchor-cmd CMD`** pipes each new audit head to a command (for example `ssh loghost 'cat >> kosha.heads'`), so a copy can live on another machine. If the command fails the launcher says that the head was not copied.
+- **`scripts/kosha-front`** — a host-side front end (Python standard library) for the things the machine cannot do:
+  - **TLS:** answers the PostgreSQL `SSLRequest` (`sslmode=require`, `verify-full`) and PostgreSQL 17 direct TLS (`sslnegotiation=direct`); `--require-tls` turns plain clients away; `--make-cert DIR` creates a self-signed certificate with `openssl`.
+  - **Queueing:** any number of clients may connect at once; they are served one at a time, in turn.
+  - **Signed client addresses (`--sign-address`):** each client's real IPv4 address is signed with the trusted-proxy key and forwarded, which is what the ringfence rules and the per-address throttle act on. Address claims sent by the client itself are removed.
+  - It refuses to listen on anything but loopback without `--sign-address`: unsigned, the server would see every remote client as `127.0.0.1` and apply the loopback ringfence rules to it.
+  - `kosha-serve --front HOST:PORT [--tls-cert … --tls-key …] [--require-tls] [--sign-address]` starts both.
+- **`tools/ed25519/`** — the generator of `src/ed25519.t1` and its 36-check vector test (the test suite verifies that the generator reproduces the committed module).
+
+### Changed
+- `पृच्छानिष्पादनम्` (the query dispatcher) is no longer at the compiler's local-variable limit: the statements that begin with `C` moved to `चवर्णनिष्पादनम्`. Measured afterwards, 35 more locals are accepted and 40 are not.
+- The server placed rows strictly by `key mod 8`; it now uses the same placement as the CLI and records each row's page.
+- The engine image is 14 modules (`src/ed25519.t1` is new); the images grew from `352 KB` / `346 KB` to `428 KB` / `424 KB`.
+
+### Upgrading from `v0.9.4`
+- No file needs converting. Role catalogs, vector, graph and page files are read as they are, and a database that stays within 4,096 rows and 127 write transactions is written in the old formats.
+- A `v0.9.4` binary cannot read a database once it uses an overflow page or more than about 150 transaction ids. Do not run older binaries on such a data directory.
+- If you used `--key-file`: nothing to do. The launcher removes the staged copy the old release may have left.
+- Proxies and scripts that built `client_ip` / `proxy_seq` / `proxy_sig` themselves keep working; `kosha-front --sign-address` can replace them.
+- To require the launcher's clock and strong verifiers from now on: `scripts/kosha-serve --strict` once (undo with `make cli ARGS="auth-policy 0 0"`).
+
+### Known limits
+- **Still one session at a time.** The runtime serves one TCP client per process. `kosha-front` queues simultaneous clients; it does not run them in parallel, and `pgbench -c N` with `N > 1` does not work.
+- **TLS ends at the front end.** The hop from `kosha-front` to the server is plain text on loopback, the server itself still speaks no TLS, and the front end is Python with OpenSSL, outside the "pure `.t1`" engine. `SCRAM` channel binding (`SCRAM-SHA-256-PLUS`) is not offered.
+- **The start policy lives in the data directory.** It stops a server from running unprotected by accident; someone who can write the data directory can delete the policy file (and could alter the data anyway).
+- **Weak verifiers are refused, not upgraded.** Each affected role needs `ALTER ROLE <name> PASSWORD` from an ADMIN. `strong` does not apply to key logins.
+- **The audit anchor is only as safe as where it is kept.** `--anchor-cmd` makes an off-host copy possible; nothing checks that the remote copy is itself protected, and the check at start still reads the local anchor file.
+- **`Ed25519` signing is not constant time** (double-and-add over the secret bits). Signing happens on the client that holds the key, not in the server; verification uses only public data. Key generation leaves the seed in process memory until the CLI exits.
+- **Transaction ids are not reused.** A database accepts `16,383` write transactions (each CLI write command uses one; `pgwire` sessions use none), and the manifest grows by 8 octets per id.
+- **Dynamic `CREATE TABLE` tables are still limited to 512 rows in total**; the larger pool is table `t`.
+- **Large tables are slow to open over `pgwire`:** a session on a full 32,768-row table costs about 160–176M instructions, mostly page loading, and every checkpoint rewrites the whole index file (about 786 KB at full size).
+- **WAL staging holds 128 records and recovery reads 73.** Bulk inserts (`bench-ops`) bypass the WAL and are durable only after the checkpoint.
+- **Not tested:** overflow pages under TDE; reaching the overflow pages purely through thousands of `psql` inserts (only the single-insert edge case is tested).
+- **The one unexplained `make bench` failure reported for `v0.9.2` is still unexplained.** It did not recur in 31 further runs, including 6 with the engine image being rebuilt concurrently.
+
+### Verification
+- `make test`: all `33` groups pass on this build (new groups: start policy and launcher, `Ed25519` keys, `kosha-front`, `32,768`-row pool).
+- `tools/ed25519/mktest.py`: `36` checks pass (RFC 8032 test vectors for key derivation, signing and verification, SHA-512 vectors, and rejection of altered messages, signatures and keys). `tools/ed25519/gen.py` reproduces `src/ed25519.t1` byte for byte.
+- All four benchmark tiers were run `3` times on this build; all `12` runs completed and every cross-checked result matches PostgreSQL `17.12`. The host was on battery in Low Power Mode, so both engines are about `1.4×` slower than in the `v0.9.4` report and the absolute figures are not comparable with it; the ratios are (Workloads A/B/C `3.00×` / `3.19×` / `2.14×`).
+- Retired-instruction counts for the native workloads are within `0.1%` of `v0.9.4` (for example 4K scale `93,840,829` → `93,875,516`, graph `161,387,780` → `161,387,919`); the live 50-transaction `pgwire` run went from `1,451,342` to `1,463,081` (`+0.8%`). The `v0.9.4` and `v0.9.5` native engines timed back to back on the same host show no difference outside run-to-run spread.
+- Not covered by a test: overflow pages together with TDE; `kosha-front` under many simultaneous clients (tested with 6 queued clients); `Ed25519` timing behaviour.
+
+---
+
 ## [v0.9.4] — Closing the `v0.9.3` Known Limits: Tenant Boundary for Vectors & Graph Data, Per-Address Admin Throttle, Host Launcher
 
 ### Fixed

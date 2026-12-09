@@ -1,0 +1,616 @@
+#!/usr/bin/env python3
+"""कोषDB (KoshaDB) front end: TLS, connection queueing and signed client addresses for the pgwire server.
+
+The Sassembly machine serves ONE plain-text TCP client per process, on loopback only. This host-side
+front end (Python standard library only) sits in front of it and adds what the machine cannot do itself:
+
+  TLS             --tls-cert/--tls-key: answers the PostgreSQL SSLRequest (psql sslmode=require) and
+                  PostgreSQL 17 direct TLS (sslnegotiation=direct). TLS ends HERE: the hop from this
+                  process to the server is plain text on loopback. --require-tls refuses plain clients.
+  queueing        any number of clients may connect at the same time; they are served ONE AT A TIME, in
+                  arrival order. A waiting client is held until the server is free (--queue-timeout).
+                  This is queueing, not concurrency: one session runs at a time.
+  several sessions --sessions N: this process starts one server process per client (up to N at a time)
+                  on the same data directory, so N clients are connected and logged in at once. They
+                  take turns: one statement or one BEGIN..COMMIT block runs at a time, and a process
+                  that gets the turn after another one re-reads the data files first (the front end
+                  tells it through the file `.turn`). Sessions interleave; transactions do not overlap.
+                  Do not point a separately started server at the same data directory in this mode.
+  client address  --sign-address: the real IPv4 address of each client is signed with the trusted-proxy
+                  key (kosha auth-proxy-sign; create the key once with `kosha auth-proxy-init`) and
+                  forwarded as client_ip / proxy_seq / proxy_sig, which is what the server's ringfence
+                  rules and per-address login throttle act on. Any such values sent by the client itself
+                  are removed first. Required when listening on anything but loopback: without it the
+                  server would see every remote client as 127.0.0.1.
+
+Usage: scripts/kosha-front [--listen HOST:PORT] [--backend HOST:PORT] [--tls-cert FILE --tls-key FILE]
+                           [--require-tls] [--sign-address --data DIR [--key-file FILE]]
+                           [--queue-timeout SECONDS] [--max-waiting N]
+                           [--sessions N [--pg-elf FILE] [--steps N] [--turn-hook CMD]]
+       scripts/kosha-front --make-cert DIR [--cert-name NAME]     (self-signed certificate via openssl)
+
+Start the server with `scripts/kosha-serve --loop` (or `kosha-serve --front ...`, which starts both).
+"""
+import argparse
+import os
+import select
+import signal
+import socket
+import ssl
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SSL_REQUEST = 80877103
+GSSENC_REQUEST = 80877104
+CANCEL_REQUEST = 80877102
+PROTOCOL_3 = 196608
+FORWARDED = ("client_ip=", "proxy_seq=", "proxy_sig=")
+
+
+def log(msg):
+    sys.stderr.write("kosha-front: %s\n" % msg)
+    sys.stderr.flush()
+
+
+def read_exact(sock, n):
+    buf = b""
+    while len(buf) < n:
+        part = sock.recv(n - len(buf))
+        if not part:
+            raise ConnectionError("peer closed")
+        buf += part
+    return buf
+
+
+def fatal(sock, code, message):
+    """Send a PostgreSQL ErrorResponse and let the caller close."""
+    body = b"SFATAL\0" + b"VFATAL\0" + b"C" + code.encode() + b"\0" + b"M" + message.encode() + b"\0\0"
+    try:
+        sock.sendall(b"E" + struct.pack("!I", 4 + len(body)) + body)
+    except OSError:
+        pass
+
+
+def parse_startup(payload):
+    """payload = protocol(4) + key\\0value\\0... + \\0  ->  (protocol, ordered list of [key, value])"""
+    protocol = struct.unpack("!I", payload[:4])[0]
+    fields = payload[4:].split(b"\0")
+    pairs = []
+    i = 0
+    while i + 1 < len(fields) and fields[i]:
+        pairs.append([fields[i], fields[i + 1]])
+        i += 2
+    return protocol, pairs
+
+
+def build_startup(protocol, pairs):
+    body = struct.pack("!I", protocol)
+    for key, value in pairs:
+        body += key + b"\0" + value + b"\0"
+    body += b"\0"
+    return struct.pack("!I", 4 + len(body)) + body
+
+
+def strip_forwarded(options):
+    """Remove every `-c client_ip=.. / proxy_seq=.. / proxy_sig=..` a client put in its own options."""
+    words = options.split()
+    kept = []
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if word == "-c" and i + 1 < len(words) and words[i + 1].startswith(FORWARDED):
+            i += 2
+            continue
+        if word.startswith("-c") and word[2:].startswith(FORWARDED):
+            i += 1
+            continue
+        if word.startswith("--") and word[2:].replace("-", "_").startswith(FORWARDED):
+            i += 1
+            continue
+        kept.append(word)
+        i += 1
+    return " ".join(kept)
+
+
+class Turns:
+    """One statement or transaction at a time over several server processes that share a data directory."""
+
+    def __init__(self, data):
+        self.lock = threading.Lock()
+        self.path = os.path.join(data, ".turn")
+        self.counter = int(time.time() * 1000)
+        self.last = None
+        self.write()
+
+    def write(self):
+        self.counter += 1
+        tmp = self.path + ".tmp"
+        with open(tmp, "w") as handle:
+            handle.write("%d\n" % self.counter)
+        os.replace(tmp, self.path)
+
+    def acquire(self, holder, timeout):
+        if not self.lock.acquire(timeout=timeout):
+            return False
+        if self.last != holder:
+            # another process ran since this one last did (or it is new): it must reload before going on
+            self.write()
+            self.last = holder
+        return True
+
+    def release(self):
+        self.lock.release()
+
+
+class Framer:
+    """Splits a pgwire byte stream (after the startup packet) into whole messages."""
+
+    def __init__(self):
+        self.buf = b""
+
+    def feed(self, data):
+        self.buf += data
+        out = []
+        while len(self.buf) >= 5:
+            length = struct.unpack("!I", self.buf[1:5])[0]
+            if length < 4 or length > (1 << 30):
+                raise ConnectionError("bad message length %d" % length)
+            if len(self.buf) < 1 + length:
+                break
+            out.append(self.buf[:1 + length])
+            self.buf = self.buf[1 + length:]
+        return out
+
+
+class Front:
+    def __init__(self, args):
+        self.args = args
+        self.turn = threading.Lock()          # one backend session at a time
+        self.waiting = 0
+        self.count_lock = threading.Lock()
+        self.seq_lock = threading.Lock()
+        self.last_seq = 0
+        self.tls = None
+        self.turns = Turns(args.data) if args.sessions else None
+        self.slots = threading.Semaphore(args.sessions) if args.sessions else None
+        self.serial = 0
+        self.children = set()
+        self.children_lock = threading.Lock()
+        if args.tls_cert:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            ctx.load_cert_chain(args.tls_cert, args.tls_key)
+            ctx.set_alpn_protocols(["postgresql"])
+            self.tls = ctx
+
+    def input_env(self, env):
+        """Master key and/or start policy for a machine this process starts (set up by kosha-serve)."""
+        if self.args.key_file:
+            env["YANTRA_INPUT"] = self.args.key_file
+            env["YANTRA_INPUT_NAME"] = os.environ.get("KOSHA_INPUT_NAME", "kosha_master.pem")
+        elif os.environ.get("KOSHA_INPUT_FILE"):
+            env["YANTRA_INPUT"] = os.environ["KOSHA_INPUT_FILE"]
+            env["YANTRA_INPUT_NAME"] = os.environ.get("KOSHA_INPUT_NAME", "policy")
+
+    def next_seq(self):
+        """Strictly increasing sequence number (microseconds since the epoch), as the server requires."""
+        with self.seq_lock:
+            seq = int(time.time() * 1000000)
+            if seq <= self.last_seq:
+                seq = self.last_seq + 1
+            self.last_seq = seq
+            return seq
+
+    def sign(self, user, address, seq):
+        env = dict(os.environ)
+        env["YANTRA_STEPS"] = "50000000"
+        env["YANTRA_FILES"] = self.args.data
+        self.input_env(env)
+        try:
+            out = subprocess.run(["sassembly-run", self.args.engine, "auth-proxy-sign", user, address, str(seq)],
+                                 env=env, capture_output=True, timeout=30).stdout.decode("utf-8", "replace")
+        except (OSError, subprocess.SubprocessError) as exc:
+            log("auth-proxy-sign failed: %s" % exc)
+            return ""
+        for line in out.splitlines():
+            line = line.strip()
+            if len(line) == 44 and line.endswith("=") and all(c.isalnum() or c in "+/=" for c in line):
+                return line
+        return ""
+
+    def negotiate(self, client):
+        """Handle SSLRequest / GSSENCRequest / direct TLS; return (socket, startup payload, used_tls)."""
+        used_tls = False
+        first = client.recv(1, socket.MSG_PEEK)
+        if not first:
+            raise ConnectionError("peer closed")
+        if first == b"\x16":                              # TLS ClientHello: PostgreSQL 17 direct TLS
+            if not self.tls:
+                raise ConnectionError("direct TLS requested but no certificate is configured")
+            client = self.tls.wrap_socket(client, server_side=True)
+            used_tls = True
+        while True:
+            length = struct.unpack("!I", read_exact(client, 4))[0]
+            if length < 8 or length > 10000:
+                raise ConnectionError("bad startup length %d" % length)
+            payload = read_exact(client, length - 4)
+            code = struct.unpack("!I", payload[:4])[0]
+            if code == SSL_REQUEST and not used_tls:
+                if self.tls:
+                    client.sendall(b"S")
+                    client = self.tls.wrap_socket(client, server_side=True)
+                    used_tls = True
+                else:
+                    client.sendall(b"N")
+                continue
+            if code == GSSENC_REQUEST:
+                client.sendall(b"N")
+                continue
+            if code == CANCEL_REQUEST:
+                raise ConnectionError("cancel request ignored")
+            return client, payload, used_tls
+
+    def spawn_backend(self, serial):
+        """Start one server process for one session; returns (process, port)."""
+        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+        probe.close()
+        env = dict(os.environ)
+        env["YANTRA_STEPS"] = str(self.args.steps)
+        self.input_env(env)
+        logfile = os.path.join(self.args.data, "pg.%d.log" % (serial % max(self.args.sessions, 1)))
+        errors = subprocess.DEVNULL
+        if self.args.session_log_dir:
+            errors = open(os.path.join(self.args.session_log_dir, "session.%d.err" % serial), "wb")
+        proc = subprocess.Popen(["yantra-run", "--files", self.args.data, "--record-events", logfile,
+                                 "--listen", "127.0.0.1:%d" % port, self.args.pg_elf],
+                                env=env, stdout=subprocess.DEVNULL, stderr=errors)
+        if errors is not subprocess.DEVNULL:
+            errors.close()
+        with self.children_lock:
+            self.children.add(proc)
+        return proc, port
+
+    def reap(self, proc):
+        if proc is None:
+            return
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        with self.children_lock:
+            self.children.discard(proc)
+
+    def stop_children(self):
+        with self.children_lock:
+            procs = list(self.children)
+        for proc in procs:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+    def serve_pooled(self, client, peer, user, address, protocol, pairs):
+        """One client = one server process; turns are taken per statement / per transaction."""
+        if not self.slots.acquire(timeout=self.args.queue_timeout):
+            fatal(client, "53300", "all %d server sessions are in use (queue timeout)" % self.args.sessions)
+            return
+        proc = None
+        backend = None
+        holding = False
+        try:
+            with self.seq_lock:
+                self.serial += 1
+                serial = self.serial
+            proc, port = self.spawn_backend(serial)
+            deadline = time.time() + 15
+            while True:
+                try:
+                    backend = socket.create_connection(("127.0.0.1", port), timeout=5)
+                    break
+                except OSError:
+                    if time.time() >= deadline or proc.poll() is not None:
+                        fatal(client, "08006", "the database server process did not start")
+                        return
+                    time.sleep(0.02)
+            if not self.turns.acquire(serial, self.args.queue_timeout):
+                fatal(client, "53300", "the server is busy with another transaction (queue timeout)")
+                return
+            holding = True
+            if self.args.sign_address:
+                pairs = self.signed_pairs(client, user, address, pairs)
+                if pairs is None:
+                    return
+            backend.settimeout(None)
+            client.settimeout(None)
+            backend.sendall(build_startup(protocol, pairs))
+            # the login runs inside the first turn, which ends at the first idle ReadyForQuery
+            pending = 1
+            to_backend = Framer()
+            from_backend = Framer()
+            socks = [client, backend]
+            while True:
+                waiting = [s for s in socks if isinstance(s, ssl.SSLSocket) and s.pending()]
+                ready = waiting or select.select(socks, [], [], 60)[0]
+                for sock in ready:
+                    try:
+                        data = sock.recv(16384)
+                    except ssl.SSLWantReadError:
+                        continue
+                    if not data:
+                        if self.args.verbose:
+                            log("session %d: %s closed the connection" % (serial, "client" if sock is client else "server process"))
+                        return
+                    if sock is client:
+                        for message in to_backend.feed(data):
+                            # Parse, Close, Flush and a Sync that ends a batch of only those touch no data and
+                            # go through without the turn (a client library may block in a prepare call while
+                            # another of its connections is inside a transaction)
+                            if not holding and message[:1] not in (b"P", b"C", b"H", b"S"):
+                                if not self.turns.acquire(serial, self.args.queue_timeout):
+                                    fatal(client, "53300", "the server is busy with another transaction (queue timeout)")
+                                    return
+                                holding = True
+                            kind = message[:1]
+                            if kind in (b"Q", b"S", b"F"):
+                                pending += 1
+                            backend.sendall(message)
+                            if kind == b"X":
+                                return
+                    else:
+                        client.sendall(data)
+                        for message in from_backend.feed(data):
+                            if message[:1] == b"Z":
+                                pending = max(pending - 1, 0)
+                                if pending == 0 and message[5:6] == b"I" and holding:
+                                    self.turns.release()
+                                    holding = False
+        finally:
+            if backend is not None:
+                try:
+                    backend.close()
+                except OSError:
+                    pass
+            # the process finishes its last writes and exits before the turn passes on
+            self.reap(proc)
+            if holding:
+                self.turns.release()
+            self.slots.release()
+
+    def signed_pairs(self, client, user, address, pairs):
+        """Replace any forwarded-address options with ones signed by the trusted-proxy key (turn held)."""
+        options = b""
+        rest = []
+        for key, value in pairs:
+            if key == b"options":
+                options = value
+            else:
+                rest.append([key, value])
+        cleaned = strip_forwarded(options.decode("utf-8", "replace"))
+        seq = self.next_seq()
+        sig = self.sign(user.decode("utf-8", "replace"), address, seq)
+        if not sig:
+            fatal(client, "28000", "the front end could not sign the client address")
+            return None
+        cleaned = (cleaned + " " if cleaned else "") + "-c client_ip=%s -c proxy_seq=%d -c proxy_sig=%s" % (address, seq, sig)
+        rest.append([b"options", cleaned.encode()])
+        return rest
+
+    def hook_loop(self):
+        """--turn-hook: run a host command now and then with no statement in progress (e.g. audit anchoring)."""
+        while True:
+            time.sleep(self.args.turn_hook_interval)
+            if not self.turns.acquire("hook", 30):
+                continue
+            try:
+                subprocess.run(self.args.turn_hook, shell=True, timeout=120)
+            except (OSError, subprocess.SubprocessError) as exc:
+                log("--turn-hook failed: %s" % exc)
+            finally:
+                self.turns.release()
+
+    def connect_backend(self, deadline):
+        host, port = self.args.backend
+        while True:
+            try:
+                return socket.create_connection((host, port), timeout=5)
+            except OSError:
+                if time.time() >= deadline:
+                    return None
+                time.sleep(0.05)
+
+    def serve(self, client, peer):
+        backend = None
+        held = False
+        try:
+            client.settimeout(30)
+            client, payload, used_tls = self.negotiate(client)
+            if self.args.require_tls and not used_tls:
+                fatal(client, "28000", "this server accepts TLS connections only (use sslmode=require)")
+                return
+            protocol, pairs = parse_startup(payload)
+            if protocol != PROTOCOL_3:
+                fatal(client, "0A000", "unsupported frontend protocol")
+                return
+            user = b""
+            for key, value in pairs:
+                if key == b"user":
+                    user = value
+            address = peer[0]
+            if address.startswith("::ffff:"):
+                address = address[7:]
+            if self.args.sign_address and ":" in address:
+                fatal(client, "28000", "IPv6 clients cannot be address-checked by this server")
+                return
+
+            if self.turns is not None:
+                self.serve_pooled(client, peer, user, address, protocol, pairs)
+                return
+
+            with self.count_lock:
+                if self.waiting >= self.args.max_waiting:
+                    fatal(client, "53300", "too many clients are already waiting for the server")
+                    return
+                self.waiting += 1
+            deadline = time.time() + self.args.queue_timeout
+            try:
+                held = self.turn.acquire(timeout=self.args.queue_timeout)
+            finally:
+                with self.count_lock:
+                    self.waiting -= 1
+            if not held:
+                fatal(client, "53300", "the server is busy with another session (queue timeout)")
+                return
+            if self.args.sign_address:
+                # Signed only now, with the turn held: the server accepts a sequence number only if it is
+                # above every number it has accepted, so numbers must be issued in the order sessions run.
+                pairs = self.signed_pairs(client, user, address, pairs)
+                if pairs is None:
+                    return
+            startup = build_startup(protocol, pairs)
+            backend = self.connect_backend(max(deadline, time.time() + 5))
+            if backend is None:
+                fatal(client, "08006", "the database server is not accepting connections")
+                return
+            backend.settimeout(None)
+            client.settimeout(None)
+            backend.sendall(startup)
+            self.relay(client, backend)
+        except (ConnectionError, OSError, ssl.SSLError, struct.error) as exc:
+            if self.args.verbose:
+                log("%s: %s" % (peer[0], exc))
+        finally:
+            for sock in (backend, client):
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+            if held:
+                # give the one-session server process time to exit and be restarted by its launcher
+                time.sleep(self.args.settle)
+                self.turn.release()
+
+    @staticmethod
+    def relay(client, backend):
+        socks = [client, backend]
+        while True:
+            pending = [s for s in socks if isinstance(s, ssl.SSLSocket) and s.pending()]
+            ready = pending or select.select(socks, [], [], 60)[0]
+            if not ready:
+                continue
+            for sock in ready:
+                try:
+                    data = sock.recv(16384)
+                except ssl.SSLWantReadError:
+                    continue
+                if not data:
+                    return
+                (backend if sock is client else client).sendall(data)
+
+    def run(self):
+        host, port = self.args.listen
+        family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        listener = socket.socket(family, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((host, port))
+        listener.listen(128)
+        log("listening on %s:%d -> %s:%d (TLS %s%s, address signing %s, %s)" % (
+            host, listener.getsockname()[1], self.args.backend[0], self.args.backend[1],
+            "on" if self.tls else "off", ", required" if self.args.require_tls else "",
+            "on" if self.args.sign_address else "off",
+            "one server process per session" if self.turns is not None else "sessions one at a time"))
+        if self.turns is not None:
+            log("up to %d sessions at once, each in its own server process; statements and transactions take turns" % self.args.sessions)
+            if self.args.turn_hook:
+                threading.Thread(target=self.hook_loop, daemon=True).start()
+        while True:
+            client, peer = listener.accept()
+            threading.Thread(target=self.serve, args=(client, peer), daemon=True).start()
+
+
+def host_port(text, default_host="127.0.0.1"):
+    if ":" in text:
+        host, port = text.rsplit(":", 1)
+        return host.strip("[]") or default_host, int(port)
+    return default_host, int(text)
+
+
+def make_cert(directory, name):
+    os.makedirs(directory, exist_ok=True)
+    cert = os.path.join(directory, "kosha-front.crt")
+    key = os.path.join(directory, "kosha-front.key")
+    old_umask = os.umask(0o077)
+    try:
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "365",
+                        "-subj", "/CN=%s" % name, "-addext", "subjectAltName=DNS:%s,IP:127.0.0.1" % name,
+                        "-keyout", key, "-out", cert], check=True, capture_output=True)
+    finally:
+        os.umask(old_umask)
+    print(cert)
+    print(key)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="KoshaDB front end: TLS, queueing, signed client addresses")
+    parser.add_argument("--listen", default="127.0.0.1:6432")
+    parser.add_argument("--backend", default="127.0.0.1:%s" % os.environ.get("PGPORT", "5432"))
+    parser.add_argument("--tls-cert")
+    parser.add_argument("--tls-key")
+    parser.add_argument("--require-tls", action="store_true")
+    parser.add_argument("--sign-address", action="store_true")
+    parser.add_argument("--data", default=os.environ.get("KOSHA_DATA", os.path.join(ROOT, "data")))
+    parser.add_argument("--key-file", default=os.environ.get("KOSHA_KEY_FILE", ""))
+    parser.add_argument("--engine", default=os.environ.get("KOSHA_T1_ELF", os.path.join(ROOT, "build", "kosha_t1.elf")))
+    parser.add_argument("--queue-timeout", type=float, default=60.0)
+    parser.add_argument("--max-waiting", type=int, default=64)
+    parser.add_argument("--settle", type=float, default=0.15)
+    parser.add_argument("--sessions", type=int, default=0)
+    parser.add_argument("--pg-elf", default=os.environ.get("KOSHA_PG_ELF", os.path.join(ROOT, "build", "kosha_pg.elf")))
+    parser.add_argument("--steps", default=os.environ.get("PG_STEPS", "4000000000"))
+    parser.add_argument("--turn-hook", default="")
+    parser.add_argument("--session-log-dir", default="")
+    parser.add_argument("--turn-hook-interval", type=float, default=5.0)
+    parser.add_argument("--verbose", action="store_true")
+    parser.add_argument("--make-cert", metavar="DIR")
+    parser.add_argument("--cert-name", default="localhost")
+    args = parser.parse_args()
+
+    if args.make_cert:
+        make_cert(args.make_cert, args.cert_name)
+        return 0
+    if bool(args.tls_cert) != bool(args.tls_key):
+        parser.error("--tls-cert and --tls-key go together")
+    if args.require_tls and not args.tls_cert:
+        parser.error("--require-tls needs --tls-cert and --tls-key")
+    args.listen = host_port(args.listen)
+    args.backend = host_port(args.backend)
+    if not args.sign_address and args.listen[0] not in ("127.0.0.1", "::1", "localhost"):
+        # the server sees this process as its client: unsigned, every remote client would count as 127.0.0.1
+        parser.error("listening on a non-loopback address needs --sign-address (run `kosha auth-proxy-init` once); "
+                     "without it the server's ringfence rules would treat every remote client as 127.0.0.1")
+    args.data = os.path.abspath(args.data)
+    if args.sessions < 0 or args.sessions > 256:
+        parser.error("--sessions takes a number from 1 to 256")
+    front = Front(args)
+
+    def stop(signum, frame):
+        front.stop_children()
+        os._exit(128 + signum)
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        front.run()
+    except KeyboardInterrupt:
+        front.stop_children()
+        return 130
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
