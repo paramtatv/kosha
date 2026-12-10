@@ -3,7 +3,7 @@
 #   - CRC-32C four octets per step for a store with many files (same value as परीक्षकःॱचक्रपरीक्षा)
 #   - value chunks past the first four are read from disk when a value in them is first needed
 #   - UPDATE / DELETE support: change a cell, remove a row; the space is given back by सारणीसङ्कोचः
-#   - `tables-check` / `tables-repair` (सारणीजाँच)
+#   - (`tables-check` / `tables-repair` moved to src/dyn_admin.t1 in v0.9.8: only the CLI needs them)
 # ============================================================================
 garr fasta w
 garr fastb w
@@ -13,8 +13,6 @@ garr chload b
 global lazyon = 0
 global lazylen = 0
 global mainonly = 0
-global totrows = 0
-global totoctets = 0
 
 # The two 65,536-entry tables for द्रुतचक्रम् (about as costly to build as checking 150 KB octet by octet)
 fn crcbuild()
@@ -68,7 +66,7 @@ end
 
 # CRC-32C of buf[0 .. n). The first 400,000 octets of a run go through the octet table; after that the large
 # tables are built once and every later file takes four octets per step.
-fn crcfast(buf[], n)
+fn crcfast(buf[], n) pub
     if fastready == 0 {
         slowoctets = slowoctets + n
         if slowoctets < 400000 {
@@ -102,12 +100,84 @@ fn crcfast(buf[], n)
     return 4294967295 - (c & 4294967295)
 end
 
-# Read segment s (rows 512 + s*64 ..) and take its first `want` rows. Returns 1, or 0 when the file is
-# missing, damaged, too short or from another epoch. Cells past a row's column count are not stored and
-# are left as they are: nothing reads them.
-fn segread(s, want)
+# Segment s = rows 512 + s*64 .. : magic, index, row count, epoch, the rows, CRC-32C (8 octets each, the
+# rows apart). Two row formats:
+#   1396918350 (written up to v0.9.7): per row the table (2 octets), its column count (1) and 13 octets
+#              for each cell
+#   1396918358 (written since v0.9.8): per row the table (1 octet, 255 = free slot) and its column count,
+#              per cell one octet - bit 7 NULL, bits 0-3 and 4-6 = how many octets of value and of length
+#              follow - and those octets, lowest first. A third of the size for the usual row: opening a
+#              store costs mostly its octets (checksum, read, decode).
+# v into buf[p ..], lowest octet first, as many octets as it needs; returns how many
+fn putle(buf[], p, v)
+    var n = 0
+    var rest = v
+    while rest > 0 {
+        buf[p + n] = rest & 255
+        rest = rest >> 8
+        n = n + 1
+    }
+    return n
+end
+
+# Write segment s from memory. A segment past the end is written empty. Returns the write status.
+fn segwrite(s)
     arr buf b
-    buf[6887] = 0
+    buf[6999] = 0
+    arr st w
+    st[0] = 999
+    var r = 512 + (s << 6)
+    var endr = r + 64
+    if nrows < endr {
+        endr = nrows
+    }
+    if endr < r {
+        endr = r
+    }
+    wr8(buf, 0, 1396918358)
+    wr8(buf, 8, s)
+    wr8(buf, 16, endr - r)
+    var p = wr8(buf, 24, epoch)
+    while r < endr {
+        var t = rowtab[r]
+        var nc = 0
+        if t < 16 {
+            nc = tcols[t]
+        } else {
+            t = 255
+        }
+        buf[p] = t
+        buf[p + 1] = nc
+        p = p + 2
+        var k = r << 3
+        var ke = k + nc
+        while k < ke {
+            var vb = putle(buf, p + 1, cval[k])
+            var lb = putle(buf, (p + 1) + vb, clen[k])
+            buf[p] = ((cnull[k] << 7) + (lb << 4)) + vb
+            p = ((p + 1) + vb) + lb
+            k = k + 1
+        }
+        r = r + 1
+    }
+    p = wr8(buf, p, crcfast(buf, p))
+    # the file is as long as the array that is written
+    arr exact b
+    exact[p - 1] = 0
+    var j = 0
+    while j < p {
+        exact[j] = buf[j]
+        j = j + 1
+    }
+    return numfile(`उक्तम् कोषसारणीखण्डः इति`, s, 1, exact, st)
+end
+
+# Read segment s and take its first `want` rows. Returns 1, or 0 when the file is missing, damaged, too
+# short or from another epoch. Cells past a row's column count are not stored and are left as they are:
+# nothing reads them.
+fn segread(s, want) pub
+    arr buf b
+    buf[7039] = 0
     arr st w
     st[0] = 999
     var got = numfile(`उक्तम् कोषसारणीखण्डः इति`, s, 0, buf, st)
@@ -121,8 +191,11 @@ fn segread(s, want)
     if rd8(buf, n) != crcfast(buf, n) {
         return 0
     }
-    if rd8(buf, 0) != 1396918350 {
-        return 0
+    var old = 1396918358 - rd8(buf, 0)
+    if old != 0 {
+        if old != 8 {
+            return 0
+        }
     }
     if rd8(buf, 8) != s {
         return 0
@@ -137,30 +210,67 @@ fn segread(s, want)
     var endr = r + want
     var p = 32
     while r < endr {
-        if (p + 3) > n {
+        if p > n {
             return 0
         }
-        var nc = buf[p + 2]
-        if nc > 8 {
-            return 0
-        }
-        if ((p + 3) + (nc * 13)) > n {
-            return 0
-        }
-        rowtab[r] = buf[p] + (buf[p + 1] << 8)
-        p = p + 3
         var k = r << 3
-        var ke = k + nc
-        while k < ke {
-            cnull[k] = buf[p]
-            var lo = (buf[p + 1] + (buf[p + 2] << 8)) + ((buf[p + 3] << 16) + (buf[p + 4] << 24))
-            var hi = (buf[p + 5] + (buf[p + 6] << 8)) + ((buf[p + 7] << 16) + (buf[p + 8] << 24))
-            cval[k] = lo + (hi << 32)
-            clen[k] = (buf[p + 9] + (buf[p + 10] << 8)) + ((buf[p + 11] << 16) + (buf[p + 12] << 24))
-            p = p + 13
-            k = k + 1
+        if old == 0 {
+            var t = buf[p]
+            var ke = k + buf[p + 1]
+            if t == 255 {
+                t = 9999
+            }
+            rowtab[r] = t
+            if buf[p + 1] > 8 {
+                return 0
+            }
+            p = p + 2
+            while k < ke {
+                var h = buf[p]
+                var vb = h & 15
+                var lb = (h >> 4) & 7
+                cnull[k] = h >> 7
+                p = p + vb
+                var v = 0
+                while vb > 0 {
+                    v = (v << 8) + buf[p]
+                    p = p - 1
+                    vb = vb - 1
+                }
+                cval[k] = v
+                p = (p + (h & 15)) + lb
+                v = 0
+                while lb > 0 {
+                    v = (v << 8) + buf[p]
+                    p = p - 1
+                    lb = lb - 1
+                }
+                clen[k] = v
+                p = (p + ((h >> 4) & 7)) + 1
+                k = k + 1
+            }
+        } else {
+            var nc = buf[p + 2]
+            if nc > 8 {
+                return 0
+            }
+            rowtab[r] = buf[p] + (buf[p + 1] << 8)
+            p = p + 3
+            var ke = k + nc
+            while k < ke {
+                cnull[k] = buf[p]
+                var lo = (buf[p + 1] + (buf[p + 2] << 8)) + ((buf[p + 3] << 16) + (buf[p + 4] << 24))
+                var hi = (buf[p + 5] + (buf[p + 6] << 8)) + ((buf[p + 7] << 16) + (buf[p + 8] << 24))
+                cval[k] = lo + (hi << 32)
+                clen[k] = (buf[p + 9] + (buf[p + 10] << 8)) + ((buf[p + 11] << 16) + (buf[p + 12] << 24))
+                p = p + 13
+                k = k + 1
+            }
         }
         r = r + 1
+    }
+    if p > n {
+        return 0
     }
     return 1
 end
@@ -419,7 +529,7 @@ fn poolrebuild()
 end
 
 # Every file of the store must be rewritten by the next save (what DROP TABLE does after it compacts)
-fn alldirty(oldrows, oldpool)
+fn alldirty(oldrows, oldpool) pub
     maindirty = 1
     var g = grown
     if oldrows > 512 {
@@ -486,574 +596,25 @@ fn spaceready(need) pub
     return 0
 end
 
-# ----------------------------------------------------------------------------
-# tables-check / tables-repair
-# ----------------------------------------------------------------------------
-fn say8(v)
-    var sh = 56
-    var go = 1
-    while go == 1 {
-        var c = (v >> sh) & 255
-        if c > 0 {
-            putc(c)
-        }
-        if sh == 0 {
-            go = 0
-        } else {
-            sh = sh - 8
-        }
-    }
-    return 0
-end
-
-fn saynum(v)
-    arr dg b
-    dg[23] = 0
-    var n = 0
-    var rest = v
-    if rest == 0 {
-        putc(48)
-        return 0
-    }
-    while rest > 0 {
-        dg[n] = 48 + (rest % 10)
-        n = n + 1
-        rest = rest / 10
-    }
-    while n > 0 {
-        n = n - 1
-        putc(dg[n])
-    }
-    return 0
-end
-
-fn sayraw(text[])
-    var k = 0
-    while k < len(text) {
-        putc(text[k])
-        k = k + 1
-    }
-    return 0
-end
-
-# Number in Devanagari digits, as it appears at the end of a segment / chunk file name
-fn saydev(v)
-    arr dg b
-    dg[23] = 0
-    var n = 0
-    var rest = v
-    if rest == 0 {
-        dg[0] = 0
-        n = 1
-    }
-    while rest > 0 {
-        dg[n] = rest % 10
-        n = n + 1
-        rest = rest / 10
-    }
-    while n > 0 {
-        n = n - 1
-        putc(224)
-        putc(165)
-        putc(166 + dg[n])
-    }
-    return 0
-end
-
-# State of the totals file: 0 ok (totrows / totoctets set), 1 missing, 2 damaged, 3 from another epoch
-fn totprobe()
-    arr buf b
-    buf[39] = 0
-    arr st w
-    st[0] = 999
-    fileread(`उक्तम् कोषसारणीशीर्षम् इति`, buf, st)
-    var got = st[0]
-    if got == (0 - 5) {
-        return 1
-    }
-    if got != 40 {
-        return 2
-    }
-    if rd8(buf, 0) != 1396918352 {
-        return 2
-    }
-    if rd8(buf, 32) != crcslow(buf, 0, 32) {
-        return 2
-    }
-    totrows = rd8(buf, 8)
-    totoctets = rd8(buf, 16)
-    if totrows > 32768 {
-        return 2
-    }
-    if totoctets > 4194304 {
-        return 2
-    }
-    if rd8(buf, 24) != epoch {
-        return 3
-    }
-    return 0
-end
-
-# State of segment file s: 1 missing, 2 damaged, 3 from another epoch, 1000 + the number of rows it holds
-fn segprobe(s)
-    arr buf b
-    buf[6887] = 0
-    arr st w
-    st[0] = 999
-    var got = numfile(`उक्तम् कोषसारणीखण्डः इति`, s, 0, buf, st)
-    if got == (0 - 5) {
-        return 1
-    }
-    if got < 40 {
-        return 2
-    }
-    if got > 6888 {
-        return 2
-    }
-    var n = got - 8
-    if rd8(buf, n) != crcfast(buf, n) {
-        return 2
-    }
-    if rd8(buf, 0) != 1396918350 {
-        return 2
-    }
-    if rd8(buf, 8) != s {
-        return 2
-    }
-    if rd8(buf, 16) > 64 {
-        return 2
-    }
-    if rd8(buf, 24) != epoch {
-        return 3
-    }
-    return 1000 + rd8(buf, 16)
-end
-
-# State of value chunk file g: 1 missing, 2 damaged, 3 from another epoch, 1000 + the octets it holds
-fn chprobe(g)
-    arr buf b
-    buf[4135] = 0
-    arr st w
-    st[0] = 999
-    var got = numfile(`उक्तम् कोषसारणीदत्तम् इति`, g, 0, buf, st)
-    if got == (0 - 5) {
-        return 1
-    }
-    if got < 40 {
-        return 2
-    }
-    if got > 4136 {
-        return 2
-    }
-    var n = got - 8
-    if rd8(buf, n) != crcfast(buf, n) {
-        return 2
-    }
-    if rd8(buf, 0) != 1396918351 {
-        return 2
-    }
-    if rd8(buf, 8) != g {
-        return 2
-    }
-    if rd8(buf, 16) > 4096 {
-        return 2
-    }
-    if (rd8(buf, 16) + 40) != got {
-        return 2
-    }
-    if rd8(buf, 24) != epoch {
-        return 3
-    }
-    return 1000 + rd8(buf, 16)
-end
-
-fn saystate(code)
-    if code == 1 {
-        say "missing"
-    } else if code == 2 {
-        say "damaged (size, checksum or header)"
-    } else if code == 3 {
-        say "from another epoch (older or newer than the main file)"
+# Set one of the module's scalars from another module (सारणीपरीक्षा rebuilds the store with them):
+# 1 केवलमुख्यम्, 2 कुलपङ्क्तिः, 3 दत्तपूलदै, 4 अलससक्रियः, 5 सारणीदोषः, 6 विस्तारसक्रियः, 7 सारणीयुगम्, 8 निवेशदोषः
+fn poke(which, v) pub
+    if which == 1 {
+        mainonly = v
+    } else if which == 2 {
+        nrows = v
+    } else if which == 3 {
+        poollen = v
+    } else if which == 4 {
+        lazyon = v
+    } else if which == 5 {
+        bad = v
+    } else if which == 6 {
+        grown = v
+    } else if which == 7 {
+        epoch = v
     } else {
-        say "ok"
+        ierr = v
     }
     return 0
-end
-
-# `tables-check` (mode 0) reads every file of the dynamic-table store and reports its state; it writes
-# nothing. `tables-repair` (mode 1) does the same and, when files beyond the main file are unusable, rebuilds
-# the store from what can still be read. Returns 0 store sound, 1 damaged, 2 damaged and not repairable,
-# 3 repaired.
-fn storecheck(mode) pub
-    arr segbad b
-    arr chbad b
-    if mode > 1 {
-        say "usage: tables-check | tables-repair\n"
-        say "  tables-check   reads every file of the dynamic-table store (CREATE TABLE tables) and reports\n"
-        say "                 which are missing or damaged. It writes nothing.\n"
-        say "  tables-repair  the same check; if files are unusable it rebuilds the store from the files\n"
-        say "                 that are sound: rows in an unusable row file are dropped, values in an unusable\n"
-        say "                 value file become NULL. Copy the data directory first.\n"
-        return 2
-    }
-    tabinit()
-    mainonly = 1
-    var loaded = tabload()
-    mainonly = 0
-    say "dynamic-table store check\n"
-    say "main file "
-    sayraw(`उक्तम् कोषसारणयः इति`)
-    say ": "
-    if bad == 1 {
-        say "DAMAGED (unreadable, wrong size, bad checksum or, with a master key, failed its tag)\n"
-        say "result: DAMAGED, NOT REPAIRABLE. The table definitions are only in this file; restore it from a copy.\n"
-        say "nothing was written\n"
-        return 2
-    }
-    if loaded == 0 {
-        say "not present: the store is empty\n"
-        say "result: OK (nothing to check)\n"
-        return 0
-    }
-    var active = 0
-    var t = 0
-    while t < tabn {
-        if tact[t] == 1 {
-            active = active + 1
-        }
-        t = t + 1
-    }
-    say "ok, "
-    saynum(active)
-    say " tables, "
-    saynum(nrows)
-    say " rows and "
-    saynum(poollen)
-    say " value octets in it, epoch "
-    saynum(epoch)
-    say "\n"
-    var mainrows = nrows
-    var mainpool = poollen
-    var tp = totprobe()
-    say "totals file "
-    sayraw(`उक्तम् कोषसारणीशीर्षम् इति`)
-    say ": "
-    saystate(tp)
-    if tp == 0 {
-        say ", "
-        saynum(totrows)
-        say " rows and "
-        saynum(totoctets)
-        say " value octets in the whole store"
-    }
-    say "\n"
-    if epoch == 0 {
-        if tp == 1 {
-            say "the store is the one main file (it has never grown past 512 rows / 16,384 value octets)\n"
-            say "result: OK\n"
-            return 0
-        }
-    }
-    var damaged = 0
-    var known = 1
-    if tp > 0 {
-        damaged = 1
-        known = 0
-        totrows = mainrows
-        totoctets = mainpool
-        say "  the totals are not usable: the row and value files are counted by reading them one after another\n"
-    }
-    # row files
-    var nseg = 0
-    if known == 1 {
-        if totrows > 512 {
-            nseg = (totrows - 449) >> 6
-        }
-    }
-    var s = 0
-    var segfail = 0
-    var rowslost = 0
-    var go = 1
-    while go == 1 {
-        if known == 1 {
-            if s >= nseg {
-                go = 0
-            }
-        }
-        if go == 1 {
-            var want = 64
-            if known == 1 {
-                want = (totrows - 512) - (s << 6)
-                if want > 64 {
-                    want = 64
-                }
-            }
-            var sp = segprobe(s)
-            segbad[s] = 0
-            if known == 0 {
-                if sp == 1 {
-                    go = 0
-                }
-            }
-            if go == 1 {
-                var okseg = 0
-                if sp >= 1000 {
-                    if known == 0 {
-                        want = sp - 1000
-                        okseg = 1
-                    } else if (sp - 1000) >= want {
-                        okseg = 1
-                    } else {
-                        sp = 2
-                    }
-                }
-                if okseg == 0 {
-                    segbad[s] = 1
-                    segfail = segfail + 1
-                    rowslost = rowslost + want
-                    say "  row file "
-                    sayraw(`उक्तम् कोषसारणीखण्डः इति`)
-                    saydev(s)
-                    say " (rows "
-                    saynum(512 + (s << 6))
-                    say ".."
-                    saynum((511 + (s << 6)) + want)
-                    say "): "
-                    saystate(sp)
-                    say "\n"
-                }
-                if known == 0 {
-                    totrows = (512 + (s << 6)) + want
-                }
-                s = s + 1
-                if s > 503 {
-                    go = 0
-                }
-            }
-        }
-    }
-    nseg = s
-    # value files
-    var g = mainpool >> 12
-    var firstch = g
-    var chfail = 0
-    go = 1
-    while go == 1 {
-        if known == 1 {
-            if (g << 12) >= totoctets {
-                go = 0
-            }
-        }
-        if go == 1 {
-            var cwant = 4096
-            if known == 1 {
-                cwant = totoctets - (g << 12)
-                if cwant > 4096 {
-                    cwant = 4096
-                }
-            }
-            var cp = chprobe(g)
-            chbad[g] = 0
-            if known == 0 {
-                if cp == 1 {
-                    go = 0
-                }
-            }
-            if go == 1 {
-                var okch = 0
-                if cp >= 1000 {
-                    if known == 0 {
-                        cwant = cp - 1000
-                        okch = 1
-                    } else if (cp - 1000) >= cwant {
-                        okch = 1
-                    } else {
-                        cp = 2
-                    }
-                }
-                if okch == 0 {
-                    chbad[g] = 1
-                    chfail = chfail + 1
-                    say "  value file "
-                    sayraw(`उक्तम् कोषसारणीदत्तम् इति`)
-                    saydev(g)
-                    say " (value octets "
-                    saynum(g << 12)
-                    say ".."
-                    saynum(((g << 12) + cwant) - 1)
-                    say "): "
-                    saystate(cp)
-                    say "\n"
-                }
-                if known == 0 {
-                    if ((g << 12) + cwant) > totoctets {
-                        totoctets = (g << 12) + cwant
-                    }
-                }
-                g = g + 1
-                if g > 1023 {
-                    go = 0
-                }
-            }
-        }
-    }
-    var lastch = g
-    saynum(nseg)
-    say " row files and "
-    saynum(lastch - firstch)
-    say " value files read: "
-    saynum(segfail)
-    say " row files and "
-    saynum(chfail)
-    say " value files unusable\n"
-    if segfail > 0 {
-        damaged = 1
-    }
-    if chfail > 0 {
-        damaged = 1
-    }
-    if damaged == 0 {
-        say "result: OK\n"
-        return 0
-    }
-    if mode == 0 {
-        say "result: DAMAGED. The server answers XX001 for writes to this store and reads only what it could load.\n"
-        say "tables-repair would keep the tables and every row and value in a sound file, drop up to "
-        saynum(rowslost)
-        say " rows held in unusable row files, and set to NULL the values held in unusable value files.\n"
-        say "Copy the data directory before running it. nothing was written\n"
-        return 1
-    }
-    # ---- repair: load what is sound
-    extendrows(totrows + 63)
-    s = 0
-    while s < nseg {
-        var base = 512 + (s << 6)
-        var cnt = totrows - base
-        if cnt > 64 {
-            cnt = 64
-        }
-        var okr = 0
-        if segbad[s] == 0 {
-            okr = segread(s, cnt)
-        }
-        if okr == 0 {
-            var j = 0
-            while j < cnt {
-                rowtab[base + j] = 9999
-                j = j + 1
-            }
-        }
-        s = s + 1
-    }
-    nrows = totrows
-    poolgrow(totoctets + 1)
-    g = firstch
-    while g < lastch {
-        if chbad[g] == 0 {
-            var cw = totoctets - (g << 12)
-            if cw > 4096 {
-                cw = 4096
-            }
-            if chunkread(g, cw) == 0 {
-                chbad[g] = 1
-            }
-        }
-        g = g + 1
-    }
-    poollen = totoctets
-    lazyon = 0
-    # rows of tables that do not exist, and values that cannot be read
-    var droprows = 0
-    var nullvals = 0
-    t = 0
-    while t < 16 {
-        trows[t] = 0
-        t = t + 1
-    }
-    var r = 0
-    while r < nrows {
-        t = rowtab[r]
-        var keep = 0
-        if t < 16 {
-            if tact[t] == 1 {
-                keep = 1
-            }
-        }
-        if keep == 0 {
-            if t != 9999 {
-                droprows = droprows + 1
-            }
-            rowtab[r] = 9999
-        } else {
-            trows[t] = trows[t] + 1
-            var nc = tcols[t]
-            var c = 0
-            while c < nc {
-                if ctype[(t * 8) + c] > 3 {
-                    var k = (r * 8) + c
-                    if cnull[k] == 0 {
-                        var off = cval[k]
-                        var n = clen[k]
-                        var lost = 0
-                        if (off + n) > poollen {
-                            lost = 1
-                        } else if n > 0 {
-                            var cg = off >> 12
-                            var cl = ((off + n) - 1) >> 12
-                            while cg <= cl {
-                                if cg >= firstch {
-                                    if chbad[cg] == 1 {
-                                        lost = 1
-                                    }
-                                }
-                                cg = cg + 1
-                            }
-                        }
-                        if lost == 1 {
-                            cnull[k] = 1
-                            cval[k] = 0
-                            clen[k] = 0
-                            nullvals = nullvals + 1
-                        }
-                    }
-                }
-                c = c + 1
-            }
-        }
-        r = r + 1
-    }
-    # rewrite every file under a new epoch
-    bad = 0
-    grown = 1
-    if epoch == 0 {
-        epoch = 1
-    }
-    alldirty(nrows, poollen)
-    var wrote = tabsave()
-    say "repair: store rewritten under epoch "
-    saynum(epoch)
-    say ": "
-    saynum(rowslost)
-    say " rows in unusable row files dropped, "
-    saynum(droprows)
-    say " rows of unknown tables dropped, "
-    saynum(nullvals)
-    say " values set to NULL\n"
-    tabinit()
-    loaded = tabload()
-    if bad == 1 {
-        say "result: REPAIR FAILED - the rewritten store does not load (write status "
-        saynum(wrote)
-        say ")\n"
-        return 2
-    }
-    if poolneedall() == 0 {
-        say "result: REPAIR FAILED - a rewritten value file does not load\n"
-        return 2
-    }
-    say "result: REPAIRED, "
-    saynum(nrows - deadrows())
-    say " rows remain\n"
-    return 3
 end

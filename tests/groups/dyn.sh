@@ -99,25 +99,29 @@ DYEXP
     dy_sess "$DY_A" 16201 "$TEST_DIR/dy_a2.sql" > "$TEST_DIR/dy_a2.out"
     cmp -s "$TEST_DIR/dy_a2.out" "$TEST_DIR/dy_a2.exp"
     # forms that are not implemented are answered with an error and change nothing (before v0.9.7 a WHERE
-    # after ->> was ignored, any select list returned every column, and UPDATE / DELETE were refused whole)
+    # after ->> was ignored, any select list returned every column, and UPDATE / DELETE were refused whole).
+    # v0.9.8 runs ORDER BY, OR, IN, GROUP BY and the aggregates (tests/groups/dyn2.sh); what is left is here.
     cat > "$TEST_DIR/dy_a3.sql" <<'DYSQL'
 SELECT nosuch FROM emp;
 SELECT * FROM emp WHERE nosuch = 1;
 UPDATE emp SET nosuch = 1;
 DELETE FROM emp WHERE nosuch = 1;
-SELECT * FROM emp ORDER BY id;
-SELECT * FROM emp WHERE id = 1 OR id = 2;
-SELECT id, SUM(sal) FROM emp GROUP BY id;
-SELECT MAX(id) FROM emp;
 SELECT * FROM emp, emp;
-SELECT doc->>'city' FROM emp WHERE id = 2 OR id = 3;
+SELECT * FROM emp a LEFT JOIN emp b ON a.id = b.id;
+SELECT DISTINCT id FROM emp;
+SELECT id FROM emp GROUP BY id HAVING id > 1;
+SELECT id FROM emp ORDER BY id NULLS FIRST;
 INSERT INTO emp (id, name) VALUES (9, 'x');
 INSERT INTO emp VALUES (9, 'x', 1, NULL, true), (10, 'y', 1, NULL, true);
 UPDATE emp SET sal = sal + 1 WHERE id = 2;
 UPDATE emp SET sal = 5 WHERE id = 2 RETURNING id;
-DELETE FROM emp WHERE id IN (2, 3);
 DELETE FROM emp WHERE name LIKE 'r%';
-SELECT id FROM emp WHERE name < 'z';
+DELETE FROM emp WHERE id = 2 OR;
+SELECT id FROM emp WHERE doc < '{}';
+SELECT id FROM emp ORDER BY doc;
+SELECT name, COUNT(*) FROM emp;
+SELECT COUNT(*) FROM emp ORDER BY id;
+SELECT SUM(name) FROM emp;
 SELECT name->>'k' FROM emp;
 UPDATE emp SET id = 'abc' WHERE id = 2;
 INSERT INTO emp VALUES (9, 'x');
@@ -129,15 +133,17 @@ SELECT * FROM emp;
 DYSQL
     dy_sess "$DY_A" 16202 "$TEST_DIR/dy_a3.sql" > "$TEST_DIR/dy_a3.out"
     [ "$(grep -c "^ERROR:  column does not exist in this dynamic table$" "$TEST_DIR/dy_a3.out")" -eq 4 ]
-    [ "$(grep -c "^$DY_FORM" "$TEST_DIR/dy_a3.out")" -eq 9 ]
+    [ "$(grep -c "^$DY_FORM" "$TEST_DIR/dy_a3.out")" -eq 8 ]
     [ "$(grep -c "^ERROR:  WHERE form not supported for a dynamic table" "$TEST_DIR/dy_a3.out")" -eq 2 ]
-    [ "$(grep -c "^ERROR:  only = and <> are supported for this column type$" "$TEST_DIR/dy_a3.out")" -eq 1 ]
+    [ "$(grep -c "^ERROR:  only = and <> are supported for a JSONB column$" "$TEST_DIR/dy_a3.out")" -eq 2 ]
+    [ "$(grep -c "^ERROR:  column must appear in the GROUP BY clause or be used in an aggregate function$" "$TEST_DIR/dy_a3.out")" -eq 2 ]
+    [ "$(grep -c "^ERROR:  SUM and AVG need an INT or NUMERIC column" "$TEST_DIR/dy_a3.out")" -eq 1 ]
     [ "$(grep -c "^ERROR:  ->> needs a JSONB column$" "$TEST_DIR/dy_a3.out")" -eq 1 ]
     [ "$(grep -c "^ERROR:  invalid value for the column type" "$TEST_DIR/dy_a3.out")" -eq 3 ]
     [ "$(grep -c "^ERROR:  INSERT needs exactly one value per column" "$TEST_DIR/dy_a3.out")" -eq 1 ]
     [ "$(grep -c "^ERROR:  relation does not exist$" "$TEST_DIR/dy_a3.out")" -eq 3 ]
-    [ "$(grep -c "^ERROR" "$TEST_DIR/dy_a3.out")" -eq 24 ]
-    # the last statement, after 24 refusals and a restart: the three rows exactly as section A left them
+    [ "$(grep -c "^ERROR" "$TEST_DIR/dy_a3.out")" -eq 27 ]
+    # the last statement, after 27 refusals and a restart: the three rows exactly as section A left them
     printf '2|ravi kumar|99.5000|{"city":"delhi","age":41}|t\n3||1.0000|{"city":"pune","age":25}|t\n4|dev|-3.1250||t\n' > "$TEST_DIR/dy_a3.exp"
     grep -v "^ERROR" "$TEST_DIR/dy_a3.out" | cmp -s - "$TEST_DIR/dy_a3.exp"
     # the SQLSTATE of each kind of refusal
@@ -145,11 +151,11 @@ DYSQL
         printf '\\set VERBOSITY verbose\n%s\n' "$2" > "$TEST_DIR/dy_code.sql"
         dy_sess "$DY_A" "$1" "$TEST_DIR/dy_code.sql" | sed -n 's/^ERROR:  \([0-9A-Z]*\):.*/\1/p'
     }
-    [ "$(dy_code 16203 "SELECT * FROM emp ORDER BY id;")" = "0A000" ]
+    [ "$(dy_code 16203 "SELECT * FROM emp a LEFT JOIN emp b ON a.id = b.id;")" = "0A000" ]
     [ "$(dy_code 16203 "UPDATE emp SET nosuch = 1;")" = "42703" ]
     [ "$(dy_code 16203 "DELETE FROM nosuchtable;")" = "42P01" ]
     [ "$(dy_code 16203 "DELETE FROM emp WHERE name LIKE 'r%';")" = "0A000" ]
-    echo "✓ Test 39a: dynamic tables - SELECT list / WHERE / ->> / COUNT / LIMIT applied, UPDATE and DELETE with tags, 24 unsupported or invalid statements refused (0A000 / 42703 / 42P01) and nothing changed by them!"
+    echo "✓ Test 39a: dynamic tables - SELECT list / WHERE / ->> / COUNT / LIMIT applied, UPDATE and DELETE with tags, 27 unsupported or invalid statements refused (0A000 / 42703 / 42P01) and nothing changed by them!"
 
     # ---- B. roles and departments, transactions, the extended protocol; on a store grown past 512 rows
     DY_B="$TEST_DIR/dy_b"; dy_new "$DY_B"
@@ -167,7 +173,7 @@ DYSQL
     }' > "$TEST_DIR/dy_b0.sql"
     dy_sess "$DY_B" 16210 "$TEST_DIR/dy_b0.sql" root 'Dyn-Root-1' > "$TEST_DIR/dy_b0.out"
     [ "$(grep -c "^INSERT 0 1$" "$TEST_DIR/dy_b0.out")" -eq 900 ]
-    ! grep -q "ERROR" "$TEST_DIR/dy_b0.out"
+    if grep -q "ERROR" "$TEST_DIR/dy_b0.out"; then false; fi
     cat > "$TEST_DIR/dy_b1.sql" <<'DYSQL'
 UPDATE led SET note = 'x' WHERE id = 5;
 DELETE FROM led WHERE id = 6;
@@ -285,7 +291,9 @@ DYEXP
     grep -q "^result: REPAIRED, " "$TEST_DIR/dy_c3.out"
     DY_C_LEFT="$(sed -n 's/^result: REPAIRED, \([0-9]*\) rows remain$/\1/p' "$TEST_DIR/dy_c3.out")"
     DY_C_NULL="$(sed -n 's/.* \([0-9]*\) values set to NULL$/\1/p' "$TEST_DIR/dy_c3.out")"
-    [ "$DY_C_LEFT" -gt 800 ] && [ "$DY_C_LEFT" -lt 889 ] && [ "$DY_C_NULL" -gt 0 ]
+    [ "$DY_C_LEFT" -gt 800 ]
+    [ "$DY_C_LEFT" -lt 889 ]
+    [ "$DY_C_NULL" -gt 0 ]
     dy_cli "$DY_C" tables-check | grep -q "^result: OK$"
     cat > "$TEST_DIR/dy_c4.sql" <<'DYSQL'
 SELECT COUNT(*) FROM led;
@@ -331,7 +339,7 @@ DYSQL
     for DY_D_FILE in "$DY_D"/कोषसारण*; do
         [ "$(xxd -p -l 8 "$DY_D_FILE")" = "4b4f534841544445" ]
     done
-    ! grep -a -r -q "WOMBAT-SEG\|QUOKKA" "$DY_D"
+    if grep -a -r -q "WOMBAT-SEG\|QUOKKA" "$DY_D"; then false; fi
     dy_cli "$DY_D" tables-check | grep -q "^result: OK$"
     echo "✓ Test 39d: UPDATE (in place and appended) and DELETE on a grown store under a master key - files stay encrypted, values read back after restart, tables-check reads the encrypted store!"
 
@@ -357,8 +365,9 @@ DYSQL
     dy_sess "$DY_E" 16241 "$TEST_DIR/dy_e1.sql" > "$TEST_DIR/dy_e1.out"
     [ "$(cat "$TEST_DIR/dy_e1.out")" = "513|1539|name513" ]
     DY_E_STEPS=$(dy_steps)
-    # this session on this store: 325,407,547 instructions with v0.9.6, 134,553,700 with v0.9.7
-    [ "$DY_E_STEPS" -lt 170000000 ]
+    # this session on this store: 325,407,547 instructions with v0.9.6, 134,553,700 with v0.9.7, about 73.4M
+    # with v0.9.8 (row files in the compact format)
+    [ "$DY_E_STEPS" -lt 95000000 ]
     cat > "$TEST_DIR/dy_e2.sql" <<'DYSQL'
 INSERT INTO big VALUES (99999, 1, 'no room yet');
 SELECT j->>'tag', note FROM other WHERE k = 32000;
@@ -404,5 +413,5 @@ DYEXP
     cmp -s "$TEST_DIR/dy_e3.out" "$TEST_DIR/dy_e3.exp"
     dy_cli "$DY_E" tables-check | grep -q "^result: OK$"
     dy_cli "$DY_E" type-test | grep -q "सारणीपरीक्षा | 1 | 2 | 32019"
-    echo "✓ Test 39e: full 32,768-row dynamic-table store - point-lookup session $DY_E_STEPS insns < 170M (325M in v0.9.6), UPDATE / DELETE, the rows DELETE freed are reused by the next INSERT, restart and tables-check verified!"
+    echo "✓ Test 39e: full 32,768-row dynamic-table store - point-lookup session $DY_E_STEPS insns < 95M (134.6M in v0.9.7, 325M in v0.9.6), UPDATE / DELETE, the rows DELETE freed are reused by the next INSERT, restart and tables-check verified!"
 fi

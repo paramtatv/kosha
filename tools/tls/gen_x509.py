@@ -13,6 +13,9 @@ OIDS = {
     "ecsha": bytes.fromhex("2a8648ce3d040302"),         # ecdsa-with-SHA256
     "rsasha": bytes.fromhex("2a864886f70d01010b"),      # sha256WithRSAEncryption
     "cn": bytes.fromhex("550403"),                      # commonName
+    "rsakey": bytes.fromhex("2a864886f70d010101"),      # rsaEncryption
+    "cauth": bytes.fromhex("2b06010505070302"),         # id-kp-clientAuth
+    "anyeku": bytes.fromhex("551d2500"),                # anyExtendedKeyUsage
 }
 
 
@@ -188,7 +191,7 @@ fn x_sigalg(a[], p, e)
     return 0
 end
 
-# Key algorithm in the AlgorithmIdentifier content a[p .. e): 1 Ed25519, 2 EC key on P-256, 0 anything else.
+# Key algorithm in the AlgorithmIdentifier content a[p .. e): 1 Ed25519, 2 EC key on P-256, 3 RSA, 0 anything else.
 fn x_keyalg(a[], p, e)
     var q = der_hdr(a, p, e)
     if q == 0 {
@@ -199,6 +202,9 @@ fn x_keyalg(a[], p, e)
     }
     if oid_ed(a, dval, dlen) == 1 {
         return 1
+    }
+    if oid_rsakey(a, dval, dlen) == 1 {
+        return 3
     }
     if oid_ecpub(a, dval, dlen) == 0 {
         return 0
@@ -261,12 +267,156 @@ fn x_cn(a[], p0, e)
     return 1
 end
 
+# The extensions a[p0 .. e) of a certificate (content of the [3] field). Sets
+#   xca    1 when basicConstraints says cA          xpl   its pathLenConstraint (99 = none)
+#   xku    first octet of keyUsage (65536 = absent; 128 digitalSignature, 4 keyCertSign)
+#   xeku   0 = no extendedKeyUsage, 1 = it names clientAuth or anyExtendedKeyUsage, 2 = it names neither
+#   xcrit  1 when an extension other than these three is marked critical
+fn x_exts(a[], p0, e)
+    var q = der_hdr(a, p0, e)
+    if q != e {
+        return 0
+    }
+    if dtag != 48 {
+        return 0
+    }
+    var p = dval
+    var xe = 0
+    var id = 0
+    var crit = 0
+    var vp = 0
+    var ve = 0
+    while p < e {
+        q = der_hdr(a, p, e)
+        if q == 0 {
+            return 0
+        }
+        if dtag != 48 {
+            return 0
+        }
+        xe = q
+        q = der_hdr(a, dval, xe)
+        if q == 0 {
+            return 0
+        }
+        if dtag != 6 {
+            return 0
+        }
+        id = 0
+        if dlen == 3 {
+            if a[dval] == 85 {
+                if a[dval + 1] == 29 {
+                    id = a[dval + 2]
+                }
+            }
+        }
+        q = der_hdr(a, q, xe)
+        if q == 0 {
+            return 0
+        }
+        crit = 0
+        if dtag == 1 {
+            if dlen != 1 {
+                return 0
+            }
+            if a[dval] != 0 {
+                crit = 1
+            }
+            q = der_hdr(a, q, xe)
+            if q == 0 {
+                return 0
+            }
+        }
+        if dtag != 4 {
+            return 0
+        }
+        if q != xe {
+            return 0
+        }
+        vp = dval
+        ve = q
+        q = der_hdr(a, vp, ve)
+        if q != ve {
+            return 0
+        }
+        if id == 19 {
+            crit = 0
+            if dtag != 48 {
+                return 0
+            }
+            vp = dval
+            if vp < ve {
+                q = der_hdr(a, vp, ve)
+                if q == 0 {
+                    return 0
+                }
+                if dtag == 1 {
+                    if dlen != 1 {
+                        return 0
+                    }
+                    if a[dval] != 0 {
+                        xca = 1
+                    }
+                    dtag = 0
+                    if q < ve {
+                        q = der_hdr(a, q, ve)
+                        if q == 0 {
+                            return 0
+                        }
+                    }
+                }
+                if dtag == 2 {
+                    if dlen != 1 {
+                        return 0
+                    }
+                    xpl = a[dval]
+                }
+            }
+        }
+        if id == 15 {
+            crit = 0
+            if dtag != 3 {
+                return 0
+            }
+            if dlen < 2 {
+                return 0
+            }
+            xku = a[dval + 1]
+        }
+        if id == 37 {
+            crit = 0
+            if dtag != 48 {
+                return 0
+            }
+            xeku = 2
+            vp = dval
+            while vp < ve {
+                vp = der_hdr(a, vp, ve)
+                if vp == 0 {
+                    return 0
+                }
+                if oid_cauth(a, dval, dlen) == 1 {
+                    xeku = 1
+                }
+                if oid_anyeku(a, dval, dlen) == 1 {
+                    xeku = 1
+                }
+            }
+        }
+        if crit == 1 {
+            xcrit = 1
+        }
+        p = xe
+    }
+    return 1
+end
+
 # Read the certificate a[p0 .. p0+n). Returns 1 and sets
 #   xtbs / xtbl   the to-be-signed part (with its header)      xsig         its signature algorithm (x_sigalg)
 #   xsgo / xsgl   the signature octets                         xiso / xisl  the issuer Name (with header)
 #   xsuo / xsul   the subject Name (with header)               xnbf / xnaf  validity, seconds since 1970
 #   xkind         the key algorithm (x_keyalg)                 xpko / xpkl  the public key octets
-#   xcno / xcnl   the subject's common name
+#   xcno / xcnl   the subject's common name                    xca, xpl, xku, xeku, xcrit  see x_exts
 # or returns 0 when the octets are not one certificate of that shape.
 fn cert_scan(a[], p0, n)
     var e = p0 + n
@@ -412,6 +562,24 @@ fn cert_scan(a[], p0, n)
     }
     xpko = dval + 1
     xpkl = dlen - 1
+    xca = 0
+    xpl = 99
+    xku = 65536
+    xeku = 0
+    xcrit = 0
+    p = se
+    while p < te {
+        q = der_hdr(a, p, te)
+        if q == 0 {
+            return 0
+        }
+        if dtag == 163 {
+            if x_exts(a, dval, q) == 0 {
+                return 0
+            }
+        }
+        p = q
+    }
     return 1
 end
 

@@ -30,8 +30,8 @@ if [ -n "$PG_BIN" ] && command -v openssl >/dev/null 2>&1; then
     echo "$TL_OUT" | grep -qx "INSERT 0 1"
     echo "$TL_OUT" | grep -qx "901|5"
     # the statement text never crossed the socket in clear: the recorded socket octets do not contain it
-    ! grep -a -q "SUM(val1)" "$TEST_DIR/tl15860.log"
-    ! strings -a "$TEST_DIR/tl15860.log" | grep -q "75500"
+    if grep -a -q "SUM(val1)" "$TEST_DIR/tl15860.log"; then false; fi
+    if strings -a "$TEST_DIR/tl15860.log" | grep -q "75500"; then false; fi
 
     # 2. a client that trusts another certificate refuses the server, and nothing is written
     tl_serve 15861
@@ -130,13 +130,15 @@ if [ -n "$PG_BIN" ] && command -v openssl >/dev/null 2>&1; then
     wait "$TL_SPID" || true
     echo "$TL_LOUT" | grep -qx "951|77"
     # the launcher took the key and certificate out of the data directory again
-    [ ! -e "$TL_ED/.tls_key" ] && [ ! -e "$TL_ED/.tls_cert" ]
+    [ ! -e "$TL_ED/.tls_key" ]
+    [ ! -e "$TL_ED/.tls_cert" ]
     head -c 8 "$TL_ED/कोषसूची" | grep -q "KOSHATDE"
     # an RSA key is refused by the launcher (Ed25519 and ECDSA P-256 are the two the server can sign with)
     openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=localhost" -keyout "$TL_C/rsa.key" -out "$TL_C/rsa.pem" 2>/dev/null
     TL_RSA=$(scripts/kosha-serve --data "$TL_ED" --port 15869 --key-file "$TL_KD/kosha_master.pem" --tls-cert "$TL_C/rsa.pem" --tls-key "$TL_C/rsa.key" 2>&1 || true)
     echo "$TL_RSA" | grep -q "takes an Ed25519 or ECDSA P-256 key and certificate"
-    [ ! -e "$TL_ED/.tls_key" ] && [ ! -e "$TL_ED/.tls_key.der" ]
+    [ ! -e "$TL_ED/.tls_key" ]
+    [ ! -e "$TL_ED/.tls_key.der" ]
     echo "✓ Test 35: TLS 1.3 inside the server (psql verify-full, wrong CA refused, 16K+ results, extended protocol, SCRAM inside TLS, openssl s_client, 'N' without key or secret, key files in the data directory ignored, launcher --tls-cert with encrypted data files) verified!"
 else
     echo "✓ Test 35: TLS 1.3 inside the server skipped (needs psql and openssl)"
@@ -192,9 +194,11 @@ if [ -n "$PG_BIN" ] && command -v openssl >/dev/null 2>&1; then
     [ "$(tb_q 16580 "$TB_VF channel_binding=require" "SELECT 61;")" = "61" ]
     wait "$TB_PID" || true
     # the private key was handed over through the input window: nothing of it in the data directory, before or after
-    [ ! -e "$TB_D/.tls_key" ] && [ ! -e "$TB_D/.tls_cert" ]
+    [ ! -e "$TB_D/.tls_key" ]
+    [ ! -e "$TB_D/.tls_cert" ]
     tb_up 16580 "${TB_EC[@]}"
-    [ ! -e "$TB_D/.tls_key" ] && [ ! -e "$TB_D/.tls_cert" ]
+    [ ! -e "$TB_D/.tls_key" ]
+    [ ! -e "$TB_D/.tls_cert" ]
     tb_q 16580 "$TB_VF channel_binding=require" "SELECT 62;" wrong-password | grep -q "FATAL"
     tb_down
     # a client that does not bind (channel_binding=disable sends the plain mechanism) still logs in
@@ -215,7 +219,7 @@ if [ -n "$PG_BIN" ] && command -v openssl >/dev/null 2>&1; then
     #    that insists on channel binding stops by itself, and an ordinary login works
     tb_up 16582 "${TB_ED[@]}"
     grep -q "Ed25519 certificate" "$TEST_DIR/tlsb.out"
-    ! grep -q "SCRAM-SHA-256-PLUS" "$TEST_DIR/tlsb.out"
+    grep -q "SCRAM-SHA-256-PLUS is not offered" "$TEST_DIR/tlsb.out"
     [ "$(tb_q 16582 "sslmode=verify-full sslrootcert=$TB_C/ed/kosha-front.crt" "SELECT 64;")" = "64" ]
     wait "$TB_PID" || true
     tb_up 16582 "${TB_ED[@]}"
@@ -246,7 +250,7 @@ if [ -n "$PG_BIN" ] && command -v openssl >/dev/null 2>&1; then
     tb_down
     grep -q "Verify return code: 0 (ok)" <<< "$TB_SC"
     grep -qi "Requested Signature Algorithms: ed25519" <<< "$TB_SC"
-    ! grep -qi "alert" <<< "$TB_SC"
+    if grep -qi "alert" <<< "$TB_SC"; then false; fi
 
     # 4. client certificates required: no certificate, or no TLS at all, is refused before any password is asked
     TB_RQ=("${TB_CA[@]}" --tls-require-client-cert)
@@ -272,8 +276,10 @@ if [ -n "$PG_BIN" ] && command -v openssl >/dev/null 2>&1; then
     grep -q "is not the private key of --tls-cert" <<< "$TB_OUT"
     TB_OUT=$(scripts/kosha-serve --data "$TB_D" --port 16586 "${TB_EC[@]}" --front 127.0.0.1:16587 --engine-tls --sessions 2 2>&1 || true)
     grep -q "cannot be combined with --sessions" <<< "$TB_OUT"
-    TB_OUT=$(scripts/kosha-serve --data "$TB_D" --port 16586 "${TB_EC[@]}" --tls-client-ca "$TB_C/ec/kosha-front.crt" 2>&1 || true)
-    grep -q "must be a certificate with an Ed25519 key" <<< "$TB_OUT"
+    # (v0.9.8: P-256 and RSA-2048 anchors are accepted now; a P-384 one is not)
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -days 30 -subj "/CN=p384 CA" -keyout "$TB_C/p384ca.key" -out "$TB_C/p384ca.pem" 2>/dev/null
+    TB_OUT=$(scripts/kosha-serve --data "$TB_D" --port 16586 "${TB_EC[@]}" --tls-client-ca "$TB_C/p384ca.pem" 2>&1 || true)
+    grep -q "must be a certificate with an Ed25519, ECDSA P-256 or RSA-2048 key" <<< "$TB_OUT"
     [ -z "$(ls -a "$TB_D" | grep '^\.tls' || true)" ]
 
     # 6. TLS passed through the front end: the server ends TLS (channel binding still works end to end) and

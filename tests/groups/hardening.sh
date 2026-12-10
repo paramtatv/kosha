@@ -57,7 +57,7 @@ if [ -n "$PG_BIN" ]; then
     [ "$("$PG_BIN/psql" "host=127.0.0.1 port=15846 user=x dbname=kosha sslmode=disable" -Atc "SELECT COUNT(*), SUM(val1) FROM t WHERE id BETWEEN 30001 AND 31030;")" = "60|930" ]
     kill "$HD_PID" 2>/dev/null || true; wait "$HD_PID" 2>/dev/null || true
     sleep 0.2
-    ! pgrep -f "yantra-run --files $HD_LOAD " > /dev/null
+    if pgrep -f "yantra-run --files $HD_LOAD " > /dev/null; then false; fi
 
     # (c) the overflow pages are reached through psql alone: 4,300 single-row INSERT statements in one session
     HD_OVR="$TEST_DIR/hard_overflow"
@@ -72,7 +72,8 @@ if [ -n "$PG_BIN" ]; then
     wait "$HD_PID" || true
     [ "$(grep -c '^INSERT 0 1$' "$TEST_DIR/hd_ovr.out")" -eq 4300 ]
     [ "$(tail -1 "$TEST_DIR/hd_ovr.out")" = "4300|9247150" ]
-    [ -f "$HD_OVR/कोषपृष्ठम्८" ] && [ "$(xxd -p -l 4 "$HD_OVR/कोषसूची")" = "49534f4b" ]
+    [ -f "$HD_OVR/कोषपृष्ठम्८" ]
+    [ "$(xxd -p -l 4 "$HD_OVR/कोषसूची")" = "49534f4b" ]
     HD_CLI=$(YANTRA_STEPS=4000000000 YANTRA_FILES="$HD_OVR" sassembly-run build/kosha_t1.elf status 2>&1 || true)
     echo "$HD_CLI" | grep -q "वृक्षकुञ्ज्यः 4303 "
     # (d) --anchor-check-cmd: the check at start reads the recorded heads back from where --anchor-cmd sent them
@@ -91,13 +92,16 @@ if [ -n "$PG_BIN" ]; then
     cp "$TEST_DIR/hd_audit.old" "$HD_DIR/कोषसुरक्षालेखः"
     HD_RC=0
     ./scripts/kosha-serve --data "$HD_DIR" --port 15850 --anchor-check-cmd "cat '$HD_REMOTE'" > "$TEST_DIR/hd.out" 2> "$TEST_DIR/hd.err" || HD_RC=$?
-    [ "$HD_RC" -eq 3 ] && grep -q "does NOT match the head anchored in the copy read by --anchor-check-cmd" "$TEST_DIR/hd.err"
+    [ "$HD_RC" -eq 3 ]
+    grep -q "does NOT match the head anchored in the copy read by --anchor-check-cmd" "$TEST_DIR/hd.err"
     # a check command that fails, or returns nothing for a log that has entries, also stops the launcher
     HD_RC=0
     ./scripts/kosha-serve --data "$HD_DIR" --port 15850 --anchor-check-cmd "false" > "$TEST_DIR/hd.out" 2> "$TEST_DIR/hd.err" || HD_RC=$?
-    [ "$HD_RC" -eq 3 ] && grep -q "anchor-check-cmd failed" "$TEST_DIR/hd.err"
+    [ "$HD_RC" -eq 3 ]
+    grep -q "anchor-check-cmd failed" "$TEST_DIR/hd.err"
     HD_RC=0
     ./scripts/kosha-serve --data "$HD_DIR" --port 15850 --anchor-check-cmd "true" > "$TEST_DIR/hd.out" 2> "$TEST_DIR/hd.err" || HD_RC=$?
-    [ "$HD_RC" -eq 3 ] && grep -q "returned no recorded head" "$TEST_DIR/hd.err"
+    [ "$HD_RC" -eq 3 ]
+    grep -q "returned no recorded head" "$TEST_DIR/hd.err"
     echo "✓ Test 32: --strict survives deletion of the policy file, 30 simultaneous clients (queued and --sessions 8) overflow pages reached by 4,300 psql INSERTs & --anchor-check-cmd verified!"
 fi

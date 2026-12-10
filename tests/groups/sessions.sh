@@ -29,14 +29,16 @@ if [ -n "$PG_BIN" ]; then
     [ "$MS_ALL" = "90|32220" ]
     [ "$("$PG_BIN/psql" "$MS_CONN" -Atc "SELECT * FROM t WHERE id = 4007;")" = "4007|407|4" ]
 
-    # (b) a transaction is not interleaved: B, started while A is inside BEGIN..COMMIT, waits and then sees A's rows
+    # (b) v0.9.8: a reader beside an open transaction is not held up and sees none of its rows (before, it
+    #     waited for the COMMIT); once A has committed, both rows are there
     printf 'BEGIN;\nINSERT INTO t VALUES (7001, 1, 7);\n\\! sleep 1\nINSERT INTO t VALUES (7002, 1, 7);\nCOMMIT;\n' > "$TEST_DIR/ms_a.sql"
     "$PG_BIN/psql" "$MS_CONN" -At -f "$TEST_DIR/ms_a.sql" > "$TEST_DIR/ms_a.out" 2>&1 &
     MS_A=$!
     sleep 0.4
     MS_B=$("$PG_BIN/psql" "$MS_CONN" -Atc "SELECT COUNT(*), SUM(val1) FROM t WHERE id BETWEEN 7001 AND 7002;" | cut -d'|' -f1)
     wait "$MS_A"
-    [ "$MS_B" = "2" ]
+    [ "$MS_B" = "0" ]
+    [ "$("$PG_BIN/psql" "$MS_CONN" -Atc "SELECT COUNT(*), SUM(val1) FROM t WHERE id BETWEEN 7001 AND 7002;" | cut -d'|' -f1)" = "2" ]
     # a rolled-back transaction leaves nothing behind for the others
     printf 'BEGIN;\nINSERT INTO t VALUES (7003, 1, 7);\nROLLBACK;\n' > "$TEST_DIR/ms_r.sql"
     "$PG_BIN/psql" "$MS_CONN" -At -f "$TEST_DIR/ms_r.sql" > /dev/null 2>&1
@@ -95,7 +97,7 @@ if [ -n "$PG_BIN" ]; then
         -c "CREATE ROLE evil ADMIN DEPT 0 PASSWORD 'evilpw';" -c "BEGIN;" -c "ROLLBACK;" -c "INSERT INTO t VALUES (952, 1, 2);" 2>&1 || true)
     echo "$MS_RB" | grep -qx "bob"
     [ "$(echo "$MS_RB" | grep -c "ERROR:  access denied")" -eq 3 ]
-    ! echo "$MS_RB" | grep -q "INSERT 0 1"
+    if echo "$MS_RB" | grep -q "INSERT 0 1"; then false; fi
     [ "$(PGPASSWORD=secret123 "$PG_BIN/psql" "$MS_ADM" -Atc "SELECT * FROM pg_roles;" | grep -c "^evil|")" -eq 0 ]
     # bob stays connected while the admin drops the role: bob's next statement ends his session
     printf 'SELECT current_user;\n\\! sleep 1.5\nSELECT current_user;\nSELECT COUNT(*), SUM(val1) FROM t;\n' > "$TEST_DIR/ms_bob.sql"
@@ -125,7 +127,7 @@ if [ -n "$PG_BIN" ]; then
     wait "$MS_ONE" || true
     echo "$MS_RB2" | grep -qx "carol"
     echo "$MS_RB2" | grep -q "ERROR:  access denied"
-    ! echo "$MS_RB2" | grep -q "INSERT 0 1"
+    if echo "$MS_RB2" | grep -q "INSERT 0 1"; then false; fi
     # (f) the launcher starts the same thing (kosha-serve --front .. --sessions N), anchors the audit head
     #     between turns, and takes every server process down with it when it is stopped
     MS_ANCHOR="$TEST_DIR/ms_anchor/heads"
@@ -141,17 +143,20 @@ if [ -n "$PG_BIN" ]; then
     MS_L2=$(PGPASSWORD=secret123 "$PG_BIN/psql" "$MS_L" -At -c "SELECT current_user;" -c "INSERT INTO t VALUES (962, 1, 0);" 2>&1 || true)
     wait "$MS_L1"
     echo "$MS_L2" | grep -qx "paramtatv" && echo "$MS_L2" | grep -q "INSERT 0 1"
-    grep -qx "paramtatv" "$TEST_DIR/ms_l1.out" && grep -q "INSERT 0 1" "$TEST_DIR/ms_l1.out"
+    grep -qx "paramtatv" "$TEST_DIR/ms_l1.out"
+    grep -q "INSERT 0 1" "$TEST_DIR/ms_l1.out"
     [ "$(PGPASSWORD=secret123 "$PG_BIN/psql" "$MS_L" -Atc "SELECT COUNT(*), SUM(val1) FROM t WHERE id BETWEEN 961 AND 962;" | cut -d'|' -f1)" = "2" ]
     for _ in $(seq 1 160); do [ -s "$MS_ANCHOR" ] && break; sleep 0.05; done
     grep -Eq '^[^ ]+ [0-9]+ [0-9a-f]{64}$' "$MS_ANCHOR"
-    [ -s "$MS_SEC/.clock" ] && [ -s "$MS_SEC/.turn" ]
+    [ -s "$MS_SEC/.clock" ]
+    [ -s "$MS_SEC/.turn" ]
     kill "$MS_SERVE" 2>/dev/null || true
     wait "$MS_SERVE" 2>/dev/null || true
     sleep 0.3
-    ! pgrep -f "yantra-run --files $MS_SEC " > /dev/null
-    [ ! -e "$MS_SEC/.clock" ] && [ ! -e "$MS_SEC/.turn" ]
-    echo "✓ Test 31: several sessions at once (6 psql + 8 pgbench clients, transactions not interleaved, stores re-read per turn, named prepared statements, kosha-serve --sessions) & ROLLBACK keeps the session's role verified!"
+    if pgrep -f "yantra-run --files $MS_SEC " > /dev/null; then false; fi
+    [ ! -e "$MS_SEC/.clock" ]
+    [ ! -e "$MS_SEC/.turn" ]
+    echo "✓ Test 31: several sessions at once (6 psql + 8 pgbench clients, a reader beside an open transaction sees committed rows only, stores re-read per turn, named prepared statements, kosha-serve --sessions) & ROLLBACK keeps the session's role verified!"
 fi
 
 # Test group (continued): one query string with several statements, and the statement length limit
@@ -182,7 +187,7 @@ if [ -n "$PG_BIN" ]; then
     echo "$MQ_OUT" | grep -qx "3|6"
     echo "$MQ_OUT" | grep -qx "8"
     YANTRA_STEPS=200000000 YANTRA_FILES="$MQ_DIR" sassembly-run build/kosha_t1.elf find 2003 2>&1 | grep -q "वृक्षप्राप्तम् 2003 "
-    ! YANTRA_STEPS=200000000 YANTRA_FILES="$MQ_DIR" sassembly-run build/kosha_t1.elf find 2004 2>&1 | grep -q "वृक्षप्राप्तम् 2004 "
+    if YANTRA_STEPS=200000000 YANTRA_FILES="$MQ_DIR" sassembly-run build/kosha_t1.elf find 2004 2>&1 | grep -q "वृक्षप्राप्तम् 2004 "; then false; fi
     echo "✓ Test 31b: query strings with several statements, quoted ';', empty statements & statement length limit verified!"
 fi
 
@@ -260,8 +265,8 @@ if [ -n "$PG_BIN" ]; then
     # the files hold what the session was told (read by the CLI engine): 3031 was committed by the COMMIT
     # in the middle of its string, 3001 and 3032 were taken back with the rest of theirs
     YANTRA_STEPS=200000000 YANTRA_FILES="$V7_TX" sassembly-run build/kosha_t1.elf find 3031 2>&1 | grep -q "वृक्षप्राप्तम् 3031 "
-    ! YANTRA_STEPS=200000000 YANTRA_FILES="$V7_TX" sassembly-run build/kosha_t1.elf find 3001 2>&1 | grep -q "वृक्षप्राप्तम् 3001 "
-    ! YANTRA_STEPS=200000000 YANTRA_FILES="$V7_TX" sassembly-run build/kosha_t1.elf find 3032 2>&1 | grep -q "वृक्षप्राप्तम् 3032 "
+    if YANTRA_STEPS=200000000 YANTRA_FILES="$V7_TX" sassembly-run build/kosha_t1.elf find 3001 2>&1 | grep -q "वृक्षप्राप्तम् 3001 "; then false; fi
+    if YANTRA_STEPS=200000000 YANTRA_FILES="$V7_TX" sassembly-run build/kosha_t1.elf find 3032 2>&1 | grep -q "वृक्षप्राप्तम् 3032 "; then false; fi
 
     # (c) SELECTs share the turn; writers are alone; an open session is brought up to date by row changes
     v7_front "$V7_CC" 16605 10

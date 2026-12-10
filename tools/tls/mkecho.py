@@ -8,7 +8,8 @@ Run it under `yantra-run --files DIR --listen 127.0.0.1:PORT ELF`. DIR must hold
     tls_cert     the certificate, DER
     tls_entropy  32 secret octets
 (tools/tls/mkcert.sh makes all three) and may hold
-    tls_client_ca  one DER certificate with an Ed25519 key: the client is then asked for a certificate
+    tls_client_ca  one DER certificate (Ed25519 or P-256 key), the trust anchor: the client is then asked for a certificate
+    tls_revoked    SHA-256 fingerprints (32 octets each) of client or intermediate certificates to refuse
     tls_now        the time for validity periods, decimal seconds since 1970 (absent: periods are not checked)
 The server completes one handshake, answers every application record with "echo: " + the data,
 closes when the data starts with "quit", and prints "S<state> A<alert> L<alpn>" on standard output
@@ -27,7 +28,7 @@ def F(name):
     return f"`गुप्तवाहःॱ{NAMES[name]}`"
 
 
-FILES = {"nseed": b"tls_seed", "ncert": b"tls_cert", "nent": b"tls_entropy", "nca": b"tls_client_ca", "nnow": b"tls_now"}
+FILES = {"nseed": b"tls_seed", "ncert": b"tls_cert", "nent": b"tls_entropy", "nca": b"tls_client_ca", "nnow": b"tls_now", "nrv": b"tls_revoked"}
 L = []
 E = L.append
 E("module echo")
@@ -37,7 +38,7 @@ E("# event interface tag of the runtime (same words as the pgwire server declare
 E("global evtag = 6074869184201965907")
 E("global evval = 0")
 for name, size in [("rec", 16700), ("out", 26000), ("pl", 16700), ("msg", 16700), ("seedb", 32), ("certb", 8192), ("entb", 32),
-                   ("cab", 4096), ("nowb", 32), ("cnb", 64)]:
+                   ("cab", 4096), ("nowb", 32), ("cnb", 64), ("rvb", 2048)]:
     E(f"garr {name} b {size}")
 E("garr stt w 1")
 for name, text in FILES.items():
@@ -166,6 +167,13 @@ fn main() pub
             if {F('tls_client_ca')}(cab, stt[0], tm) == 0 {{
                 return 6
             }}
+        }}
+    }}
+    stt[0] = 99999
+    `अष्टकॱपत्रम्`(nrv, rvb, stt)
+    if stt[0] > 31 {{
+        if stt[0] < 2049 {{
+            {F('tls_revoked')}(rvb, stt[0])
         }}
     }}
     var have = 0

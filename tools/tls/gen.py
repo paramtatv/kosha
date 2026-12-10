@@ -25,7 +25,8 @@ NAMES = {
     # client certificates and what the server certificate is
     "tls_client_ca": "ग्राहकमूलम्", "tls_peer": "ग्राहकपत्रावस्था", "tls_peer_cn": "ग्राहकनाम",
     "tls_cert_sig": "पत्रमुद्राप्रकारः", "tls_cert_key": "पत्रकुञ्जीप्रकारः", "tls_retried": "पुनरभिवादनम्",
-    "tls_cert_hash": "पत्रसारः",
+    "tls_cert_hash": "पत्रसारः", "tls_revoked": "निरस्तपत्राणि", "ecver_test": "वक्रमुद्रापरीक्षा",
+    "gcm_test": "गणकमुद्रा", "tls_suite": "वाहकूटः",
 }
 MODULE_NAMES = dict(NAMES)
 
@@ -53,9 +54,13 @@ E()
 block("""
 # ============================================================================
 # गुप्तवाहः (tls13.t1) - KoshaDB pure Sassembly TLS 1.3 server (RFC 8446)
-#   exactly one configuration: TLS 1.3, TLS_CHACHA20_POLY1305_SHA256 (0x1303),
-#   key exchange x25519 (0x001d), certificate signature ed25519 (0x0807).
-#   No client certificates, no PSK / session tickets / 0-RTT, no HelloRetryRequest.
+#   TLS 1.3 only. Cipher suites TLS_CHACHA20_POLY1305_SHA256 (0x1303, taken whenever the client offers it)
+#   and TLS_AES_128_GCM_SHA256 (0x1301, bit-sliced AES and a table-free GHASH, see tools/tls/gen_aes.py);
+#   key exchange x25519 (0x001d, with HelloRetryRequest); server certificate key Ed25519 (0x0807) or
+#   ECDSA P-256 (0x0403). Client certificates: Ed25519 or P-256 keys, up to two intermediate CAs, the
+#   extensions basicConstraints / keyUsage / extendedKeyUsage, a revocation list of fingerprints; CA
+#   certificates may have RSA-2048 keys (sha256WithRSAEncryption is verified, see tools/tls/gen_rsa.py).
+#   No PSK / session tickets / 0-RTT, no RSA server key and no RSA client key.
 #   - FIPS 180-4 SHA-256 (incremental, any length), RFC 2104 HMAC, RFC 5869 HKDF
 #   - RFC 7748 X25519: Montgomery ladder, arithmetic conditional swap, no branch or
 #     index depends on the scalar (same instruction count for every scalar); the field
@@ -111,15 +116,19 @@ GARR = [
     ("ec", "w", EC_WORDS), ("exb", "b", 32), ("kb", "b", 32), ("ech", "b", 32), ("rv", "b", 32),
     ("rkk", "b", 32), ("rm", "b", 97), ("nbb", "b", 32), ("sgr", "b", 33), ("sgs", "b", 33), ("cvh", "b", 32),
     # client certificates
-    ("cca", "b", 4096), ("capk", "b", 32), ("casub", "b", 512), ("cpk", "b", 32), ("ccn", "b", 64),
-    ("vm", "b", 1024), ("vs", "b", 64),
+    ("cca", "b", 4096), ("capk", "b", 300), ("rw", "w", 490), ("rem", "b", 256), ("casub", "b", 512), ("cpk", "b", 65), ("ccn", "b", 64),
+    ("vm", "b", 1024), ("vs", "b", 64), ("vk", "b", 32), ("rvk", "b", 2048),
+    # AES-128-GCM
+    ("aw", "w", 24), ("rkp", "w", 176), ("gh", "w", 12), ("akb", "b", 64), ("ark", "b", 176), ("gk", "b", 32),
+    ("gkv", "b", 2), ("gtm", "b", 16),
 ]
 for n, t, sz in GARR:
     E(f"garr {n} {t} {sz}")
 for g in ["ready", "sbn", "stot", "adn", "certn", "trn", "hsn", "sidn", "st", "enc", "alpn", "outn", "rseq", "wseq",
           "flen", "alno", "vok", "kok", "cok", "sokone", "soktwo", "gok", "hrr", "creq", "cst", "ccs", "ccnl", "casl",
           "tnow", "skind", "ssig", "ecrdy", "sgerr", "dtag", "dlen", "dval", "xtbs", "xtbl", "xsig", "xsgo", "xsgl",
-          "xiso", "xisl", "xsuo", "xsul", "xnbf", "xnaf", "xkind", "xpko", "xpkl", "xcno", "xcnl"]:
+          "xiso", "xisl", "xsuo", "xsul", "xnbf", "xnaf", "xkind", "xpko", "xpkl", "xcno", "xcnl",
+          "xca", "xpl", "xku", "xeku", "xcrit", "cakind", "capl", "ckind", "rvn", "suite", "gyh", "gyl", "capkl", "rn0"]:
     E(f"global {g} = 0")
 E()
 
@@ -134,6 +143,25 @@ K256 = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 
         0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]
 IV256 = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
 
+E("# Little-endian octets of v, n of them (at most 7), into a[p ..].")
+block("""
+fn pk(a[], p, v, n)
+    var i = 0
+    var w = v
+    while i < n {
+        a[p + i] = w & 255
+        w = w >> 8
+        i = i + 1
+    }
+    return p + n
+end
+""")
+E()
+E("fn kset(p, v)")
+E("    kk[p] = v")
+E("    return 0")
+E("end")
+E()
 E("# Sizes every module array and loads the SHA-256 constants. Idempotent; every public routine calls it.")
 E("fn setup() pub")
 E("    if ready == 1 {")
@@ -142,7 +170,7 @@ E("    }")
 E("    sizes")
 E("    # the 64 round constants arrive two to a word and are spread out from the top down")
 for i in range(32):
-    E(f"    kk[{i}] = {K256[2 * i] + (K256[2 * i + 1] << 32)}")
+    E(f"    kset({i}, {K256[2 * i] + (K256[2 * i + 1] << 32)})")
 E("    var j = 32")
 E("    var v = 0")
 E("    while j > 0 {")
@@ -679,6 +707,9 @@ end
 # mode 1: encrypt, then write the tag to b[p+n .. p+n+16); returns 1.
 # mode 0: check the tag at b[p+n ..] in constant time; decrypt and return 1 only when it is right, else 0.
 fn aead(k[], kp, b[], p, n, mode)
+    if suite == 1 {
+        return gcm(k, kp, b, p, n, mode)
+    }
     cha_key(k, kp)
     cha_block(0)
     poly_init()
@@ -842,8 +873,12 @@ E()
 
 import gen_p256
 import gen_x509
-gen_p256.emit(E, block)
+import gen_aes
+import gen_rsa
+gen_aes.emit(E, block)
+gen_rsa.emit(E, block)
 gen_x509.emit(E, block)
+gen_p256.emit(E, block)
 
 # --------------------------------------------------------------------------- TLS record layer and handshake
 block("""
@@ -907,12 +942,19 @@ fn tls_init(sd[], ct[], cn, en[]) pub
     ccnl = 0
     tnow = 0
     sgerr = 0
+    rvn = 0
+    suite = 0
+    gkv[0] = 0
+    gkv[1] = 0
     if cert_scan(cert, 0, certn) == 0 {
         return 0
     }
     skind = xkind
     ssig = xsig
     if skind == 0 {
+        return 0
+    }
+    if skind > 2 {
         return 0
     }
     if skind == 1 {
@@ -934,10 +976,11 @@ fn tls_init(sd[], ct[], cn, en[]) pub
     return 1
 end
 
-# Ask the client for a certificate: ca[0 .. n) is one DER certificate with an Ed25519 key, and a client
-# certificate is accepted when that key signed it (a self-signed client certificate is accepted when it is
-# this very certificate). tm is the time in seconds since 1970 used for the validity periods, or 0 to skip
-# them. Call after वाहसज्जा and before the first record. Returns 1, or 0 when ca[] cannot be used; the
+# Ask the client for a certificate. ca[0 .. n) is one DER certificate, the trust anchor, with an Ed25519, a
+# P-256 or an RSA-2048 key (RSA keys sign certificates only: the client's own key is Ed25519 or P-256). The client sends its certificate and up to two intermediate CA certificates; the chain is
+# accepted when the last of them is signed by the anchor's key (a self-signed client certificate is accepted
+# when it is the anchor itself). tm is the time in seconds since 1970 used for the validity periods, or 0 to
+# skip them. Call after वाहसज्जा and before the first record. Returns 1, or 0 when ca[] cannot be used; the
 # handshake then proceeds without asking.
 fn tls_client_ca(ca[], n, tm) pub
     var i = 0
@@ -957,10 +1000,15 @@ fn tls_client_ca(ca[], n, tm) pub
     if cert_scan(cca, 0, n) == 0 {
         return 0
     }
-    if xkind != 1 {
+    if xkind == 0 {
         return 0
     }
-    if xpkl != 32 {
+    if xkind < 3 {
+        if xpkl != (32 + ((xkind - 1) * 33)) {
+            return 0
+        }
+    }
+    if xpkl > 300 {
         return 0
     }
     if xsul > 512 {
@@ -972,7 +1020,7 @@ fn tls_client_ca(ca[], n, tm) pub
         }
     }
     i = 0
-    while i < 32 {
+    while i < xpkl {
         capk[i] = cca[xpko + i]
         i = i + 1
     }
@@ -982,9 +1030,27 @@ fn tls_client_ca(ca[], n, tm) pub
         i = i + 1
     }
     casl = xsul
+    capkl = xpkl
+    cakind = xkind
+    capl = xpl
     tnow = tm
     creq = 1
     return 1
+end
+
+# Revoked certificates: l[0 .. n) is a list of SHA-256 fingerprints (32 octets each, at most 64 of them) of
+# client or intermediate certificates that must be refused. Call after वाहसज्जा. Returns how many were taken.
+fn tls_revoked(l[], n) pub
+    var i = 0
+    rvn = n / 32
+    if rvn > 64 {
+        rvn = 64
+    }
+    while i < (rvn * 32) {
+        rvk[i] = l[i]
+        i = i + 1
+    }
+    return rvn
 end
 
 # 0 = no client certificate was asked for, 1 = asked and the client sent none,
@@ -1025,6 +1091,12 @@ end
 # Key of the server certificate: 1 Ed25519, 2 P-256.
 fn tls_cert_key() pub
     return skind
+end
+
+# The cipher suite of this connection: 0 = TLS_CHACHA20_POLY1305_SHA256, 1 = TLS_AES_128_GCM_SHA256 (taken only
+# when the client does not offer the first).
+fn tls_suite() pub
+    return suite
 end
 
 # 1 when this handshake needed a HelloRetryRequest.
@@ -1132,7 +1204,7 @@ end
 # key and IV from a traffic secret
 fn traffic_keys(sec[], k[], iv[])
     var n = lab_key()
-    expand_label(sec, 0, lab, n, z32, 0, 0, 32, k, 0)
+    expand_label(sec, 0, lab, n, z32, 0, 0, 32 - (suite << 4), k, 0)
     n = lab_iv()
     expand_label(sec, 0, lab, n, z32, 0, 0, 12, iv, 0)
     return 0
@@ -1294,9 +1366,14 @@ fn hello_parse()
         return 50
     }
     i = 0
+    suite = 1
     while (i + 1) < cl {
         if hs[p + i] == 19 {
             if hs[p + i + 1] == 3 {
+                cok = 1
+                suite = 0
+            }
+            if hs[p + i + 1] == 1 {
                 cok = 1
             }
         }
@@ -1414,7 +1491,7 @@ fn build_server_hello()
     }
     var q = 39 + sidn
     fl[q] = 19
-    fl[q + 1] = 3
+    fl[q + 1] = 3 - (suite << 1)
     fl[q + 2] = 0
     fl[q + 3] = 0
     fl[q + 4] = 46
@@ -1469,6 +1546,42 @@ CV = b" " * 64 + b"TLS 1.3, server CertificateVerify" + b"\x00"
 assert len(CV) == 98
 E("# EncryptedExtensions, Certificate, CertificateVerify and Finished into fl[0 .. flen); the transcript and")
 E("# the application traffic secrets follow.")
+CVS = b"TLS 1.3, server CertificateVerify"
+CVC = b"TLS 1.3, client CertificateVerify"
+def lit(arr, pos, data, ind="    "):
+    """Statements that put the octets data at arr[pos ..] (pos is an expression or a number)."""
+    out = []
+    k = 0
+    while k < len(data):
+        ch = data[k:k + 7]
+        at = f"{pos} + {k}" if (k and not isinstance(pos, int)) else (str(pos + k) if isinstance(pos, int) else str(pos))
+        out.append(f"{ind}pk({arr}, {at}, {int.from_bytes(ch, 'little')}, {len(ch)})")
+        k += 7
+    return out
+
+
+E("# The octets a CertificateVerify signature covers into cvm[0 .. 130): 64 spaces, the context string of the")
+E("# server (c = 115) or the client (c = 99), a zero octet and the transcript hash th[].")
+E("fn cv_text(c)")
+E("    var i = 0")
+E("    while i < 64 {")
+E("        cvm[i] = 32")
+E("        i = i + 1")
+E("    }")
+for ln in lit("cvm", 64, CVS + b"\x00"):
+    E(ln)
+E("    if c == 99 {")
+for ln in lit("cvm", 73, b"client", "        "):
+    E(ln)
+E("    }")
+E("    i = 0")
+E("    while i < 32 {")
+E("        cvm[98 + i] = th[i]")
+E("        i = i + 1")
+E("    }")
+E("    return 0")
+E("end")
+E()
 E("fn build_flight()")
 block("""
     var q = 0
@@ -1503,19 +1616,33 @@ block("""
         fl[q] = 13
         fl[q + 1] = 0
         fl[q + 2] = 0
-        fl[q + 3] = 11
+        fl[q + 3] = 25
         fl[q + 4] = 0
         fl[q + 5] = 0
-        fl[q + 6] = 8
+        fl[q + 6] = 22
         fl[q + 7] = 0
         fl[q + 8] = 13
         fl[q + 9] = 0
-        fl[q + 10] = 4
+        fl[q + 10] = 6
         fl[q + 11] = 0
-        fl[q + 12] = 2
+        fl[q + 12] = 4
         fl[q + 13] = 8
         fl[q + 14] = 7
-        q = q + 15
+        fl[q + 15] = 4
+        fl[q + 16] = 3
+        fl[q + 17] = 0
+        fl[q + 18] = 50
+        fl[q + 19] = 0
+        fl[q + 20] = 8
+        fl[q + 21] = 0
+        fl[q + 22] = 6
+        fl[q + 23] = 8
+        fl[q + 24] = 7
+        fl[q + 25] = 4
+        fl[q + 26] = 3
+        fl[q + 27] = 4
+        fl[q + 28] = 1
+        q = q + 29
     }
     n = certn + 9
     fl[q] = 11
@@ -1542,14 +1669,8 @@ block("""
     tr_add(fl, 0, q)
     tr_hash()
 """)
-for i, ch in enumerate(CV):
-    E(f"    cvm[{i}] = {ch}")
 block("""
-    i = 0
-    while i < 32 {
-        cvm[98 + i] = th[i]
-        i = i + 1
-    }
+    cv_text(115)
     fl[q] = 15
     fl[q + 1] = 0
     fl[q + 2] = 0
@@ -1636,7 +1757,7 @@ block("""
     }
     q = 39 + sidn
     fl[q] = 19
-    fl[q + 1] = 3
+    fl[q + 1] = 3 - (suite << 1)
     fl[q + 2] = 0
     fl[q + 3] = 0
     fl[q + 4] = 12
@@ -1776,80 +1897,217 @@ fn hs_plain(r[], n, o[])
     return 0
 end
 
-# Check the client certificate hs[p .. p+cl) against the configured key. Returns 0 when it is accepted
-# (its key is then in cpk[], its common name in ccn[]), else the alert number.
-fn leaf_check(p, cl)
+# 1 when hs[sp .. sp+sl) is a signature of kind sa (1 Ed25519, 2 ecdsa-with-SHA256, 3 sha256WithRSAEncryption)
+# over hs[tp .. tp+tl) by the key of kind kq (1 Ed25519, 2 P-256, 3 RSA) at k[ko .. ko+kl).
+fn sig_ok(sa, tp, tl, sp, sl, kq, k[], ko, kl)
     var i = 0
-    var diff = 0
-    if cl > 4096 {
-        return 42
+    if sa != kq {
+        return 0
     }
-    if cert_scan(hs, p, cl) == 0 {
-        return 42
+    if sa == 3 {
+        sha256(hs, tp, tl, cvh, 0)
+        return rs_verify(cvh, hs, sp, sl, k, ko, kl)
     }
-    if xkind != 1 {
-        return 43
+    if sa == 2 {
+        sha256(hs, tp, tl, cvh, 0)
+        return ec_verify(cvh, 0, hs, sp, sl, k, ko)
     }
-    if xpkl != 32 {
-        return 42
+    if sa != 1 {
+        return 0
     }
-    if xsig != 1 {
-        return 43
+    if sl != 64 {
+        return 0
     }
-    if xsgl != 64 {
-        return 42
+    if tl > 1024 {
+        return 0
     }
-    if xtbl > 1024 {
-        return 43
-    }
-    if xcnl > 63 {
-        return 42
-    }
-    if xisl != casl {
-        return 48
-    }
-    while i < casl {
-        if hs[xiso + i] != casub[i] {
-            diff = 1
-        }
-        i = i + 1
-    }
-    if diff != 0 {
-        return 48
-    }
-    i = 0
-    while i < xtbl {
-        vm[i] = hs[xtbs + i]
+    while i < tl {
+        vm[i] = hs[tp + i]
         i = i + 1
     }
     i = 0
     while i < 64 {
-        vs[i] = hs[xsgo + i]
+        vs[i] = hs[sp + i]
         i = i + 1
-    }
-    if `वक्रमुद्राॱहस्ताक्षरपरीक्षा`(capk, vm, xtbl, vs) != 1 {
-        return 48
-    }
-    if tnow > 0 {
-        if tnow < xnbf {
-            return 42
-        }
-        if tnow > xnaf {
-            return 45
-        }
     }
     i = 0
     while i < 32 {
-        cpk[i] = hs[xpko + i]
+        vk[i] = k[ko + i]
         i = i + 1
     }
-    i = 0
-    while i < xcnl {
-        ccn[i] = hs[xcno + i]
-        i = i + 1
+    return `वक्रमुद्राॱहस्ताक्षरपरीक्षा`(vk, vm, tl, vs)
+end
+
+# 1 when hs[p .. p+n) is hs[q .. q+m) or (wh = 1) the anchor's subject.
+fn name_eq(p, n, q, m, wh)
+    var i = 0
+    var d = 0
+    if wh == 1 {
+        if n != casl {
+            return 0
+        }
+        while i < n {
+            d = d + (hs[p + i] ^ casub[i])
+            i = i + 1
+        }
+    } else {
+        if n != m {
+            return 0
+        }
+        while i < n {
+            d = d + (hs[p + i] ^ hs[q + i])
+            i = i + 1
+        }
     }
-    ccnl = xcnl
+    if d == 0 {
+        return 1
+    }
     return 0
+end
+
+# Check the client's certificate list hs[p0 .. e): the client certificate, then up to two intermediate CA
+# certificates, each signing the one before it; the last one sent must be signed by the anchor. Every
+# certificate must be inside its validity period (when the time is known), must not be on the revocation list,
+# must not carry an unknown critical extension, and must allow client authentication when it restricts its
+# use. Returns 0 when the chain is accepted (the client's key is then in cpk[], its kind in ckind, its common
+# name in ccn[]), else the alert number.
+fn chain_check(p0, e)
+    var p = p0
+    var idx = 0
+    var cl = 0
+    var i = 0
+    var q = 0
+    var ptp = 0
+    var ptl = 0
+    var psp = 0
+    var psl = 0
+    var psa = 0
+    var pio = 0
+    var pil = 0
+    var d = 0
+    while idx < 4 {
+        if idx > 0 {
+            if name_eq(pio, pil, 0, 0, 1) == 1 {
+                if (capl + 1) < idx {
+                    return 48
+                }
+                if sig_ok(psa, ptp, ptl, psp, psl, cakind, capk, 0, capkl) != 1 {
+                    return 48
+                }
+                return 0
+            }
+        }
+        if idx == 3 {
+            return 48
+        }
+        if (p + 3) > e {
+            return 48
+        }
+        cl = (hs[p] << 16) + (hs[p + 1] << 8) + hs[p + 2]
+        p = p + 3
+        if (p + cl + 2) > e {
+            return 50
+        }
+        if cl > 4096 {
+            return 42
+        }
+        if cert_scan(hs, p, cl) == 0 {
+            return 42
+        }
+        if xcrit == 1 {
+            return 43
+        }
+        if xeku == 2 {
+            return 43
+        }
+        if xkind == 0 {
+            return 43
+        }
+        if xkind < 3 {
+            if xpkl != (32 + ((xkind - 1) * 33)) {
+                return 42
+            }
+        } else {
+            if idx == 0 {
+                return 43
+            }
+            if xpkl > 300 {
+                return 42
+            }
+        }
+        sha256(hs, p, cl, cvh, 0)
+        q = 0
+        while q < rvn {
+            i = 0
+            d = 0
+            while i < 32 {
+                d = d + (cvh[i] ^ rvk[(q * 32) + i])
+                i = i + 1
+            }
+            if d == 0 {
+                return 44
+            }
+            q = q + 1
+        }
+        if tnow > 0 {
+            if tnow < xnbf {
+                return 42
+            }
+            if tnow > xnaf {
+                return 45
+            }
+        }
+        if idx == 0 {
+            if (xku & 65664) == 0 {
+                return 43
+            }
+            if xcnl > 63 {
+                return 42
+            }
+            ckind = xkind
+            i = 0
+            while i < xpkl {
+                cpk[i] = hs[xpko + i]
+                i = i + 1
+            }
+            i = 0
+            while i < xcnl {
+                ccn[i] = hs[xcno + i]
+                i = i + 1
+            }
+            ccnl = xcnl
+        } else {
+            if xca != 1 {
+                return 48
+            }
+            if (xku & 65540) == 0 {
+                return 48
+            }
+            if (xpl + 1) < idx {
+                return 48
+            }
+            if name_eq(pio, pil, xsuo, xsul, 0) == 0 {
+                return 48
+            }
+            if sig_ok(psa, ptp, ptl, psp, psl, xkind, hs, xpko, xpkl) != 1 {
+                return 48
+            }
+        }
+        ptp = xtbs
+        ptl = xtbl
+        psp = xsgo
+        psl = xsgl
+        psa = xsig
+        pio = xiso
+        pil = xisl
+        p = p + cl
+        p = p + 2 + ((hs[p] << 8) + hs[p + 1])
+        if p > e {
+            return 50
+        }
+        idx = idx + 1
+    }
+    return 48
 end
 
 # The client's Certificate message hs[0 .. n). An empty list is "no certificate" (tls_peer stays 1).
@@ -1872,16 +2130,7 @@ fn client_cert(n, o[])
         cst = 0
         return 0
     }
-    if ll < 5 {
-        send_alert(o, 50)
-        return 0
-    }
-    var cl = (hs[8] << 16) + (hs[9] << 8) + hs[10]
-    if (cl + 13) > n {
-        send_alert(o, 50)
-        return 0
-    }
-    var a = leaf_check(11, cl)
+    var a = chain_check(8, n)
     if a != 0 {
         send_alert(o, a)
         return 0
@@ -1891,44 +2140,41 @@ fn client_cert(n, o[])
     return 0
 end
 
-# The client's CertificateVerify hs[0 .. n): an Ed25519 signature by the certificate's key over the transcript.
+# The client's CertificateVerify hs[0 .. n): a signature by the certificate's key over the transcript, Ed25519
+# (0x0807) or ecdsa_secp256r1_sha256 (0x0403) according to the key.
 fn client_cv(n, o[])
     var i = 0
-    if n != 72 {
+    var sl = 0
+    if n < 9 {
         send_alert(o, 50)
         return 0
     }
-    if hs[4] != 8 {
+    sl = (hs[6] << 8) + hs[7]
+    if (sl + 8) != n {
+        send_alert(o, 50)
+        return 0
+    }
+    if ((hs[4] << 8) + hs[5]) != (2055 - ((ckind - 1) * 1028)) {
         send_alert(o, 47)
-        return 0
-    }
-    if hs[5] != 7 {
-        send_alert(o, 47)
-        return 0
-    }
-    if hs[6] != 0 {
-        send_alert(o, 50)
-        return 0
-    }
-    if hs[7] != 64 {
-        send_alert(o, 50)
         return 0
     }
     tr_hash()
-""")
-for i, ch in enumerate(b" " * 64 + b"TLS 1.3, client CertificateVerify" + b"\x00"):
-    E(f"    cvm[{i}] = {ch}")
-block("""
-    while i < 32 {
-        cvm[98 + i] = th[i]
-        i = i + 1
+    cv_text(99)
+    if ckind == 2 {
+        sha256(cvm, 0, 130, cvh, 0)
+        i = ec_verify(cvh, 0, hs, 8, sl, cpk, 0)
+    } else {
+        if sl != 64 {
+            send_alert(o, 50)
+            return 0
+        }
+        while i < 64 {
+            vs[i] = hs[8 + i]
+            i = i + 1
+        }
+        i = `वक्रमुद्राॱहस्ताक्षरपरीक्षा`(cpk, cvm, 130, vs)
     }
-    i = 0
-    while i < 64 {
-        vs[i] = hs[8 + i]
-        i = i + 1
-    }
-    if `वक्रमुद्राॱहस्ताक्षरपरीक्षा`(cpk, cvm, 130, vs) != 1 {
+    if i != 1 {
         send_alert(o, 51)
         return 0
     }
@@ -2243,6 +2489,67 @@ fn tls_close(o[]) pub
 end
 """)
 
+
+
+def peephole(lines):
+    """Runs of constant stores into consecutive elements of one byte array become pk() calls: a store costs
+    about 93 octets of image, a call about 64 whatever the number of octets (up to 7) it writes."""
+    import re
+    barr = {n for n, t, _ in GARR if t == "b"}
+    pat = re.compile(r"^(\s*)(\w+)\[(.*)\] = (\d+|0x[0-9a-fA-F]+)$")
+    out = []
+    params = set()
+    run = []   # (indent, arr, base, off, val)
+
+    def flush():
+        k = 0
+        while k < len(run):
+            ch = run[k:k + 7]
+            ind, arr, base, off, _ = ch[0]
+            if len(run) == 1:
+                at = base if off == 0 and base else (f"{base} + {off}" if base else str(off))
+                out.append(f"{ind}{arr}[{at}] = {ch[0][4]}")
+            else:
+                at = (f"{base} + {off}" if off else base) if base else str(off)
+                v = sum(c[4] << (8 * j) for j, c in enumerate(ch))
+                out.append(f"{ind}pk({arr}, {at}, {v}, {len(ch)})")
+            k += 7
+        run.clear()
+
+    for ln in lines:
+        m = re.match(r"^fn \w+\((.*?)\)", ln)
+        if m:
+            flush()
+            params = {q.strip()[:-2] for q in m.group(1).split(",") if q.strip().endswith("[]")}
+            out.append(ln)
+            continue
+        m = pat.match(ln)
+        if m and (m.group(2) in barr or m.group(2) in params) and int(m.group(4), 0) < 256:
+            ind, arr, idx, val = m.group(1), m.group(2), m.group(3).strip(), int(m.group(4), 0)
+            mm = re.match(r"^(.*\S)\s*\+\s*(\d+)$", idx)
+            if re.fullmatch(r"\d+", idx):
+                base, off = "", int(idx)
+            elif mm and "(" not in mm.group(1) and "[" not in mm.group(1):
+                base, off = mm.group(1), int(mm.group(2))
+            elif re.fullmatch(r"\w+", idx):
+                base, off = idx, 0
+            else:
+                flush()
+                out.append(ln)
+                continue
+            if run and (run[-1][0], run[-1][1], run[-1][2]) == (ind, arr, base) and run[-1][3] + 1 == off:
+                run.append((ind, arr, base, off, val))
+            else:
+                flush()
+                run.append((ind, arr, base, off, val))
+            continue
+        flush()
+        out.append(ln)
+    flush()
+    return out
+
+
+L[:] = peephole(L)
 SRC = "\n".join(L) + "\n"
 
 # a local or parameter must never share a name with a module array or scalar

@@ -6,12 +6,18 @@ The server's instruction count for a given session is the same every time, so th
 bisection, every instruction count at which a file in the data directory changes. For the state left by a
 stop after each of those file writes it starts a new server on a copy and checks that
 
-  * SELECT * FROM t returns the rows from before the transaction or the rows after it, nothing else;
+  * SELECT * FROM t returns the rows from before the transaction or the rows after it, nothing else - and,
+    in the scenarios that name more queries (texts, vectors, graph, dynamic tables), all of them together
+    show the state before or the state after, never a mixture of stores;
   * the CLI engine reads the same rows from that directory;
   * a further session of writes then gives the same rows as on the untouched or the finished copy.
 
 Usage: tools/crash/sweep_pg.py --psql /path/to/psql [--elf build/kosha_pg.elf] [--cli build/kosha_t1.elf]
        [--port 16300] [--work DIR] [--scenario NAME ...] [--points N] [--coarse N] [-v]
+       [--key-file PEM]   (data files encrypted at rest: the key reaches every process through YANTRA_INPUT,
+                           as scripts/kosha-serve --key-file hands it over; it is never in the data directory)
+       [--torn]           (also: at the stop that leaves a whole journal, damage the journal file in every
+                           way a cut-short write can and require the state before the commit)
 --points N checks only N of the file-write boundaries, spread evenly (0 = all). --coarse N is the quick
 mode: N evenly spaced stops instead of finding every file write. Ports: one, 16300 by default.
 Exit status 0 when every state passes, 1 otherwise.
@@ -19,6 +25,8 @@ Exit status 0 when every state passes, 1 otherwise.
 import argparse, hashlib, os, shutil, subprocess, sys, tempfile, time
 
 BIG = 4_000_000_000
+ENV_KEY = {}
+JFILE = "कोषदैनिकी"
 
 
 def state(d):
@@ -41,11 +49,13 @@ class Rig:
         self.elf, self.cli, self.psql, self.port, self.work = a.elf, a.cli, a.psql, a.port, work
         self.sessions = 0
         self.coarse = a.coarse
+        self.torn = a.torn
+        self.queries = []
 
     def serve(self, d, sql, steps=BIG, verdict=None):
         """One server process on directory d, one psql session with the statements in sql. Returns psql's output."""
         err = os.path.join(self.work, "srv.err")
-        env = dict(os.environ, YANTRA_STEPS=str(steps), YANTRA_FILES=d)
+        env = dict(os.environ, YANTRA_STEPS=str(steps), YANTRA_FILES=d, **ENV_KEY)
         if verdict:
             env["YANTRA_VERDICT"] = verdict
         with open(err, "w") as ef:
@@ -76,11 +86,19 @@ class Rig:
         return out
 
     def rows(self, d):
-        out = self.serve(d, ["SELECT * FROM t;"])
-        return "\n".join(sorted(l for l in out.splitlines() if l.strip()))
+        """What a new server shows: table t, then every further query of the scenario under its own heading."""
+        out = self.serve(d, ["SELECT * FROM t;"] + [x for q in self.queries for x in ("SELECT 987654321;", q)])
+        parts = out.split("987654321\n")
+        text = "\n".join(sorted(l for l in parts[0].splitlines() if l.strip()))
+        for q, part in zip(self.queries, parts[1:]):
+            text += "\n-- " + q + "\n" + "\n".join(l for l in part.splitlines() if l.strip())
+        return text
+
+    def t_rows(self, text):
+        return text.split("\n-- ")[0]
 
     def cli_rows(self, d):
-        env = dict(os.environ, YANTRA_STEPS=str(BIG), YANTRA_FILES=d)
+        env = dict(os.environ, YANTRA_STEPS=str(BIG), YANTRA_FILES=d, **ENV_KEY)
         p = subprocess.run(["yantra-run", "--files", d, self.cli, "select", "0"], env=env, capture_output=True)
         keep = [l.split(" | पृष्ठम्")[0] for l in p.stdout.decode("utf-8", "replace").splitlines() if l.startswith("पङ्क्तिः ")]
         # "पङ्क्तिः 101 | 25000 | 1" -> "101|25000|1"
@@ -103,17 +121,91 @@ SCENARIOS = {
     "single-file": ([],
                     ["UPDATE t SET val1 = 77 WHERE id = 102;"],
                     ["INSERT INTO t VALUES (300, 8, 2);"]),
+    # one COMMIT that changes two row pages, the manifest, the text store, the vector store, the graph store
+    # and a dynamic table: every store has to be on the same side of it
+    "all-stores": (["CREATE TABLE led (id INT, amt INT);", "INSERT INTO led VALUES (1, 10);",
+                    "INSERT INTO vecs VALUES (101, '[1, 2, 3, 4]');", "UPDATE t SET name = 'alpha' WHERE id = 101;",
+                    "SELECT * FROM cypher('g', $$ CREATE (:S {id: 101, val: 5}) $$) AS (v agtype);",
+                    "SELECT * FROM cypher('g', $$ CREATE (:S {id: 102, val: 6}) $$) AS (v agtype);"],
+                   ["BEGIN;", "UPDATE t SET val1 = 1 WHERE id = 101;", "UPDATE t SET val1 = 2 WHERE id = 103;",
+                    "UPDATE t SET name = 'beta' WHERE id = 102;", "INSERT INTO vecs VALUES (102, '[5, 6, 7, 8]');",
+                    "SELECT * FROM cypher('g', $$ CREATE (101)-[:KNOWS {w: 3}]->(102) $$) AS (e agtype);",
+                    "INSERT INTO led VALUES (2, 20);", "COMMIT;"],
+                   ["UPDATE t SET val1 = 5 WHERE id = 102;", "INSERT INTO led VALUES (3, 30);",
+                    "INSERT INTO vecs VALUES (103, '[9, 9, 9, 9]');"],
+                   ["SELECT id, name FROM t WHERE id = 102;", "SELECT id, name FROM t WHERE id = 101;",
+                    "SELECT id, dist FROM vecs ORDER BY emb <-> '[0, 0, 0, 0]' LIMIT 5;",
+                    "SELECT * FROM cypher('g', $$ MATCH (a {id: 101})-[:KNOWS*1..2]->(b) RETURN b $$) AS (v agtype);",
+                    "SELECT * FROM led;"]),
+    # a dynamic-table store that has grown past its main file (more than 512 rows): one save writes a segment
+    # file, the main file and the totals file, here together with a row page of table t and the manifest
+    "grown-table": (["CREATE TABLE big (id INT, amt INT);", "BEGIN;"]
+                    + ["INSERT INTO big VALUES (%d, %d);" % (i, 7 * i) for i in range(1, 531)] + ["COMMIT;"],
+                    ["BEGIN;", "INSERT INTO big VALUES (531, 3717);", "INSERT INTO big VALUES (532, 3724);",
+                     "UPDATE t SET val1 = 9 WHERE id = 101;", "COMMIT;"],
+                    ["INSERT INTO big VALUES (533, 1);", "UPDATE t SET val1 = 5 WHERE id = 102;"],
+                    ["SELECT * FROM big WHERE id = 1;", "SELECT * FROM big WHERE id = 530;",
+                     "SELECT * FROM big WHERE id = 531;", "SELECT * FROM big WHERE id = 532;",
+                     "SELECT * FROM big WHERE id = 533;"]),
 }
 
 
+def journal_targets(journal):
+    """File names of the images in a plain journal (overflow pages: the page prefix plus one octet)."""
+    import struct
+    names, at = [], 32
+    for _ in range(struct.unpack_from("<Q", journal, 16)[0]):
+        kind, nl, dl = struct.unpack_from("<QQQ", journal, at)
+        name = journal[at + 24:at + 24 + nl]
+        names.append(name + bytes([kind]) if kind else name)
+        at += 24 + nl + dl
+    return names
+
+
+def torn_cases(journal, plain):
+    """Every way a cut-short write of the journal file can look: cut at an offset of each class (header, first
+    record header, middle of an image, start and middle of the last record, the sums at the end), the full
+    length with zeros from such an offset on, and single changed bits. With a master key the file is one
+    encrypted image and the offsets are taken by position only."""
+    import struct
+    n = len(journal)
+    offs = {"empty file": 0, "cut inside the magic": 4, "cut after the magic": 8, "cut inside the header": 20,
+            "cut at the end of the header": 32, "cut in the middle": n // 2, "cut 17 octets short": n - 17,
+            "cut inside the sums": n - 9, "cut one octet short": n - 1}
+    if plain and journal[:8] == b"KOSHAJN2":
+        cnt = struct.unpack_from("<Q", journal, 16)[0]
+        at, starts = 32, []
+        for _ in range(cnt):
+            kind, nl, dl = struct.unpack_from("<QQQ", journal, at)
+            starts.append((at, nl, dl))
+            at += 24 + nl + dl
+        assert at == n - 16, "journal does not parse"
+        f, l = starts[0], starts[-1]
+        offs.update({"cut inside the first record header": f[0] + 10, "cut inside the first name": f[0] + 24 + f[1] // 2,
+                     "cut inside the first image": f[0] + 24 + f[1] + f[2] // 2, "cut before the last record": l[0],
+                     "cut inside the last record header": l[0] + 12, "cut inside the last image": l[0] + 24 + l[1] + l[2] // 2,
+                     "cut before the sums": n - 16})
+    cases = [(k, journal[:v]) for k, v in offs.items()]
+    for k, v in offs.items():
+        if 0 < v < n and journal[v:] != bytes(n - v):
+            cases.append((k.replace("cut", "zeros from") + " (full length)", journal[:v] + bytes(n - v)))
+    for label, pos in (("bit changed in the header", 17), ("bit changed in the middle", n // 2),
+                       ("bit changed in the last image", n - 20), ("bit changed in the sums", n - 3)):
+        b = bytearray(journal); b[pos] ^= 0x10
+        cases.append((label, bytes(b)))
+    cases.append(("followed by 100 more octets", journal + bytes(range(100))))
+    return cases
+
+
 def scenario(rig, name, npoints, verbose):
-    prep, txn, follow = SCENARIOS[name]
+    prep, txn, follow = SCENARIOS[name][:3]
+    rig.queries = SCENARIOS[name][3] if len(SCENARIOS[name]) > 3 else []
     work = os.path.join(rig.work, name)
     os.makedirs(work, exist_ok=True)
     base = os.path.join(work, "base")
     shutil.rmtree(base, ignore_errors=True)
     os.makedirs(base)
-    env = dict(os.environ, YANTRA_STEPS="20000000", YANTRA_FILES=base)
+    env = dict(os.environ, YANTRA_STEPS="200000000", YANTRA_FILES=base, **ENV_KEY)
     subprocess.run(["yantra-run", "--files", base, rig.cli], env=env, capture_output=True)   # rows 101, 102, 103
     if prep:
         rig.serve(base, prep)
@@ -158,16 +250,18 @@ def scenario(rig, name, npoints, verbose):
     while at(lo) != state(base) and lo > 1:
         lo //= 2
     if rig.coarse:
-        # quick mode: no bisection. The same session without its last statement shows what everything
-        # before the commit costs; `coarse` stops are spread from there to the end, and each distinct
-        # state they leave is checked once.
-        pre = copy(base, os.path.join(work, "pre"))
-        rig.serve(pre, txn[:-1], BIG, vf)
-        pre_steps = [int(l.split()[1]) for l in open(vf).read().splitlines() if l.startswith("steps ")][0]
-        lo = max(lo, min(pre_steps, total) * 9 // 10)
+        # quick mode: the first file write is found by bisection (every stop before it leaves the base state);
+        # `coarse` stops are spread from there to the end, and each distinct state they leave is checked once.
+        first_lo, first_hi = lo, total
+        while first_hi - first_lo > 1:
+            mid = (first_lo + first_hi) // 2
+            if at(mid) == state(base):
+                first_lo = mid
+            else:
+                first_hi = mid
         seen = {state(base)}
-        for i in range(1, rig.coarse + 1):
-            n = lo + (total - lo) * i // (rig.coarse + 1)
+        for i in range(0, rig.coarse + 1):
+            n = first_hi + (total - first_hi) * i // (rig.coarse + 1)
             if at(n) not in seen:
                 seen.add(at(n))
                 bounds.append(n)
@@ -190,7 +284,7 @@ def scenario(rig, name, npoints, verbose):
         else:
             bad.append((steps, which, "rows are neither the old nor the new set: " + r.replace("\n", " ; ")[:160]))
             continue
-        if c != r:
+        if c != rig.t_rows(r):
             bad.append((steps, which, "the CLI reads other rows than the server: " + c.replace("\n", " ; ")[:160]))
             continue
         rig.serve(d, follow)
@@ -199,8 +293,60 @@ def scenario(rig, name, npoints, verbose):
             bad.append((steps, which, "after the later session the rows differ from the %s copy: %s" % (side, f.replace("\n", " ; ")[:160])))
         elif verbose:
             print("    stop at %d (after file write %d of %d) -> %s" % (steps, which, len(bounds), side))
-    print("%-20s total %d insns | %s %d | stops checked %d | failures %d" %
-          (name, total, "distinct states seen" if rig.coarse else "file writes", len(bounds), len(pick), len(bad)))
+    ttext = ""
+    if rig.torn:
+        jstop = None
+        for steps in bounds:
+            d = copy(base, os.path.join(work, "jprobe"))
+            rig.serve(d, txn, steps)
+            jf = os.path.join(d, JFILE)
+            if os.path.exists(jf) and os.path.getsize(jf) > 8 + (56 if ENV_KEY else 0):   # more than an emptied one
+                jstop = copy(d, os.path.join(work, "jstop"))
+                break
+        if jstop is None:
+            if len(bounds) > 1 and name != "single-file":
+                bad.append((0, 0, "no stop left a journal in the journal file"))
+            else:
+                ttext = " | one file written by the commit, no journal"
+        else:
+            journal = open(os.path.join(jstop, JFILE), "rb").read()
+            cases = torn_cases(journal, plain=not ENV_KEY)
+            for label, data in cases:
+                d = copy(jstop, os.path.join(work, "jcase"))
+                open(os.path.join(d, JFILE), "wb").write(data)
+                r = rig.rows(d)
+                if r != old_rows:
+                    bad.append((0, 0, "journal %s: not the state before the commit: %s" % (label, r.replace("\n", " ; ")[:200])))
+                    continue
+                if len(data) > 8 and os.path.getsize(os.path.join(d, JFILE)) != 8 + (56 if ENV_KEY else 0):
+                    bad.append((0, 0, "journal %s: the damaged journal was not removed" % label))
+                    continue
+                rig.serve(d, follow)
+                if rig.rows(d) != old_f:
+                    bad.append((0, 0, "journal %s: after the later session the state differs from the old copy" % label))
+            d = copy(jstop, os.path.join(work, "jcase"))
+            if rig.rows(d) != new_rows:
+                bad.append((0, 0, "whole journal: not the state after the commit"))
+            # a file write that was cut short while the journal was being written out: with the whole journal
+            # still there, each of its files in turn is cut in half, emptied, or missing - the start repairs it
+            ntarget = 0
+            if not ENV_KEY:
+                for tname in journal_targets(journal):
+                    for how in ("half", "empty", "missing"):
+                        d = copy(jstop, os.path.join(work, "jcase"))
+                        tf = os.path.join(os.fsencode(d), tname)
+                        old = open(tf, "rb").read() if os.path.exists(tf) else b""
+                        if how == "missing":
+                            if os.path.exists(tf):
+                                os.remove(tf)
+                        else:
+                            open(tf, "wb").write(old[:len(old) // 2] if how == "half" else b"")
+                        ntarget += 1
+                        if rig.rows(d) != new_rows:
+                            bad.append((0, 0, "file of the journal %s (%r): not repaired at the next start" % (how, tname[-12:])))
+            ttext = " | journal %d octets, %d damaged-journal cases, %d cut-short file cases" % (len(journal), len(cases), ntarget)
+    print("%-20s total %d insns | %s %d | stops checked %d | failures %d%s" %
+          (name, total, "distinct states seen" if rig.coarse else "file writes", len(bounds), len(pick), len(bad), ttext))
     for b in bad[:12]:
         print("    FAIL: stop at %d (after file write %d): %s" % b)
     return len(bad)
@@ -216,9 +362,13 @@ def main():
     ap.add_argument("--scenario", action="append")
     ap.add_argument("--points", type=int, default=0)
     ap.add_argument("--coarse", type=int, default=0)
+    ap.add_argument("--key-file")
+    ap.add_argument("--torn", action="store_true")
     ap.add_argument("-v", action="store_true")
     a = ap.parse_args()
     a.elf, a.cli = os.path.abspath(a.elf), os.path.abspath(a.cli)
+    if a.key_file:
+        ENV_KEY.update(YANTRA_INPUT=os.path.abspath(a.key_file), YANTRA_INPUT_NAME="kosha_master.pem")
     work = a.work or tempfile.mkdtemp(prefix="kosha_crash_pg.")
     os.makedirs(work, exist_ok=True)
     rig = Rig(a, work)

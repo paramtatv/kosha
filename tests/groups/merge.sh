@@ -1,7 +1,8 @@
 # Test group "merge" (v0.9.7): features of this release used together.
 # Test 41: several sessions (kosha-front --sessions) writing at once on a table with overflow pages, where a
 # single server would leave pages on disk (lazy page loading). The first merged build lost rows here: a session
-# applied the other sessions' row changes to pages it had not loaded. Lazy loading is off under --sessions.
+# applied the other sessions' row changes to pages it had not loaded. Since v0.9.8 lazy loading is on under
+# --sessions: changes to a page left on disk go to its summary, and the page is read when a statement needs it.
 if [ -n "$PG_BIN" ]; then
     MG_D="$TEST_DIR/mg_data"; mkdir -p "$MG_D"
     YANTRA_STEPS=20000000000 YANTRA_FILES="$MG_D" sassembly-run build/kosha_t1.elf bench-ops 6000 >/dev/null 2>&1
@@ -23,8 +24,8 @@ if [ -n "$PG_BIN" ]; then
     [ "$(echo "$MG_W" | cut -d'|' -f1)" -eq $((6000 + MG_KEYS)) ]
     MG_CLI=$(YANTRA_STEPS=20000000000 YANTRA_FILES="$MG_D" sassembly-run build/kosha_t1.elf select 0 2>/dev/null | grep -a -o 'पङ्क्तिगणः [0-9]* | योगफलम् [0-9]*')
     [ "$MG_CLI" = "पङ्क्तिगणः $(echo "$MG_W" | cut -d'|' -f1) | योगफलम् $(echo "$MG_W" | cut -d'|' -f2)" ]
-    [ ! -e "$MG_D/कोषपृष्ठसार" ]
-    echo "✓ Test 41: 8 sessions writing at once on a 6,000-row table with overflow pages - no stale read, no lost row ($((6000 + MG_KEYS)) rows, the CLI reads the same count and sum), no lazy-page file under --sessions!"
+    [ -f "$MG_D/कोषपृष्ठसार" ]
+    echo "✓ Test 41: 8 sessions writing at once on a 6,000-row table with overflow pages - no stale read, no lost row ($((6000 + MG_KEYS)) rows, the CLI reads the same count and sum), with lazy page loading under --sessions!"
 else
     echo "✓ Test 41: sessions on a table with overflow pages skipped (needs psql)"
 fi

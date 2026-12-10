@@ -92,7 +92,7 @@ lim_has "$LIM_DIR" "उन्मूलनम्सफलम् 9101" delete 9101
 lim_has "$LIM_DIR" "^लेनस्थितिः | " txn 20000
 [ "$(lim_next "$LIM_DIR")" -lt 1025 ]
 [ "$(lim_size "$LIM_DIR/कोषसूची")" -lt 8300 ]
-! grep -q "लेनदेनसीमा" "$TEST_DIR/lim.out"
+if grep -q "लेनदेनसीमा" "$TEST_DIR/lim.out"; then false; fi
 [ "$(lim_sum "$LIM_DIR")" = "पङ्क्तिगणः $LIM_BC | योगफलम् $((LIM_BS + 5))" ]
 lim_has "$LIM_DIR" "निवेशःसफलः 9300" insert 9300 1 1
 [ "$(lim_sum "$LIM_DIR")" = "पङ्क्तिगणः $((LIM_BC + 1)) | योगफलम् $((LIM_BS + 6))" ]
@@ -129,7 +129,8 @@ for stop in 1 2 3 4; do
     [ "$(lim_next "$d")" -eq 1024 ]
     lim_has "$d" "^लेनहिमः | 1" txn 0 9
     [ "$(lim_sum "$d")" = "$LIM_TRUTH" ]
-    [ "$(lim_next "$d")" -eq 2 ] && [ "$(lim_rows "$d" other)" -eq 0 ]
+    [ "$(lim_next "$d")" -eq 2 ]
+    [ "$(lim_rows "$d" other)" -eq 0 ]
 done
 # the same with transaction 1 aborted and a deleting transaction aborted (the deleted row must stay visible)
 LIM_AB="$TEST_DIR/lim_aborted"
@@ -157,7 +158,8 @@ lim_has "$LIM_BIG" "निवेशाः 6000 " bench-ops 6000
 lim_has "$LIM_BIG" "निवेशःसफलः 9001" insert 9001 4242 3
 LIM_BIGT=$(lim_sum "$LIM_BIG")
 lim_has "$LIM_BIG" "^लेनहिमः | 1" txn 0 9
-[ "$(xxd -p -l 4 "$LIM_BIG/कोषसूची")" = "49534f4b" ] && [ "$(lim_size "$LIM_BIG/कोषसूची")" -eq 72 ]
+[ "$(xxd -p -l 4 "$LIM_BIG/कोषसूची")" = "49534f4b" ]
+[ "$(lim_size "$LIM_BIG/कोषसूची")" -eq 72 ]
 [ "$(lim_sum "$LIM_BIG")" = "$LIM_BIGT" ]
 lim_has "$LIM_BIG" "वृक्षप्राप्तम् 5999 | पृष्ठम् 11 | मानम् 99985 " find 5999
 lim_has "$LIM_BIG" "वृक्षकुञ्ज्यः 6001 " status
@@ -199,7 +201,7 @@ if [ -n "$PG_BIN" ]; then
     LIM_PG2=$(lim_psql "$LIM_DIR" 15731 "SELECT COUNT(*), SUM(val1) FROM t;" "SELECT * FROM t WHERE id = 9400;" "SELECT * FROM t WHERE id = 9300;" "INSERT INTO t VALUES (9401, 1, 4);" "SELECT COUNT(*), SUM(val1) FROM t;")
     echo "$LIM_PG2" | grep -qx "$LIM_PGC|$((LIM_PGS + 40))"
     echo "$LIM_PG2" | grep -qx "9400|40|4"
-    ! echo "$LIM_PG2" | grep -q "^9300|"
+    if echo "$LIM_PG2" | grep -q "^9300|"; then false; fi
     echo "$LIM_PG2" | grep -qx "$((LIM_PGC + 1))|$((LIM_PGS + 41))"
     # a database at the id threshold but not yet frozen (the CLI has not written since) is served as it is
     LIM_PG3=$(lim_psql "$TEST_DIR/lim_pre" 15732 "SELECT COUNT(*), SUM(val1) FROM t;" "INSERT INTO t VALUES (9500, 9, 1);" "SELECT COUNT(*), SUM(val1) FROM t;")

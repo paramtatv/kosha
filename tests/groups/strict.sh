@@ -45,7 +45,7 @@ if [ -n "$PG_BIN" ]; then
         -c "SELECT t.id, t.val1, d.id, d.budget FROM t JOIN depts d ON t.val2 = d.id;" \
         -c "UPDATE t SET val1=9 WHERE id=103;" -c "UPDATE t SET name = 'x;y WHERE' WHERE id = 103;" \
         -c "DELETE FROM t WHERE id = 101;" -c "INSERT INTO t VALUES (500,6,1);" -c "SELECT id, val1, name FROM t;"
-    ! grep -q "ERROR" <<< "$ST_OUT"
+    if grep -q "ERROR" <<< "$ST_OUT"; then false; fi
     [ "$ST_OUT" = "102|26500|1
 102|26500|
 101|25000|1

@@ -22,7 +22,9 @@ done
 echo "✓ Native Stage 1 ELF64 headers verified (kosha_t1.elf & kosha_pg.elf)"
 
 TEST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kosha_v07_test.XXXXXX")
-trap 'rm -rf "$TEST_DIR"' EXIT
+# v0.9.8: on any exit, stop what this run started (front ends and server processes name a path under the
+# unique TEST_DIR on their command line), so a failing group leaves no listener behind
+trap 'pkill -f "$TEST_DIR" 2>/dev/null || true; rm -rf "$TEST_DIR"' EXIT
 
 # 2. Run 1: Fresh 8-page MVCC + Shell-Sort B+Tree + Hash JOIN + GROUP BY + Table-Driven CRC-32C flush
 OUT1=$(YANTRA_FILES="$TEST_DIR" sassembly-run build/kosha_t1.elf 2>&1)
@@ -357,7 +359,7 @@ EXTEOF
     YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf tde-init "$(rand_secret)" >/dev/null 2>&1
     [ -s "$SEC_DIR/kosha_master.pem" ]
     YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf auth-init paramtatv secret123 64 >/dev/null 2>&1
-    ! grep -a -q "secret123" "$SEC_DIR/कोषअधिकारः"
+    if grep -a -q "secret123" "$SEC_DIR/कोषअधिकारः"; then false; fi
     cp -R "$SEC_DIR/." "$SEC_REPLAY/"
 
     # Step ceiling for a secured session: CREATE ROLE derives a 4096-iteration PBKDF2 verifier (~250M instructions)
@@ -400,8 +402,8 @@ EXTEOF
     mkdir -p "$SEC_ATK"
     cp -R "$SEC_DIR/." "$SEC_ATK/"
     S18_ATK=$(YANTRA_STEPS=$SEC_STEPS yantra-run --files "$SEC_ATK" --events "$TEST_DIR/s18b.log" build/kosha_pg.elf 2>&1 || true)
-    ! echo "$S18_ATK" | grep -q "पोजालम् पृच्छाः"
-    ! echo "$S18_ATK" | grep -qF "$S18_SOCK"
+    if echo "$S18_ATK" | grep -q "पोजालम् पृच्छाः"; then false; fi
+    if echo "$S18_ATK" | grep -qF "$S18_SOCK"; then false; fi
     echo "✓ Test 18: SCRAM-SHA-256, zero plaintext on disk, CREATE ROLE, pg_roles & bit-exact replay verified!"
 
     # Test 19: Passwordless .pem keygen, kosha-psql access, static pw rejection & key rotation revocation
@@ -451,16 +453,16 @@ EXTEOF
     echo "$DDL_OUT" | grep -q "carol | 1"
     echo "$DDL_OUT" | grep -q "dave | 2"
     echo "$DDL_OUT" | grep -q "DROP TABLE"
-    ! echo "$DDL_OUT" | grep -q "carol | 3"
+    if echo "$DDL_OUT" | grep -q "carol | 3"; then false; fi
     [ "$(echo "$DDL_OUT" | grep -c "(6 rows)")" -eq 2 ]
-    ! echo "$DDL_OUT" | grep -q "user "
+    if echo "$DDL_OUT" | grep -q "user "; then false; fi
     # carol is a DEPT 2 READER (sees row 103 only) and was not locked by the unrelated ALTER
     run_sec_pg "$SEC_DIR" 15462 "$TEST_DIR/s19f.log" "$TEST_DIR/s19f.err"
     CAROL_OUT=$(PGPASSWORD='superman1 dept7 writer' "$PG_BIN/psql" "host=127.0.0.1 port=15462 user=carol dbname=kosha sslmode=disable" \
         -c "SELECT * FROM t;" -c "INSERT INTO t VALUES (900, 1, 2);" 2>&1 || true)
     wait "$SEC_PID"
     echo "$CAROL_OUT" | grep -q "103 |"
-    ! echo "$CAROL_OUT" | grep -q "101 |"
+    if echo "$CAROL_OUT" | grep -q "101 |"; then false; fi
     echo "$CAROL_OUT" | grep -q "ERROR:  access denied"
     # an 88-octet password round-trips (the verifier is derived from every octet of it)
     run_sec_pg "$SEC_DIR" 15463 "$TEST_DIR/s19g.log" "$TEST_DIR/s19g.err"
@@ -531,7 +533,9 @@ EXTEOF
     SIG_OUT=$(proxy_sig alice 192.168.1.50 1001)
     SIG_IN=$(proxy_sig alice 10.24.5.9 1002)
     SIG_IN2=$(proxy_sig alice 10.24.5.9 1003)
-    [ -n "$SIG_OUT" ] && [ -n "$SIG_IN" ] && [ -n "$SIG_IN2" ]
+    [ -n "$SIG_OUT" ]
+    [ -n "$SIG_IN" ]
+    [ -n "$SIG_IN2" ]
     [ -z "$(proxy_sig alice 10.24.5.9 '')" ]
     alice_from() {
         run_sec_pg "$SEC_DIR" "$1" "$TEST_DIR/s20x.log" "$TEST_DIR/s20x.err"
@@ -565,15 +569,15 @@ EXTEOF
     wait "$SEC_PID"
     echo "$ALICE_OUT" | grep -q "101"
     echo "$ALICE_OUT" | grep -q "102"
-    ! echo "$ALICE_OUT" | grep -q "103 |"
+    if echo "$ALICE_OUT" | grep -q "103 |"; then false; fi
     [ "$(echo "$ALICE_OUT" | grep -c "UPDATE 0")" -eq 3 ]
-    ! echo "$ALICE_OUT" | grep -q "UPDATE 1"
+    if echo "$ALICE_OUT" | grep -q "UPDATE 1"; then false; fi
     echo "$ALICE_OUT" | grep -q "ERROR:  access denied"
     # the other tenant's row is untouched on disk (every UPDATE path applies RLS)
     COLD_RLS=$(YANTRA_STEPS=20000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf select 0 2>&1)
-    ! echo "$COLD_RLS" | grep -q "पङ्क्तिः 103 | 1 |"
+    if echo "$COLD_RLS" | grep -q "पङ्क्तिः 103 | 1 |"; then false; fi
     COLD_RLS_TXT=$(YANTRA_STEPS=20000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf tget 103 2>&1)
-    ! echo "$COLD_RLS_TXT" | grep -q "intruder"
+    if echo "$COLD_RLS_TXT" | grep -q "intruder"; then false; fi
     # Replay of a captured forwarded login: the same (address, sequence, signature) is refused the second time
     RF_REPLAY=$(alice_from 15469 "options='-c client_ip=10.24.5.9 -c proxy_seq=1002 -c proxy_sig=$SIG_IN'")
     echo "$RF_REPLAY" | grep -q "FATAL:  access denied"
@@ -600,14 +604,14 @@ EXTEOF
     [ "$(echo "$TEN_OUT" | grep -c "ERROR:  access denied")" -eq 3 ]
     [ "$(echo "$TEN_OUT" | grep -c "INSERT 0 1")" -eq 1 ]
     echo "$TEN_OUT" | grep -q "alice"
-    ! echo "$TEN_OUT" | grep -q "paramtatv"
-    ! echo "$TEN_OUT" | grep -q "bob"
+    if echo "$TEN_OUT" | grep -q "paramtatv"; then false; fi
+    if echo "$TEN_OUT" | grep -q "bob"; then false; fi
     echo "$TEN_OUT" | grep -q "77"
-    ! echo "$TEN_OUT" | grep -q "500"
+    if echo "$TEN_OUT" | grep -q "500"; then false; fi
     echo "$TEN_OUT" | grep -q "notices"
-    ! echo "$TEN_OUT" | grep -q "ledger"
+    if echo "$TEN_OUT" | grep -q "ledger"; then false; fi
     COLD_INS=$(YANTRA_STEPS=20000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf select 0 2>&1)
-    ! echo "$COLD_INS" | grep -q "पङ्क्तिः 901 "
+    if echo "$COLD_INS" | grep -q "पङ्क्तिः 901 "; then false; fi
     echo "$COLD_INS" | grep -q "पङ्क्तिः 902 "
     # handing the table to alice's department opens it to her; the ADMIN always sees it
     run_sec_pg "$SEC_DIR" 15492 "$TEST_DIR/s20f.log" "$TEST_DIR/s20f.err"
@@ -657,7 +661,9 @@ EXTEOF
     HEAD1=$(YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf audit-head 2>/dev/null | grep -E '^[0-9]+ [0-9a-f]{64}$')
     YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf auth-unlock dave >/dev/null 2>&1
     HEAD2=$(YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf audit-head 2>/dev/null | grep -E '^[0-9]+ [0-9a-f]{64}$')
-    [ -n "$HEAD1" ] && [ -n "$HEAD2" ] && [ "$HEAD1" != "$HEAD2" ]
+    [ -n "$HEAD1" ]
+    [ -n "$HEAD2" ]
+    [ "$HEAD1" != "$HEAD2" ]
     # audit-verify <entries> <hex> checks the log against a head recorded elsewhere: the older head is still
     # part of the log (1); a wrong digest, or a head from "the future" (rollback), is not (0)
     av() { YANTRA_STEPS=50000000 YANTRA_FILES="$SEC_DIR" sassembly-run build/kosha_t1.elf audit-verify "$@" 2>&1 | grep "लेखपरीक्षा"; }
@@ -703,7 +709,9 @@ EXTEOF
     SALT_B=$(salt_probe "$TEST_DIR/salt_b" "$(rand_secret)")
     SALT_C=$(salt_probe "$TEST_DIR/salt_c" "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
     SALT_D=$(salt_probe "$TEST_DIR/salt_d" "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
-    [ "$SALT_A" != "$SALT_B" ] && [ "$SALT_A" != "$SALT_C" ] && [ "$SALT_C" = "$SALT_D" ]
+    [ "$SALT_A" != "$SALT_B" ]
+    [ "$SALT_A" != "$SALT_C" ]
+    [ "$SALT_C" = "$SALT_D" ]
     echo "✓ Test 23: default 4096-iteration verifier logs in over psql; salts are install-specific!"
     echo "✓ Test 21-22: ChaCha20 kosha_master.pem TDE, keyed hash-chained pg_audit_log, audit-head & audit-reseal verified!"
 
@@ -732,7 +740,7 @@ EXTEOF
     [ "$(echo "$T24_ADM" | grep -c "(1 row)")" -eq 2 ]
     T24_DAN=$(psess 15602 dan 'dan-pass-1' -c "INSERT INTO vecs VALUES (601, '[10, 20, 30, 40]');" \
         -c "$(CY 'CREATE (:N {id: 601, val: 7})')" -c "$(CY 'CREATE (601)-[:KNOWS {w: 2}]->(602)')")
-    ! echo "$T24_DAN" | grep -q "ERROR"
+    if echo "$T24_DAN" | grep -q "ERROR"; then false; fi
     echo "$T24_DAN" | grep -q "601 |  602"
     # department 2 sees the shared vector and its own, never department 1's; it can neither overwrite department 1's
     # vector or vertex nor attach an edge to it, and department 1's subgraph does not exist for it
@@ -744,22 +752,22 @@ EXTEOF
         -c "$(CY 'CREATE (701)-[:KNOWS {w: 1}]->(702)')" -c "SELECT * FROM graphrag('[10, 20, 30, 40]', 3, 1);")
     echo "$T24_EVE" | grep -q "^ 701 | 1$"
     echo "$T24_EVE" | grep -q "^ 501 | "
-    ! echo "$T24_EVE" | grep -q "^ 601 "
-    ! echo "$T24_EVE" | grep -q "602"
+    if echo "$T24_EVE" | grep -q "^ 601 "; then false; fi
+    if echo "$T24_EVE" | grep -q "602"; then false; fi
     echo "$T24_EVE" | grep -q "999999"
     [ "$(echo "$T24_EVE" | grep -c "ERROR:  access denied")" -eq 3 ]
     echo "$T24_EVE" | grep -q "dept-two-note"
-    ! echo "$T24_EVE" | grep -q "dept-one-note"
+    if echo "$T24_EVE" | grep -q "dept-one-note"; then false; fi
     # ...and the mirror image for department 1 (its own vector, path and row text; nothing of department 2)
     T24_DAN2=$(psess 15604 dan 'dan-pass-1' -c "$KNN" -c "$(CY 'MATCH (a {id: 601})-[:KNOWS*1..2]->(b) RETURN b')" \
         -c "$(CY 'MATCH (a {id: 701})-[:KNOWS*1..2]->(b) RETURN b')" \
         -c "$(CY 'MATCH p = shortestPath((a {id: 601})-[*]->(b {id: 602})) RETURN p')" -c "SELECT * FROM graphrag('[10, 20, 30, 40]', 3, 1);")
     echo "$T24_DAN2" | grep -q "^ 601 | 0$"
-    ! echo "$T24_DAN2" | grep -q "^ 701 "
-    ! echo "$T24_DAN2" | grep -q "702"
+    if echo "$T24_DAN2" | grep -q "^ 701 "; then false; fi
+    if echo "$T24_DAN2" | grep -q "702"; then false; fi
     echo "$T24_DAN2" | grep -q "601->602"
     echo "$T24_DAN2" | grep -q "dept-one-note"
-    ! echo "$T24_DAN2" | grep -q "dept-two-note"
+    if echo "$T24_DAN2" | grep -q "dept-two-note"; then false; fi
     # a READER cannot write graph data through cypher() (the statement arrives as a SELECT)
     T24_REX=$(psess 15605 rex 'rex-pass-2' -c "$(CY 'CREATE (:N {id: 801, val: 1})')" -c "$KNN")
     echo "$T24_REX" | grep -q "ERROR:  access denied"
@@ -770,7 +778,7 @@ EXTEOF
     echo "$T24_ADM2" | grep -q "^ 701 | 1$"
     T24_EVE2=$(psess 15607 eve 'eve-pass-2' -c "$KNN" -c "$(CY 'MATCH (a {id: 601})-[:KNOWS*1..2]->(b) RETURN b')")
     echo "$T24_EVE2" | grep -q "^ 601 | 0$"
-    ! echo "$T24_EVE2" | grep -q "602"
+    if echo "$T24_EVE2" | grep -q "602"; then false; fi
     # on disk: owned data uses the department-carrying file formats, which the offline CLI reads unfiltered;
     # a store with no owned data keeps the older format byte for byte
     [ "$(xxd -l 4 -p "$TEN_DIR/कोषसदिशः")" = "55434556" ]
@@ -837,12 +845,14 @@ EXTEOF
     lch_psql() { PGPASSWORD='Launch-Root-1' "$PG_BIN/psql" "host=127.0.0.1 port=$1 user=root dbname=kosha sslmode=disable" -c "SELECT current_user;" 2>&1 || true; }
     launch 15640 --key-file "$LCH_OUT/master.pem" --anchor "$LCH_OUT/audit.anchor"
     # the key is handed to the machine through its input window: it is NOT in the data directory, even now
-    [ -s "$LCH_DIR/.clock" ] && [ ! -e "$LCH_DIR/kosha_master.pem" ]
+    [ -s "$LCH_DIR/.clock" ]
+    [ ! -e "$LCH_DIR/kosha_master.pem" ]
     [ "$(wc -c < "$LCH_DIR/.entropy" | tr -d ' ')" -eq 64 ]
     lch_psql 15640 | grep -q "root"
     wait "$LCH_PID" || true
     # after the run: no key and no clock left in the data directory, and one head recorded outside it
-    [ ! -e "$LCH_DIR/kosha_master.pem" ] && [ ! -e "$LCH_DIR/.clock" ]
+    [ ! -e "$LCH_DIR/kosha_master.pem" ]
+    [ ! -e "$LCH_DIR/.clock" ]
     [ "$(grep -cE '^[^ ]+ [0-9]+ [0-9a-f]{64}$' "$LCH_OUT/audit.anchor")" -eq 1 ]
     cp "$LCH_DIR/कोषसुरक्षालेखः" "$TEST_DIR/launch_audit.old"
     # the next start checks the log against that head, and records the new one afterwards; a copy of the key
@@ -900,7 +910,7 @@ EXTEOF
     lch_pw 15674 'Launch-Root-1' "ALTER ROLE root PASSWORD 'Launch-Root-2';" >/dev/null
     wait "$LCH_PID" || true
     launch 15675 --key-file "$LCH_OUT/master.pem" --strict
-    ! grep -q "WARNING: .* role(s) still have" "$TEST_DIR/launch.err"
+    if grep -q "WARNING: .* role(s) still have" "$TEST_DIR/launch.err"; then false; fi
     lch_pw 15675 'Launch-Root-2' | grep -q "root"
     wait "$LCH_PID" || true
     # a damaged policy file fails closed (both rules on); setting it again repairs it
@@ -911,7 +921,7 @@ EXTEOF
     launch 15676 --key-file "$LCH_OUT/master.pem"
     kill "$LCH_PID"; wait "$LCH_PID" 2>/dev/null || true
     sleep 0.3
-    ! pgrep -f "listen 127.0.0.1:15676" >/dev/null
+    if pgrep -f "listen 127.0.0.1:15676" >/dev/null; then false; fi
     [ ! -e "$LCH_DIR/.clock" ]
     echo "✓ Test 27: server-enforced start policy (clock required, weak verifiers refused, fails closed), --strict, --anchor-cmd & signal stop verified!"
 
@@ -923,7 +933,7 @@ EXTEOF
     sassembly-build --entry वक्रपरीक्षा मुख्यम् -o "$ED_VEC.elf" src/ed25519.t1 "$ED_VEC.t1" >/dev/null 2>&1
     ED_RUN=$(YANTRA_STEPS=4000000000 sassembly-run "$ED_VEC.elf" 2>/dev/null)
     [ "$(echo "$ED_RUN" | grep -c ' PASS$')" -eq 36 ]
-    ! echo "$ED_RUN" | grep -q "FAIL"
+    if echo "$ED_RUN" | grep -q "FAIL"; then false; fi
     ED_DIR="$TEST_DIR/sec_ed"
     mkdir -p "$ED_DIR"
     ecli() { YANTRA_STEPS=400000000 YANTRA_FILES="$ED_DIR" sassembly-run build/kosha_t1.elf "$@" 2>/dev/null; }
@@ -950,9 +960,9 @@ EXTEOF
     ed_try 15679 edbot "$(ed_tok hbot.pem edbot 1700000000000002)" | grep -q "FATAL:  access denied"
     ED_T3=$(ed_tok edbot.pem edbot 1700000000000003)
     ed_try 15680 edbot "${ED_T3%????}AAA=" | grep -q "FATAL:  access denied"
-    ! grep -q "did not reach a successful finisher" "$TEST_DIR/ed.err"
+    if grep -q "did not reach a successful finisher" "$TEST_DIR/ed.err"; then false; fi
     ed_try 15681 edbot "KOSHA-EDS-V1:32769:1700000000000004:$(head -c 150 /dev/urandom | base64 | tr -d '\n')" | grep -q "FATAL:  access denied"
-    ! grep -q "did not reach a successful finisher" "$TEST_DIR/ed.err"
+    if grep -q "did not reach a successful finisher" "$TEST_DIR/ed.err"; then false; fi
     ed_try 15682 hbot "$(ed_tok hbot.pem hbot 1700000000000005)" | grep -q "hbot"
     run_sec_pg "$ED_DIR" 15683 "$TEST_DIR/ed.log" "$TEST_DIR/ed.err"
     ./scripts/kosha-psql --key edbot.pem --data "$ED_DIR" -h 127.0.0.1 -p 15683 -U edbot -d kosha -c "SELECT current_user;" 2>&1 | grep -q "edbot"
@@ -968,7 +978,8 @@ EXTEOF
     # Test 29: scripts/kosha-front (TLS, queueing of simultaneous clients, signed client addresses)
     FR_TLS="$TEST_DIR/front_tls"
     ./scripts/kosha-front --make-cert "$FR_TLS" >/dev/null
-    [ -s "$FR_TLS/kosha-front.crt" ] && [ -s "$FR_TLS/kosha-front.key" ]
+    [ -s "$FR_TLS/kosha-front.crt" ]
+    [ -s "$FR_TLS/kosha-front.key" ]
     ecli auth-proxy-init "$(rand_secret)" >/dev/null
     run_sec_pg "$ED_DIR" 15686 "$TEST_DIR/ed.log" "$TEST_DIR/ed.err"
     PGPASSWORD='Ed-Root-1' "$PG_BIN/psql" "host=127.0.0.1 port=15686 user=root dbname=kosha sslmode=disable" \
@@ -999,7 +1010,7 @@ EXTEOF
     wait $FR_PIDS
     for i in 1 2 3 4 5 6; do [ "$(cat "$TEST_DIR/front.c$i")" = "$((50 + i))" ]; done
     front_down
-    ! pgrep -f "listen 127.0.0.1:15687" >/dev/null
+    if pgrep -f "listen 127.0.0.1:15687" >/dev/null; then false; fi
     # --require-tls: a plain-text client is turned away by the front end
     front_up 15689 15690 --require-tls
     fq 15690 "sslmode=disable" "SELECT 45;" | grep -q "accepts TLS connections only"
@@ -1014,7 +1025,7 @@ EXTEOF
     KOSHA_VERSION="$(cat VERSION)"
     grep -q "^# कोषDB (KoshaDB) v$KOSHA_VERSION " README.md
     grep -q "^## \[v$KOSHA_VERSION\] " CHANGELOG.md
-    ! grep -n "KoshaDB) v[0-9]" Makefile scripts/* tests/*.sh
+    if grep -n "KoshaDB) v[0-9]" Makefile scripts/* tests/*.sh; then false; fi
 fi
 
 # 30. Row pool beyond 4,096 rows: 64 pages x 512 slots, overflow pages 8..63, manifest format 2
@@ -1031,7 +1042,9 @@ pool_has() {
 pool_keys() { pool_has "$1" "वृक्षकुञ्ज्यः" status; sed -n 's/.*वृक्षकुञ्ज्यः \([0-9]*\) .*/\1/p' "$TEST_DIR/pool.cli"; }
 # 6,000 rows in one bulk transaction: 8 full home pages + overflow pages 8, 9, 10 (full) and 11 (368 rows)
 pool_has "$BIG_DIR" "निवेशाः 6000 | अन्वेषणानि 20000 | योगफलम् 1091630000 | लिखितपृष्ठानि 12" bench-ops 6000
-[ -f "$BIG_DIR/कोषपृष्ठम्८" ] && [ -f "$BIG_DIR/कोषपृष्ठम्११" ] && [ ! -e "$BIG_DIR/कोषपृष्ठम्१२" ]
+[ -f "$BIG_DIR/कोषपृष्ठम्८" ]
+[ -f "$BIG_DIR/कोषपृष्ठम्११" ]
+[ ! -e "$BIG_DIR/कोषपृष्ठम्१२" ]
 [ "$(wc -c < "$BIG_DIR/कोषपृष्ठम्११" | tr -d ' ')" -eq 14760 ]
 [ "$(xxd -p -l 4 "$BIG_DIR/कोषसूची")" = "49534f4b" ]
 # a fresh process re-reads everything through manifest format 2
@@ -1069,18 +1082,20 @@ if [ -n "$PG_BIN" ]; then
     POOL_PG2=$(pool_psql "$BIG_DIR" 15651 "SELECT COUNT(*), SUM(val1) FROM t;" "SELECT * FROM t WHERE id = 7001;" "SELECT * FROM t WHERE id = 5000;")
     echo "$POOL_PG2" | grep -qx "6001|329988490"
     echo "$POOL_PG2" | grep -qx "7001|777|3"
-    ! echo "$POOL_PG2" | grep -q "^5000|"
+    if echo "$POOL_PG2" | grep -q "^5000|"; then false; fi
     # the CLI engine reads what the server wrote: same rows, the new one in an overflow page
     [ "$(xxd -p -l 4 "$BIG_DIR/कोषसूची")" = "49534f4b" ]
     pool_has "$BIG_DIR" "पङ्क्तिगणः 6001 | योगफलम् 329988490" select 0
     pool_has "$BIG_DIR" "वृक्षप्राप्तम् 7001 | पृष्ठम् 11 | मानम् 777 " find 7001
     # exactly 4,096 rows fill the eight home pages (old manifest format); one INSERT over psql opens page 8
     pool_has "$EDGE_DIR" "निवेशाः 4096 | अन्वेषणानि 20000 | योगफलम् 811922000 | लिखितपृष्ठानि 8" bench-ops 4096
-    [ "$(xxd -p -l 4 "$EDGE_DIR/कोषसूची")" = "48534f4b" ] && [ ! -e "$EDGE_DIR/कोषपृष्ठम्८" ]
+    [ "$(xxd -p -l 4 "$EDGE_DIR/कोषसूची")" = "48534f4b" ]
+    [ ! -e "$EDGE_DIR/कोषपृष्ठम्८" ]
     POOL_EDGE=$(pool_psql "$EDGE_DIR" 15652 "SELECT COUNT(*), SUM(val1) FROM t;" "INSERT INTO t VALUES (5001, 11, 2);" "SELECT COUNT(*), SUM(val1) FROM t;")
     echo "$POOL_EDGE" | grep -qx "4096|166819840"
     echo "$POOL_EDGE" | grep -qx "4097|166819851"
-    [ "$(xxd -p -l 4 "$EDGE_DIR/कोषसूची")" = "49534f4b" ] && [ "$(wc -c < "$EDGE_DIR/कोषपृष्ठम्८" | tr -d ' ')" -eq 80 ]
+    [ "$(xxd -p -l 4 "$EDGE_DIR/कोषसूची")" = "49534f4b" ]
+    [ "$(wc -c < "$EDGE_DIR/कोषपृष्ठम्८" | tr -d ' ')" -eq 80 ]
     POOL_EDGE2=$(pool_psql "$EDGE_DIR" 15653 "SELECT COUNT(*), SUM(val1) FROM t;" "SELECT * FROM t WHERE id = 5001;")
     echo "$POOL_EDGE2" | grep -qx "5001|11|2"
     pool_has "$EDGE_DIR" "वृक्षप्राप्तम् 5001 | पृष्ठम् 8 | मानम् 11 " find 5001
@@ -1107,7 +1122,8 @@ pool_has "$BIG_DIR" "वृक्षप्राप्तम् 4100 | पृष
 [ "$(xxd -p -l 4 "$BIG_DIR/कोषसूची")" = "49534f4b" ]
 # a small database still writes the old manifest format and no overflow page file
 pool_has "$SMALL_DIR" "निवेशाः 100 " bench-ops 100
-[ "$(xxd -p -l 4 "$SMALL_DIR/कोषसूची")" = "48534f4b" ] && [ ! -e "$SMALL_DIR/कोषपृष्ठम्८" ]
+[ "$(xxd -p -l 4 "$SMALL_DIR/कोषसूची")" = "48534f4b" ]
+[ ! -e "$SMALL_DIR/कोषपृष्ठम्८" ]
 # more than 127 write commands on one database: every row stays visible (the transaction-status table and
 # the manifest buffer grow on demand; before v0.9.5 rows written by transaction 128 and later were lost)
 TXN_DIR="$TEST_DIR/pool_txn"
@@ -1133,6 +1149,7 @@ echo "✓ Test 30: 64-page row pool (6,000+ rows, overflow pages 8..63, manifest
 . tests/groups/sessions.sh
 . tests/groups/hardening.sh
 . tests/groups/tde.sh
+. tests/groups/tde2.sh
 . tests/groups/limits.sh
 . tests/groups/tls.sh
 
@@ -1142,6 +1159,14 @@ echo "✓ Test 30: 64-page row pool (6,000+ rows, overflow pages 8..63, manifest
 . tests/groups/crash.sh
 . tests/groups/tfixes.sh
 . tests/groups/merge.sh
+. tests/groups/proto.sh
+. tests/groups/tls2.sh
+. tests/groups/dyn2.sh
+. tests/groups/image.sh
+. tests/groups/crash2.sh
+. tests/groups/lazy2.sh
+. tests/groups/lint.sh
+. tests/groups/sessions2.sh
 
 echo ""
-echo "ALL 44 KOSHADB v$(cat VERSION) SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"
+echo "ALL 53 KOSHADB v$(cat VERSION) SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"

@@ -16,7 +16,9 @@ tde_has() {  # tde_has <dir> <pattern> <command...>
 }
 tde_sums() { (cd "$1" && find . -type f ! -name '.clock' -exec shasum {} + | sort -k2); }
 # 0 when the hex pattern occurs in at least one file of the directory
-tde_hex_in() { local f; for f in "$1"/*; do [ -f "$f" ] || continue; if xxd -p "$f" | tr -d '\n' | grep -q "$2"; then return 0; fi; done; return 1; }
+# (grep -c reads its whole input: with `grep -q` a match early in a large file ends the pipe, xxd dies of
+# SIGPIPE and, under pipefail, the match counts as "not found")
+tde_hex_in() { local f; for f in "$1"/*; do [ -f "$f" ] || continue; if xxd -p "$f" | tr -d '\n' | grep -c "$2" > /dev/null; then return 0; fi; done; return 1; }
 # every data file is an encrypted image (the marker has its own magic, the key and host files are not data)
 tde_all_enc() {
     local f n=0
@@ -35,21 +37,26 @@ TDE_SECRET2="$(head -c 32 /dev/urandom | xxd -p -c 64)"
 
 # 1. a key first, then 6,000 rows in one bulk load: 8 home pages + overflow pages 8..11, all encrypted
 tde_has "$TDE_DIR" "मुख्यकुञ्जीनिर्माणम् | 1" tde-init "$TDE_SECRET"
-# the marker: magic, epoch, check value, format number 2 (56 octets; releases before v0.9.7 wrote 48)
-[ -s "$TDE_DIR/kosha_master.pem" ] && [ "$(wc -c < "$TDE_DIR/कोषगुप्तिः" | tr -d ' ')" -eq 56 ]
-[ "$(xxd -p -s 48 -l 8 "$TDE_DIR/कोषगुप्तिः")" = "0200000000000000" ]
+# the marker: magic, epoch, check value, format number 3 (56 octets; v0.9.7 wrote format 2, releases before it 48
+# octets); the write-order table is there before the marker promises it
+[ -s "$TDE_DIR/kosha_master.pem" ]
+[ "$(wc -c < "$TDE_DIR/कोषगुप्तिः" | tr -d ' ')" -eq 56 ]
+[ "$(xxd -p -s 48 -l 8 "$TDE_DIR/कोषगुप्तिः")" = "0300000000000000" ]
+[ -s "$TDE_DIR/गुप्तक्रमाः" ]
 [ "$(xxd -p -l 8 "$TDE_DIR/कोषगुप्तिः")" = "4b4f53484154444d" ]
 tde_has "$TDE_DIR" "निवेशाः 6000 | अन्वेषणानि 20000 | योगफलम् 1091630000 | लिखितपृष्ठानि 12" bench-ops 6000
 tde_has "$TDE_PLAIN" "निवेशाः 6000 | अन्वेषणानि 20000 | योगफलम् 1091630000 | लिखितपृष्ठानि 12" bench-ops 6000
-[ -f "$TDE_DIR/कोषपृष्ठम्११" ] && [ ! -e "$TDE_DIR/कोषपृष्ठम्१२" ]
+[ -f "$TDE_DIR/कोषपृष्ठम्११" ]
+[ ! -e "$TDE_DIR/कोषपृष्ठम्१२" ]
 # an encrypted file is its plain twin plus 56 octets (24 header + 32 tag)
 [ "$(wc -c < "$TDE_DIR/कोषपृष्ठम्११" | tr -d ' ')" -eq $(( $(wc -c < "$TDE_PLAIN/कोषपृष्ठम्११" | tr -d ' ') + 56 )) ]
 [ "$(wc -c < "$TDE_DIR/कोषपृष्ठम्०" | tr -d ' ')" -eq $(( $(wc -c < "$TDE_PLAIN/कोषपृष्ठम्०" | tr -d ' ') + 56 )) ]
 tde_all_enc "$TDE_DIR"
 # an independent implementation (Python: RFC 8439 ChaCha20 checked against the RFC vector, hmac module) decrypts
-# every file and recomputes every tag: 16 files, overflow pages and the 144 KB index included
+# every file and recomputes every tag: 17 files, overflow pages, the 144 KB index and the (emptied) commit
+# journal included
 python3 tools/tde/check_files.py "$TDE_DIR" > "$TEST_DIR/tde.check"
-grep -q "^checked 16 | mismatches 0$" "$TEST_DIR/tde.check"
+grep -q "^checked 17 | mismatches 0$" "$TEST_DIR/tde.check"
 # a fresh process decrypts everything: same answers as the plain twin
 tde_has "$TDE_DIR" "वृक्षकुञ्ज्यः 6000 " status
 tde_has "$TDE_DIR" "पङ्क्तिगणः 6000 | योगफलम् 330045000" select 0
@@ -59,7 +66,7 @@ tde_has "$TDE_DIR" "निवेशःसफलः 9001" insert 9001 12346056164
 tde_has "$TDE_PLAIN" "निवेशःसफलः 9001" insert 9001 1234605616436508552 3
 tde_has "$TDE_DIR" "वृक्षप्राप्तम् 9001 | पृष्ठम् 11 | मानम् 1234605616436508552 " find 9001
 tde_hex_in "$TDE_PLAIN" "8877665544332211"
-! tde_hex_in "$TDE_DIR" "8877665544332211"
+if tde_hex_in "$TDE_DIR" "8877665544332211"; then false; fi
 # tde-status: every file intact under this key, none plain
 tde_has "$TDE_DIR" "गुप्तदशा | 2 | " tde-status
 grep -q "गुप्तपत्रम् | कोषपृष्ठम्11 | 2" "$TEST_DIR/tde.cli"
@@ -103,14 +110,25 @@ if [ -n "$PG_BIN" ]; then
     echo "$TDE_PG" | grep -qx "5999|123456|5"
     echo "$TDE_PG" | grep -q "^6002|"
     tde_all_enc "$TDE_DIR"
-    [ -f "$TDE_DIR/कोषपाठः" ] && [ -f "$TDE_DIR/कोषसारणयः" ] && [ -f "$TDE_DIR/कोषसदिशः" ] && [ -f "$TDE_DIR/कोषआलेखः" ]
+    [ -f "$TDE_DIR/कोषपाठः" ]
+    [ -f "$TDE_DIR/कोषसारणयः" ]
+    [ -f "$TDE_DIR/कोषसदिशः" ]
+    [ -f "$TDE_DIR/कोषआलेखः" ]
     # at rest: each recognisable value is in the plain twin and in no file of the encrypted directory
-    grep -a -q "ZEBRA-7731" "$TDE_PLAIN"/* && ! grep -a -q "ZEBRA-7731" "$TDE_DIR"/*
-    grep -a -q "QUOKKA-DYN-5519" "$TDE_PLAIN"/* && ! grep -a -q "QUOKKA-DYN-5519" "$TDE_DIR"/*
-    tde_hex_in "$TDE_PLAIN" "697a000000000000" && ! tde_hex_in "$TDE_DIR" "697a000000000000"      # vector component 31337
-    tde_hex_in "$TDE_PLAIN" "efbe000000000000" && ! tde_hex_in "$TDE_DIR" "efbe000000000000"      # vertex value 48879
-    tde_hex_in "$TDE_PLAIN" "40e2010000000000" && ! tde_hex_in "$TDE_DIR" "40e2010000000000"      # val1 123456
-    ! tde_hex_in "$TDE_DIR" "8877665544332211"
+    grep -a -q "ZEBRA-7731" "$TDE_PLAIN"/*
+    if grep -a -q "ZEBRA-7731" "$TDE_DIR"/*; then false; fi
+    grep -a -q "QUOKKA-DYN-5519" "$TDE_PLAIN"/*
+    if grep -a -q "QUOKKA-DYN-5519" "$TDE_DIR"/*; then false; fi
+    # the vector (31337, 20, 30, 40) as the vector file stores it: 16-bit words with the top bit set.
+    # (Until v0.9.8 this line looked for 31337 as a 64-bit word, which is in no file; the check never ran,
+    # because `a && ! b` does not stop a `set -e` script when `a` is false.)
+    tde_hex_in "$TDE_PLAIN" "69fa14801e802880"
+    if tde_hex_in "$TDE_DIR" "69fa14801e802880"; then false; fi
+    tde_hex_in "$TDE_PLAIN" "efbe000000000000"   # vertex value 48879
+    if tde_hex_in "$TDE_DIR" "efbe000000000000"; then false; fi
+    tde_hex_in "$TDE_PLAIN" "40e2010000000000"   # val1 123456
+    if tde_hex_in "$TDE_DIR" "40e2010000000000"; then false; fi
+    if tde_hex_in "$TDE_DIR" "8877665544332211"; then false; fi
     # 3. restart: the server and the CLI engine both read back what the other wrote
     TDE_PG2="$(tde_psql "$TDE_DIR" 15702 "SELECT COUNT(*), SUM(val1) FROM t;" "SELECT id, val1, name FROM t WHERE id = 7001;" \
         "SELECT * FROM vault;" "SELECT id, dist FROM vecs ORDER BY emb <-> '[31337, 20, 30, 40]' LIMIT 1;" \
@@ -139,7 +157,7 @@ tde_all_enc "$TDE_DIR"
 mv "$TDE_DIR/kosha_master.pem" "$TEST_DIR/tde_key.keep"
 TDE_SUM0="$(tde_sums "$TDE_DIR")"
 tde_has "$TDE_DIR" "गुप्तकोषः | 3 | कुञ्जीनास्ति" status
-! grep -q "वृक्षकुञ्ज्यः" "$TEST_DIR/tde.cli"
+if grep -q "वृक्षकुञ्ज्यः" "$TEST_DIR/tde.cli"; then false; fi
 tde_has "$TDE_DIR" "गुप्तकोषः | 3 | कुञ्जीनास्ति" insert 9500 1 1
 tde_has "$TDE_DIR" "गुप्तकोषः | 3 | कुञ्जीनास्ति"
 tde_has "$TDE_DIR" "गुप्तसारः | अगुप्तानि 0 | गुप्तानि 0 | दोषाः [1-9]" tde-status
@@ -213,7 +231,7 @@ tde_has "$TDE_MIG" "गुप्तसारः | अगुप्तानि [1
 tde_has "$TDE_MIG" "गुप्तसारः | अगुप्तानि 0 | गुप्तानि [1-9][0-9]* | दोषाः 0" tde-encrypt
 tde_has "$TDE_MIG" "गुप्तसारः | अगुप्तानि 0 | गुप्तानि [1-9][0-9]* | दोषाः 0" tde-status
 tde_all_enc "$TDE_MIG"
-! tde_hex_in "$TDE_MIG" "8877665544332211"
+if tde_hex_in "$TDE_MIG" "8877665544332211"; then false; fi
 tde_has "$TDE_MIG" "वृक्षकुञ्ज्यः 4502 " status
 tde_has "$TDE_MIG" "वृक्षप्राप्तम् 9001 | पृष्ठम् 8 | मानम् 1234605616436508552 " find 9001
 # tde-encrypt without a usable key converts nothing and says so
@@ -246,7 +264,7 @@ if [ -n "$PG_BIN" ]; then
     echo "$TDE_SRV" | grep -qx "7002|4660|बाह्यकुञ्जी-OKAPI-4417"
     [ ! -e "$TDE_DIR/kosha_master.pem" ]
     tde_all_enc "$TDE_DIR"
-    ! grep -a -q "OKAPI-4417" "$TDE_DIR"/*
+    if grep -a -q "OKAPI-4417" "$TDE_DIR"/*; then false; fi
     # started some other way, without the key: refused; nothing changes
     TDE_SUM5="$(tde_sums "$TDE_DIR")"
     tde_psql "$TDE_DIR" 15707 "SELECT COUNT(*), SUM(val1) FROM t;" | grep -q "FATAL:  data directory is encrypted and the master key is missing"
@@ -260,7 +278,8 @@ if [ -n "$PG_BIN" ]; then
     echo "$TDE_SRV3" | grep -q "^7002|4660"
     grep -q "WARNING: --record-log" "$TEST_DIR/tde_serve.err"
     # (the log holds what the client sent as hex octets: the statement text is in it)
-    [ -s "$TDE_DIR/pg.log" ] && grep -q "$(printf 'id = 7002' | xxd -p)" "$TDE_DIR/pg.log"
+    [ -s "$TDE_DIR/pg.log" ]
+    grep -q "$(printf 'id = 7002' | xxd -p)" "$TDE_DIR/pg.log"
     tde_serve 16401 "SELECT id FROM t WHERE id = 7002;" | grep -q "^7002"
     grep -q "WARNING: .*pg.log is an event log of an earlier run" "$TEST_DIR/tde_serve.err"
     rm "$TDE_DIR/pg.log"
@@ -292,7 +311,8 @@ for TDE_F in कोषअधिकारः कोषपरिमण्डलः
 done
 tde_all_enc "$TDE_AUTH"
 # the audit log names the role in a plain directory and in no file of the encrypted one
-grep -a -q "wombatadmin" "$TDE_AUTH_PLAIN/कोषसुरक्षालेखः" && ! grep -a -q "wombatadmin" "$TDE_AUTH"/*
+grep -a -q "wombatadmin" "$TDE_AUTH_PLAIN/कोषसुरक्षालेखः"
+if grep -a -q "wombatadmin" "$TDE_AUTH"/*; then false; fi
 python3 tools/tde/check_files.py "$TDE_AUTH" > "$TEST_DIR/tde.check"
 grep -q "^marker | bound | epoch [0-9]* | key ok$" "$TEST_DIR/tde.check"
 grep -q "^plain | 0$" "$TEST_DIR/tde.check"
@@ -327,7 +347,7 @@ mv "$TEST_DIR/tde_auth_key.keep" "$TDE_AUTH/kosha_master.pem"
 TDE_OLDCAT="$TEST_DIR/tde_oldcat"
 cp -R "$TDE_AUTH" "$TDE_OLDCAT"
 python3 tools/tde/make_legacy_catalog.py "$TDE_OLDCAT" | grep -q "^legacy catalog written"
-! cmp -s "$TDE_OLDCAT/कोषअधिकारः" "$TDE_AUTH/कोषअधिकारः"
+if cmp -s "$TDE_OLDCAT/कोषअधिकारः" "$TDE_AUTH/कोषअधिकारः"; then false; fi
 tde_has "$TDE_OLDCAT" "wombatadmin 64" auth-weak
 TDE_CAT_SUM="$(shasum < "$TDE_OLDCAT/कोषअधिकारः")"
 tde_has "$TDE_OLDCAT" "गुप्तसारः | अगुप्तानि 0 | गुप्तानि [0-9]* | दोषाः 0" tde-encrypt
@@ -335,7 +355,7 @@ tde_has "$TDE_OLDCAT" "गुप्तसारः | अगुप्तानि
 tde_has "$TDE_OLDCAT" "wombatadmin 64" auth-weak
 # the rewritten file is a v0.9.7 catalog: the conversion tool accepts it again, and refuses its own output
 python3 tools/tde/make_legacy_catalog.py "$TDE_OLDCAT" | grep -q "^legacy catalog written"
-! python3 tools/tde/make_legacy_catalog.py "$TDE_OLDCAT" > /dev/null 2>&1
+if python3 tools/tde/make_legacy_catalog.py "$TDE_OLDCAT" > /dev/null 2>&1; then false; fi
 # ... and a catalog in the old form survives a rekey (it is converted first); recorded audit heads stay valid
 tde_has "$TDE_OLDCAT" "गुप्तकुञ्जीपरिवर्तनम् | 1 | 0" tde-rekey "$TDE_SECRET3"
 tde_has "$TDE_OLDCAT" "wombatadmin 64" auth-weak
@@ -348,7 +368,7 @@ tde_has "$TDE_LATE" "wombatadmin 64" auth-weak
 tde_has "$TDE_LATE" "गुप्तसारः | अगुप्तानि 0 | गुप्तानि [0-9]* | दोषाः 0" tde-encrypt
 tde_all_enc "$TDE_LATE"
 tde_has "$TDE_LATE" "wombatadmin 64" auth-weak
-! grep -a -q "wombatadmin" "$TDE_LATE"/*
+if grep -a -q "wombatadmin" "$TDE_LATE"/*; then false; fi
 
 # 11. the marker removed while the key is present
 TDE_NOMARK="$TEST_DIR/tde_nomark"
@@ -372,7 +392,8 @@ tde_cli "$TDE_NOMARK" auth-unlock wombatadmin
 rm "$TDE_NOMARK/kosha_master.pem"
 TDE_SUM7="$(tde_sums "$TDE_NOMARK")"
 tde_has "$TDE_NOMARK" "मुख्यकुञ्जीनिर्माणम् | 0 | गुप्तचिह्नम्अस्ति" tde-init "$TDE_SECRET4"
-[ ! -e "$TDE_NOMARK/kosha_master.pem" ] && [ "$(tde_sums "$TDE_NOMARK")" = "$TDE_SUM7" ]
+[ ! -e "$TDE_NOMARK/kosha_master.pem" ]
+[ "$(tde_sums "$TDE_NOMARK")" = "$TDE_SUM7" ]
 
 # 12. tde-status / tde-encrypt cover a file over 2 MB and the segment / chunk / totals files of a grown
 #     table store (files with those names are placed in the directory; these commands do not parse them)
@@ -428,13 +449,14 @@ cp "$TDE_RK/kosha_master.pem" "$TEST_DIR/tde_rk_old.pem"
 tde_has "$TDE_AUTH_PLAIN" "गुप्तकुञ्जीपरिवर्तनम् | 0 | 2" tde-rekey "$TDE_SECRET3"      # no key loaded
 tde_has "$TDE_RK" "गुप्तकुञ्जीपरिवर्तनम् | 0 | 5" tde-rekey                            # no new key given
 tde_has "$TDE_RK" "गुप्तकुञ्जीपरिवर्तनम् | 0 | 1" tde-rekey "$TDE_SECRET3" stop1
-[ -s "$TDE_RK/kosha_master.new.pem" ] && cmp -s "$TDE_RK/kosha_master.pem" "$TEST_DIR/tde_rk_old.pem"
+[ -s "$TDE_RK/kosha_master.new.pem" ]
+cmp -s "$TDE_RK/kosha_master.pem" "$TEST_DIR/tde_rk_old.pem"
 # every file is under the new key now, the marker still names the old one, the journal says "pending"
 python3 tools/tde/check_files.py "$TDE_RK" "$TDE_RK/kosha_master.pem" "$TDE_RK/kosha_master.new.pem" > "$TEST_DIR/tde.check"
 grep -q "^rekey | tde-rekey pending" "$TEST_DIR/tde.check"
 grep -q "^कोषसूची | [0-9]* | ok (key 2)$" "$TEST_DIR/tde.check"
 grep -q "^checked [0-9]* | mismatches 0$" "$TEST_DIR/tde.check"
-! python3 tools/tde/check_files.py "$TDE_RK" > /dev/null
+if python3 tools/tde/check_files.py "$TDE_RK" > /dev/null; then false; fi
 # three files put back as they were before (old key): the state a crash in the middle of the walk leaves
 for TDE_F in कोषपृष्ठम्३ कोषअधिकारः कोषसूची; do cp "$TEST_DIR/tde_rekey_before/$TDE_F" "$TDE_RK/$TDE_F"; done
 TDE_SUM8="$(tde_sums "$TDE_RK")"
@@ -453,10 +475,11 @@ cp "$TEST_DIR/tde_rk_new.pem" "$TDE_RK/kosha_master.new.pem"
 [ "$(tde_sums "$TDE_RK")" = "$TDE_SUM8" ]
 # run again: the three old-key files move (1), the others are already there (2), the key file is replaced
 tde_has "$TDE_RK" "गुप्तकुञ्जीपरिवर्तनम् | 1 | 0" tde-rekey
-grep -q "गुप्तपत्रम् | कोषपृष्ठम्३ | 1" "$TEST_DIR/tde.cli" && grep -q "गुप्तपत्रम् | कोषसूची | 1" "$TEST_DIR/tde.cli"
+grep -q "गुप्तपत्रम् | कोषपृष्ठम्३ | 1" "$TEST_DIR/tde.cli"
+grep -q "गुप्तपत्रम् | कोषसूची | 1" "$TEST_DIR/tde.cli"
 grep -q "गुप्तपत्रम् | कोषपृष्ठम्२ | 2" "$TEST_DIR/tde.cli"
 cmp -s "$TDE_RK/kosha_master.pem" "$TEST_DIR/tde_rk_new.pem"
-! grep -q "BEGIN" "$TDE_RK/kosha_master.new.pem"
+if grep -q "BEGIN" "$TDE_RK/kosha_master.new.pem"; then false; fi
 tde_has "$TDE_RK" "वृक्षकुञ्ज्यः 301 " status
 tde_has "$TDE_RK" "मानम् 1234605616436508552 " find 9001
 tde_has "$TDE_RK" "wombatadmin 64" auth-weak
@@ -466,11 +489,11 @@ tde_has "$TDE_RK" "लेखपरीक्षा | 1 | [0-9]* | 1$" audit-verif
 tde_all_enc "$TDE_RK"
 python3 tools/tde/check_files.py "$TDE_RK" > "$TEST_DIR/tde.check"
 grep -q "^marker | bound | epoch [0-9]* | key ok$" "$TEST_DIR/tde.check"
-! grep -q "^rekey |" "$TEST_DIR/tde.check"
+if grep -q "^rekey |" "$TEST_DIR/tde.check"; then false; fi
 grep -q "^plain | 0$" "$TEST_DIR/tde.check"
 grep -q "^checked [0-9]* | mismatches 0$" "$TEST_DIR/tde.check"
 # the old key opens nothing any more
-! python3 tools/tde/check_files.py "$TDE_RK" "$TEST_DIR/tde_rk_old.pem" > "$TEST_DIR/tde.check"
+if python3 tools/tde/check_files.py "$TDE_RK" "$TEST_DIR/tde_rk_old.pem" > "$TEST_DIR/tde.check"; then false; fi
 grep -q "^marker | bound | epoch [0-9]* | KEY MISMATCH$" "$TEST_DIR/tde.check"
 cp "$TDE_RK/kosha_master.pem" "$TEST_DIR/tde_rk_new.keep"
 cp "$TEST_DIR/tde_rk_old.pem" "$TDE_RK/kosha_master.pem"
@@ -478,7 +501,7 @@ tde_has "$TDE_RK" "गुप्तकोषः | 4 | कुञ्जीभिन
 cp "$TEST_DIR/tde_rk_new.keep" "$TDE_RK/kosha_master.pem"
 # a second rekey, stopped after the key file was replaced (`stop3`): the loaded key is already the new one
 tde_has "$TDE_RK" "गुप्तकुञ्जीपरिवर्तनम् | 0 | 1" tde-rekey "$TDE_SECRET4" stop3
-! cmp -s "$TDE_RK/kosha_master.pem" "$TEST_DIR/tde_rk_new.keep"
+if cmp -s "$TDE_RK/kosha_master.pem" "$TEST_DIR/tde_rk_new.keep"; then false; fi
 tde_has "$TDE_RK" "गुप्तकोषः | 7 | क्रियाअपूर्णा" status
 tde_has "$TDE_RK" "गुप्तकुञ्जीपरिवर्तनम् | 1 | 0" tde-rekey
 tde_has "$TDE_RK" "वृक्षकुञ्ज्यः 301 " status
@@ -508,7 +531,8 @@ cp -R "$TDE_XK" "$TEST_DIR/tde_xkey_b"
 tde_xhas "$TDE_XK" "$TEST_DIR/tde_x_old.pem" "गुप्तकोषः | 7 | क्रियाअपूर्णा" status
 tde_xhas "$TDE_XK" "$TEST_DIR/tde_x_both.pem" "गुप्तकुञ्जीपरिवर्तनम् | 1 | 0" tde-rekey
 grep -q "नवकुञ्जीस्रोतः | 1 | बाह्यकुञ्जी 1" "$TEST_DIR/tde.cli"
-[ ! -e "$TDE_XK/kosha_master.pem" ] && [ ! -e "$TDE_XK/kosha_master.new.pem" ]
+[ ! -e "$TDE_XK/kosha_master.pem" ]
+[ ! -e "$TDE_XK/kosha_master.new.pem" ]
 tde_xhas "$TDE_XK" "$TEST_DIR/tde_x_new.pem" "वृक्षकुञ्ज्यः 301 " status
 tde_xhas "$TDE_XK" "$TEST_DIR/tde_x_new.pem" "लेखपरीक्षा | 1 | [0-9]* | 1$" audit-verify $TDE_HEAD
 tde_xhas "$TDE_XK" "$TEST_DIR/tde_x_old.pem" "गुप्तकोषः | 4 | कुञ्जीभिन्ना" status
@@ -535,8 +559,10 @@ tde_has "$TDE_DEC" "गुप्तकोषः | 7 | क्रियाअप�
 tde_has "$TDE_DEC" "गुप्तकुञ्जीपरिवर्तनम् | 0 | 3" tde-rekey "$TDE_SECRET3"
 cp "$TDE_RK/कोषपृष्ठम्३" "$TDE_DEC/कोषपृष्ठम्३"                                  # one file still encrypted
 tde_has "$TDE_DEC" "गुप्तविमोचनम् | 1 | 0" tde-decrypt
-grep -q "गुप्तपत्रम् | कोषपृष्ठम्३ | 1" "$TEST_DIR/tde.cli" && grep -q "गुप्तपत्रम् | कोषपृष्ठम्२ | 2" "$TEST_DIR/tde.cli"
-[ "$(wc -c < "$TDE_DEC/कोषगुप्तिः" | tr -d ' ')" -eq 16 ] && [ "$(tde_magic "$TDE_DEC/कोषगुप्तिः")" = "4b4f534841544450" ]
+grep -q "गुप्तपत्रम् | कोषपृष्ठम्३ | 1" "$TEST_DIR/tde.cli"
+grep -q "गुप्तपत्रम् | कोषपृष्ठम्२ | 2" "$TEST_DIR/tde.cli"
+[ "$(wc -c < "$TDE_DEC/कोषगुप्तिः" | tr -d ' ')" -eq 16 ]
+[ "$(tde_magic "$TDE_DEC/कोषगुप्तिः")" = "4b4f534841544450" ]
 for TDE_P in "$TDE_DEC"/कोष* ; do
     case "$(basename "$TDE_P")" in कोषलेखकुञ्जी) continue ;; esac     # the kept audit-chain key stays sealed
     [ "$(tde_magic "$TDE_P")" != "$TDE_ENC_MAGIC" ] || { echo "still encrypted: $TDE_P" >&2; false; }
@@ -562,7 +588,8 @@ tde_has "$TDE_DEC" "गुप्तसारः | अगुप्तानि 0 
 grep -q "गुप्तदशा | 2 | " "$TEST_DIR/tde.cli"
 [ "$(wc -c < "$TDE_DEC/कोषगुप्तिः" | tr -d ' ')" -eq 56 ]
 tde_all_enc "$TDE_DEC"
-! tde_hex_in "$TDE_DEC" "efcdab8967452301" && ! grep -a -q "wombatadmin" "$TDE_DEC"/*
+if tde_hex_in "$TDE_DEC" "efcdab8967452301"; then false; fi
+if grep -a -q "wombatadmin" "$TDE_DEC"/*; then false; fi
 tde_has "$TDE_DEC" "मानम् 81985529216486895 " find 9700
 tde_has "$TDE_DEC" "wombatadmin 64" auth-weak
 tde_has "$TDE_DEC" "लेखपरीक्षा | 1 | [0-9]* | 1$" audit-verify $TDE_HEAD

@@ -7,7 +7,7 @@
 #  4. a session on a database with overflow pages loads only the pages a statement needs
 #  5. the server and the CLI agree on rows whose deleter id is unknown, and the server no longer declares
 #     transaction 1 committed when it saves
-#  6. `bench-ops` refuses to run over keys that already exist
+#  6. `bench-ops` and `tpcb` on a database that already holds their keys use the keys above the largest one
 if [ -n "$PG_BIN" ]; then
     TF_DIR="$TEST_DIR/tf_live"
     mkdir -p "$TF_DIR"
@@ -38,7 +38,7 @@ if [ -n "$PG_BIN" ]; then
         -c "SELECT t.id, d.id FROM t JOIN depts d ON d.id = t.val2 LIMIT 2;" \
         -c "SELECT id, val1 FROM t ORDER BY val1 DESC LIMIT 2;" -c "SELECT val1 FROM t ORDER BY val1 DESC;" \
         -c "SELECT id FROM t ORDER BY val1 DESC LIMIT 0;" -c "SELECT id, id, val2 FROM t WHERE id = 102"
-    ! grep -q "ERROR" <<< "$TF_OUT"
+    if grep -q "ERROR" <<< "$TF_OUT"; then false; fi
     [ "$TF_OUT" = "101|25000
 25000|101
 26500|102
@@ -259,17 +259,44 @@ INSERT 0 1
     [ "$TF_OUT" = "7|70|1" ]
     tf_cli "$TF_TX" select 0 | grep -q "पङ्क्तिगणः 1 | योगफलम् 70"
 
-    # --- 6. bench-ops over existing keys is refused and adds nothing
+    # --- 6. bench-ops on a database that already holds its keys: v0.9.7 refused; v0.9.8 takes the N keys above
+    #        the largest one, so no key exists twice. tpcb does the same with its 1,000 accounts. Only a table
+    #        without room for N more rows is refused, and nothing is added then.
     TF_BN="$TEST_DIR/tf_bench"
     mkdir -p "$TF_BN"
     tf_cli "$TF_BN" bench-ops 100 | grep -q "निवेशाः 100 "
+    tf_cli "$TF_BN" select 0 | grep -q "पङ्क्तिगणः 100 "
+    TF_BOUT=$(tf_cli "$TF_BN" bench-ops 100)
+    grep -q "वेगपरीक्षा | कुञ्जीमूलम् 100" <<< "$TF_BOUT"
+    grep -q "निवेशाः 200 " <<< "$TF_BOUT"
+    tf_cli "$TF_BN" bench-ops 40 | grep -q "वेगपरीक्षा | कुञ्जीमूलम् 200"
+    tf_cli "$TF_BN" tpcb 200 | grep -q "वेगपरीक्षा | कुञ्जीमूलम् 240"
+    TF_BOUT=$(tf_cli "$TF_BN" tpcb 200)
+    grep -q "वेगपरीक्षा | कुञ्जीमूलम् 1240" <<< "$TF_BOUT"
+    grep -q "टिपिसिबि | लेनदेनानि 200 " <<< "$TF_BOUT"
     TF_BSUM=$(tf_cli "$TF_BN" select 0 | grep "पङ्क्तिगणः")
-    tf_cli "$TF_BN" bench-ops 100 | grep -q "वेगपरीक्षा | निरस्तम् | विद्यमानकुञ्जयः 100"
-    tf_cli "$TF_BN" bench-ops 40 | grep -q "वेगपरीक्षा | निरस्तम् | विद्यमानकुञ्जयः 40"
+    grep -q "पङ्क्तिगणः 2240 " <<< "$TF_BSUM"
+    tf_cli "$TF_BN" bench-ops 31000 | grep -q "वेगपरीक्षा | निरस्तम् | विद्यमानपङ्क्तयः 2240"
     [ "$(tf_cli "$TF_BN" select 0 | grep "पङ्क्तिगणः")" = "$TF_BSUM" ]
-    grep -q "पङ्क्तिगणः 100 " <<< "$TF_BSUM"
-    tf_one "$TF_BN" -c "SELECT COUNT(*) FROM t;" -c "SELECT COUNT(*) FROM t WHERE id = 50;"
-    [ "$TF_OUT" = "100
-1" ]
-    echo "✓ Test 38: table t over the wire - select list applied (rows, JOIN, GROUP BY, aggregates), HAVING checked, unique id (23505), empty extended statement, lazy page loading, server/CLI visibility rules, bench-ops refusal!"
+    # every key once: the keys of the five runs, counted one by one by the server
+    tf_one "$TF_BN" -c "SELECT COUNT(*) FROM t;" -c "SELECT COUNT(*) FROM t WHERE id = 50;" -c "SELECT COUNT(*) FROM t WHERE id = 150;" \
+        -c "SELECT COUNT(*) FROM t WHERE id = 240;" -c "SELECT COUNT(*) FROM t WHERE id = 241;" -c "SELECT COUNT(*) FROM t WHERE id = 2240;" \
+        -c "SELECT COUNT(*) FROM t WHERE id = 2241;" -c "SELECT COUNT(*) FROM t WHERE id BETWEEN 1 AND 2240;"
+    [ "$TF_OUT" = "2240
+1
+1
+1
+1
+1
+0
+2240" ]
+    # a fresh database still gets the keys 1..N (the benchmarks depend on it)
+    TF_BF="$TEST_DIR/tf_bench_fresh"
+    mkdir -p "$TF_BF"
+    TF_BOUT=$(tf_cli "$TF_BF" tpcb 300)
+    if grep -q "कुञ्जीमूलम्" <<< "$TF_BOUT"; then false; fi
+    tf_one "$TF_BF" -c "SELECT COUNT(*) FROM t WHERE id BETWEEN 1 AND 1000;" -c "SELECT COUNT(*) FROM t;"
+    [ "$TF_OUT" = "1000
+1000" ]
+    echo "✓ Test 38: table t over the wire - select list applied (rows, JOIN, GROUP BY, aggregates), HAVING checked, unique id (23505), empty extended statement, lazy page loading, server/CLI visibility rules, bench-ops and tpcb on a non-empty database (own key range, no key twice)!"
 fi

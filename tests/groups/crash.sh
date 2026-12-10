@@ -12,7 +12,7 @@ mkdir -p "$CRASH_DIR"
 crash_ok() {
     local out="$1" min="$2" line n
     grep -q "failures" "$out"
-    ! grep -q "FAIL" "$out"
+    if grep -q "FAIL" "$out"; then false; fi
     while IFS= read -r line; do
         case "$line" in *"failures 0"*) ;; *"failures"*) return 1 ;; *) continue ;; esac
         n="$(printf '%s\n' "$line" | sed -nE 's/.*\| (file writes|distinct states seen) ([0-9]+) \|.*/\2/p')"
@@ -21,10 +21,11 @@ crash_ok() {
 }
 
 # 1. CLI checkpoint: an UPDATE and a DELETE (page + manifest change together), stopped after each file write;
-#    plus the journal on its own: whole -> the state after, cut short or with one bit changed -> the state before
+#    plus the journal on its own (v0.9.8: its own file, 35 kinds of damage, see tests/groups/crash2.sh):
+#    whole -> the state after, damaged -> the state that stop has without a journal
 python3 tools/crash/sweep.py --work "$CRASH_DIR/cli" --scenario update --scenario delete --journal-checks > "$CRASH_DIR/cli.out" 2>&1 || { cat "$CRASH_DIR/cli.out" >&2; false; }
 crash_ok "$CRASH_DIR/cli.out" 4
-[ "$(grep -c "4 journal cases" "$CRASH_DIR/cli.out")" -eq 2 ]
+[ "$(grep -c "36 journal cases" "$CRASH_DIR/cli.out")" -eq 2 ]
 
 # 2. Transaction-id freeze (vacuum checkpoint, manifest, page rewrite, manifest) followed by the write that
 #    caused it, stopped after each file write and at 8 arbitrary instruction counts

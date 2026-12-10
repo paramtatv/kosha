@@ -6,7 +6,11 @@ the engine runs afterwards. The sweep finds every instruction count at which the
 change (each is one file write), and for the state left behind by a stop after each of those writes it
 checks that
 
-  * the next start shows either the rows from before the command or the rows after it, nothing else, and
+  * the next start shows either the rows from before the command or the rows after it, nothing else - and
+    the index, department and text files it leaves are, octet for octet, those of the same side (v0.9.8:
+    they are part of the same commit as the row pages and the manifest; not compared when the directory is
+    encrypted, where every write of a file gives other octets, and not for the freeze scenarios, which are
+    several commits in a row), and
   * a fixed list of further commands then gives the same rows as it gives on the untouched "before" copy
     or on the finished "after" copy (so no id is reused in a way that brings back a row of the stopped
     command, and no committed row disappears later).
@@ -15,8 +19,11 @@ Usage:  tools/crash/sweep.py [--elf build/kosha_t1.elf] [--work DIR] [--scenario
         [--coarse N]       (quick: N evenly spaced stops instead of finding every file write)
         [--runner yantra]  (run everything in the interpreter; the default runs the native image, which is faster)
         [--check-runner]   (compare interpreter and native runner at every file write found)
-        [--journal-checks] (also: the untouched files plus the journal of the stopped checkpoint must start
-                            as the state after it; the same with a damaged journal as the state before it)
+        [--journal-checks] (also: at the stop right after the journal file was written, the journal is damaged
+                            in every way a cut-short write can leave it - cut in the header, in a record header,
+                            in a name, in an image, before and inside the sums at the end; the full length with
+                            zeros from each of those offsets on; single changed bits. Each must start as the
+                            state that stop has without its journal, with the WAL records still replayed.)
         [--key-file PEM]   (data files encrypted at rest: the key is handed over through YANTRA_INPUT)
         [--list]
 Exit status 0 when every state passes; 1 otherwise. Prints one line per scenario.
@@ -26,7 +33,10 @@ import argparse, hashlib, os, random, shutil, subprocess, sys, tempfile
 BIG = 4_000_000_000
 ENV_KEY = {}
 WAL = "कोषअग्रलेखः"
-MAGIC = b"KOSHAJNL"
+JFILE = "कोषदैनिकी"
+MAGIC = b"KOSHAJN2"
+STORE_FILES = ("कोषवृक्षः", "कोषविभागः", "कोषपाठः")
+FILE_CHECK = True
 JOURNAL_CHECKS = False
 RUNNER = "native"
 CHECK_RUNNER = False
@@ -66,7 +76,56 @@ def rows(elf, d):
             keep.append(line)
     if not any(l.startswith("पङ्क्तिगणः") for l in keep):
         keep.append("NO-RESULT rc=%d %s" % (rc, out[-200:]))
+    if FILE_CHECK and not ENV_KEY and not os.path.exists(os.path.join(d, "कोषगुप्तिः")):
+        for n in STORE_FILES:
+            f = os.path.join(d, n)
+            if os.path.isfile(f):
+                keep.append("~file %s %s" % (n, hashlib.sha256(open(f, "rb").read()).hexdigest()[:16]))
     return "\n".join(sorted(keep))
+
+
+def journal_targets(journal):
+    """File names of the images in a plain journal (overflow pages: the page prefix plus one octet)."""
+    import struct
+    names, at = [], 32
+    for _ in range(struct.unpack_from("<Q", journal, 16)[0]):
+        kind, nl, dl = struct.unpack_from("<QQQ", journal, at)
+        name = journal[at + 24:at + 24 + nl]
+        names.append(name + bytes([kind]) if kind else name)
+        at += 24 + nl + dl
+    return names
+
+
+def torn_cases(journal, plain):
+    """Every way a cut-short write of the journal file can look (see tools/crash/sweep_pg.py, same list)."""
+    import struct
+    n = len(journal)
+    offs = {"empty file": 0, "cut inside the magic": 4, "cut after the magic": 8, "cut inside the header": 20,
+            "cut at the end of the header": 32, "cut in the middle": n // 2, "cut 17 octets short": n - 17,
+            "cut inside the sums": n - 9, "cut one octet short": n - 1}
+    if plain and journal[:8] == MAGIC:
+        cnt = struct.unpack_from("<Q", journal, 16)[0]
+        at, starts = 32, []
+        for _ in range(cnt):
+            kind, nl, dl = struct.unpack_from("<QQQ", journal, at)
+            starts.append((at, nl, dl))
+            at += 24 + nl + dl
+        assert at == n - 16, "journal does not parse"
+        f, l = starts[0], starts[-1]
+        offs.update({"cut inside the first record header": f[0] + 10, "cut inside the first name": f[0] + 24 + f[1] // 2,
+                     "cut inside the first image": f[0] + 24 + f[1] + f[2] // 2, "cut before the last record": l[0],
+                     "cut inside the last record header": l[0] + 12, "cut inside the last image": l[0] + 24 + l[1] + l[2] // 2,
+                     "cut before the sums": n - 16})
+    cases = [(k, journal[:v]) for k, v in offs.items()]
+    for k, v in offs.items():
+        if 0 < v < n and journal[v:] != bytes(n - v):
+            cases.append((k.replace("cut", "zeros from") + " (full length)", journal[:v] + bytes(n - v)))
+    for label, pos in (("bit changed in the header", 17), ("bit changed in the middle", n // 2),
+                       ("bit changed in the last image", n - 20), ("bit changed in the sums", n - 3)):
+        b = bytearray(journal); b[pos] ^= 0x10
+        cases.append((label, bytes(b)))
+    cases.append(("followed by 100 more octets", journal + bytes(range(100))))
+    return cases
 
 
 def crc32c(b):
@@ -128,6 +187,10 @@ class Sweep:
 
 
 def scenario(elf, work, name, setup, cmd, follow, nrandom, verbose, coarse=0):
+    # a command of several commits (the freeze: vacuum checkpoint, then page rewrites, then its own write)
+    # has states in between whose rows are the old ones while the index file is already compacted
+    global FILE_CHECK
+    FILE_CHECK = name not in MULTI_STEP
     os.makedirs(work, exist_ok=True)
     base = os.path.join(work, "base")
     shutil.rmtree(base, ignore_errors=True)
@@ -189,9 +252,10 @@ def scenario(elf, work, name, setup, cmd, follow, nrandom, verbose, coarse=0):
     for steps, what in points:
         d = sw.fresh("crash")
         run(elf, d, cmd, steps)
-        wal = os.path.join(d, WAL)
-        if journal is None and os.path.exists(wal) and open(wal, "rb").read(8) == MAGIC:
-            journal = open(wal, "rb").read()
+        jf = os.path.join(d, JFILE)
+        if journal is None and what != "random" and os.path.exists(jf) and os.path.getsize(jf) > 64:
+            journal = open(jf, "rb").read()
+            jstop = copy(d, os.path.join(work, "jstop"))
             # what this journal leads to (a multi-step command such as the freeze writes more than one)
             jrows = rows(elf, copy(d, os.path.join(work, "jrows")))
         if what == "random" and state(d) not in known:
@@ -219,30 +283,58 @@ def scenario(elf, work, name, setup, cmd, follow, nrandom, verbose, coarse=0):
     jtext = ""
     if JOURNAL_CHECKS:
         if journal is None:
-            bad.append((0, "journal", "no stop left a journal in the WAL file"))
+            bad.append((0, "journal", "no stop left a journal in the journal file"))
         else:
-            # the directory exactly as a stop right after the journal's own write leaves it: untouched files + journal
-            def with_wal(tag, data):
-                d = sw.fresh(tag)
-                open(os.path.join(d, WAL), "wb").write(data)
+            # the directory exactly as the stop right after the journal's own write left it (the WAL file still
+            # holds its records), with the journal file damaged. What it has to start as: the same directory
+            # with an empty journal file, which itself must be the old or the new state.
+            def with_journal(tag, data):
+                d = copy(jstop, os.path.join(work, tag))
+                open(os.path.join(d, JFILE), "wb").write(data)
                 return d
-            flipped = bytearray(journal); flipped[len(journal) - 20] ^= 0x40
-            cases = [("whole journal", journal, jrows), ("journal cut short by one octet", journal[:-1], old_rows),
-                     ("journal cut in half", journal[:len(journal) // 2], old_rows),
-                     ("one bit changed in the last image", bytes(flipped), old_rows)]
-            for label, data, want in cases:
-                d = with_wal("jcase", data)
+            plain = journal[:8] == MAGIC
+            empty_len = 8 if plain else 64
+            want = rows(elf, with_journal("jnone", b""))
+            if want not in (old_rows, new_rows):
+                bad.append((0, "journal", "without its journal the stop is neither the old nor the new state"))
+            if jrows not in (old_rows, new_rows) and name not in MULTI_STEP:
+                bad.append((0, "journal", "with its whole journal the stop is neither the old nor the new state"))
+            cases = torn_cases(journal, plain)
+            for label, data in cases:
+                d = with_journal("jcase", data)
                 if rows(elf, d) != want:
-                    bad.append((0, "journal", label + ": wrong rows at the next start"))
-                elif label == "whole journal" and os.path.getsize(os.path.join(d, WAL)) != 8:
-                    bad.append((0, "journal", "the WAL file was not emptied after the journal was written out"))
-            jtext = " | journal %d octets, 4 journal cases" % len(journal)
+                    bad.append((0, "journal", label + ": wrong state at the next start"))
+                elif len(data) > 8 and os.path.getsize(os.path.join(d, JFILE)) != empty_len:
+                    bad.append((0, "journal", label + ": the damaged journal was not removed"))
+            d = with_journal("jcase", journal)
+            if rows(elf, d) != jrows or os.path.getsize(os.path.join(d, JFILE)) != empty_len:
+                bad.append((0, "journal", "whole journal: wrong state, or the journal file was not emptied"))
+            # a file write that was cut short while the journal was being written out: with the whole journal
+            # still there, each of its files in turn is cut in half, emptied, or missing - the start repairs it
+            ntarget = 0
+            if plain:
+                for tname in journal_targets(journal):
+                    for how in ("half", "empty", "missing"):
+                        d = with_journal("jcase", journal)
+                        tf = os.path.join(os.fsencode(d), tname)
+                        old = open(tf, "rb").read() if os.path.exists(tf) else b""
+                        if how == "missing":
+                            if os.path.exists(tf):
+                                os.remove(tf)
+                        else:
+                            open(tf, "wb").write(old[:len(old) // 2] if how == "half" else b"")
+                        ntarget += 1
+                        if rows(elf, d) != jrows:
+                            bad.append((0, "journal", "file of the journal %s (%r): not repaired at the next start" % (how, tname[-12:])))
+            jtext = " | journal %d octets, %d journal cases, %d cut-short file cases" % (len(journal), len(cases) + 1, ntarget)
     print("%-14s total %d insns | %s %d | points %d | runs %d | failures %d" %
           (name, total, "distinct states seen" if coarse else "file writes", len(bounds), len(points), sw.n, len(bad)) + jtext)
     for b in bad[:12]:
         print("    FAIL at %d (%s): %s" % b)
     return len(bad)
 
+
+MULTI_STEP = ("freeze", "freeze-aborted", "freeze-small", "freeze-full")
 
 SCENARIOS = {
     # name: (setup commands, the command that is stopped, follow-up commands)
@@ -318,6 +410,10 @@ def main():
     fails = 0
     for name in (a.scenario or [n for n in SCENARIOS if n != "freeze-full"]):   # that one takes minutes
         setup, cmd, follow = SCENARIOS[name]
+        if ENV_KEY and any(c[0] == "@state" for c in setup):
+            # the setup edits the manifest file, which this tool cannot do when it is encrypted
+            print("%-14s skipped: its setup edits the manifest, which is encrypted here" % name, flush=True)
+            continue
         fails += scenario(os.path.abspath(a.elf), os.path.join(work, name), name, setup, cmd, follow,
                           a.random, a.v, a.coarse)
     if not a.work:

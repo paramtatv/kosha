@@ -2,16 +2,20 @@
 # Unified Relational (Dynamic CREATE TABLE + 8 PG Types + JSONB) + pgvector + Apache AGE
 # + Hybrid GraphRAG + SCRAM-SHA-256 / .pem Auth / IPv4 Ringfence / TDE + Extended Query pgwire v3.0
 
-T1_SRCS  := src/crc32c.t1 src/crypto.t1 src/ed25519.t1 src/btree.t1 src/locks.t1 src/security.t1 src/tde_admin.t1 src/auth_catalog.t1 src/ha_raft.t1 src/complex_bench.t1 src/text_store.t1 src/vector_store.t1 src/graph_store.t1 src/schema_catalog.t1 src/kosha.t1
+T1_SRCS  := src/crc32c.t1 src/crypto.t1 src/ed25519.t1 src/btree.t1 src/locks.t1 src/security.t1 src/tde_admin.t1 src/auth_catalog.t1 src/ha_raft.t1 src/complex_bench.t1 src/text_store.t1 src/vector_store.t1 src/graph_store.t1 src/schema_catalog.t1 src/dyn_admin.t1 src/kosha.t1
 T1_ELF   := build/kosha_t1.elf
 PG_SRCS  := src/crc32c.t1 src/crypto.t1 src/ed25519.t1 src/tls13.t1 src/security.t1 src/auth_catalog.t1 src/text_store.t1 src/vector_store.t1 src/graph_store.t1 src/schema_catalog.t1 src/dyn_sql.t1 src/pgwire.t1
 PG_ELF   := build/kosha_pg.elf
+PG_SHAKEN_DIR := build/pg_src
+PG_SHAKEN := $(addprefix $(PG_SHAKEN_DIR)/,$(notdir $(PG_SRCS)))
 DATA_DIR := data
 PGPORT   ?= 5432
 # Step ceilings (a safety limit, not a cost: a run stops early when it is done).
 # pgwire server: an authenticated login costs 15-30M instructions, and each CREATE ROLE .. PASSWORD derives a
 # 4096-iteration PBKDF2 verifier (~250M), so a session that creates several roles needs room.
-PG_STEPS ?= 4000000000
+# Empty = the launcher's default: 4000000000 for one server process, the front end's 10^12 per session with
+# --sessions (a session process lives as long as its client's connection).
+PG_STEPS ?=
 # CLI: `auth-init` at the default 4096 iterations needs ~300M; everything else is far below that.
 CLI_STEPS ?= 1000000000
 
@@ -30,9 +34,13 @@ $(T1_ELF): $(T1_SRCS)
 	@mkdir -p build
 	sassembly-build --entry कोषः मुख्यम् -o $(T1_ELF) $(T1_SRCS)
 
-$(PG_ELF): $(PG_SRCS)
+# The server image is built from copies of the sources in which the routines the server never calls are
+# blanked out (tools/build/shake.py): sassembly-build keeps every routine it is given and refuses an image
+# above 1 MiB of code, and the modules shared with the CLI hold routines only the CLI uses.
+$(PG_ELF): $(PG_SRCS) tools/build/shake.py
 	@mkdir -p build
-	sassembly-build --entry पोजालम् मुख्यम् -o $(PG_ELF) $(PG_SRCS)
+	python3 tools/build/shake.py --entry पोजालम् मुख्यम् --out $(PG_SHAKEN_DIR) $(PG_SRCS)
+	sassembly-build --entry पोजालम् मुख्यम् -o $(PG_ELF) $(PG_SHAKEN)
 
 run: $(T1_ELF)
 	@mkdir -p $(DATA_DIR)
@@ -47,10 +55,10 @@ cli: $(T1_ELF)
 # master key kept outside the data directory (KOSHA_KEY_FILE=...) and an audit anchor (KOSHA_AUDIT_ANCHOR=...).
 # KOSHA_LOOP=1 serves one client after another.
 serve-pg: $(PG_ELF) $(T1_ELF)
-	@./scripts/kosha-serve --data $(PWD)/$(DATA_DIR) --port $(PGPORT) --steps $(PG_STEPS)
+	@./scripts/kosha-serve --data $(PWD)/$(DATA_DIR) --port $(PGPORT) $(if $(PG_STEPS),--steps $(PG_STEPS))
 
 replay-pg: $(PG_ELF)
-	YANTRA_STEPS=$(PG_STEPS) yantra-run --files $(PWD)/$(DATA_DIR) --events $(DATA_DIR)/pg.log $(PG_ELF)
+	YANTRA_STEPS=$(or $(PG_STEPS),4000000000) yantra-run --files $(PWD)/$(DATA_DIR) --events $(DATA_DIR)/pg.log $(PG_ELF)
 
 reset:
 	rm -rf $(DATA_DIR)

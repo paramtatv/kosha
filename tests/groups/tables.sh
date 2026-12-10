@@ -67,7 +67,7 @@ TBSQL
     [ "$(grep -c '^[0-9]*|t[0-9]*$' "$TEST_DIR/tb_q3.out")" -eq 8192 ]
     grep -q "^32768|t32768$" "$TEST_DIR/tb_q3.out"
     [ "$(grep -c "ERROR:  dynamic table row store full" "$TEST_DIR/tb_q3.out")" -eq 2 ]
-    ! grep -q "^99998|" "$TEST_DIR/tb_q3.out"
+    if grep -q "^99998|" "$TEST_DIR/tb_q3.out"; then false; fi
     grep -q "^big|3|24576$" "$TEST_DIR/tb_q3.out"
     grep -q "^other|8|8192$" "$TEST_DIR/tb_q3.out"
     # the CLI engine reads the same store: load ok | 2 active tables | 32,768 rows
@@ -98,14 +98,14 @@ TBSQL
     [ "$(grep -c "^INSERT 0 1$" "$TEST_DIR/tb_reuse.out")" -eq 24576 ]
     [ "$(grep -c "ERROR:  dynamic table row store full" "$TEST_DIR/tb_reuse.out")" -eq 1 ]
     grep -q "^again|2|24576$" "$TEST_DIR/tb_reuse.out"
-    ! grep -q "^big|" "$TEST_DIR/tb_reuse.out"
+    if grep -q "^big|" "$TEST_DIR/tb_reuse.out"; then false; fi
     tb_sess "$TB_A" 15766 "$TEST_DIR/tb_q2.sql" > "$TEST_DIR/tb_other.out"
     cmp -s "$TEST_DIR/tb_other.out" "$TEST_DIR/tb_other.exp"
     printf 'SELECT * FROM again WHERE id = 24576;\nSELECT * FROM again WHERE id = 1;\nSELECT * FROM big;\n' > "$TEST_DIR/tb_q5.sql"
     tb_sess "$TB_A" 15767 "$TEST_DIR/tb_q5.sql" > "$TEST_DIR/tb_q5.out"
     grep -q "^24576|re24576$" "$TEST_DIR/tb_q5.out"
     grep -q "^1|re1$" "$TEST_DIR/tb_q5.out"
-    ! grep -q "name" "$TEST_DIR/tb_q5.out"
+    if grep -q "name" "$TEST_DIR/tb_q5.out"; then false; fi
     tb_cli "$TB_A" type-test | grep -q "सारणीपरीक्षा | 1 | 2 | 32768"
     echo "✓ Test 36a: dynamic tables to 32,768 rows (two tables interleaved, all 8 column types, restart, CLI read, full-store error, damaged-store error & DROP TABLE reuse) verified!"
 
@@ -128,9 +128,9 @@ TBSQL
     [ "$(grep -c "ERROR:  tables can have at most 8 columns" "$TEST_DIR/tb_lim.out")" -eq 1 ]
     [ "$(grep -c "ERROR" "$TEST_DIR/tb_lim.out")" -eq 3 ]
     grep -q "^l3|1|0$" "$TEST_DIR/tb_lim.out"
-    ! grep -q "^wide|" "$TEST_DIR/tb_lim.out"
-    ! grep -q "^l16|" "$TEST_DIR/tb_lim.out"
-    ! grep -q "^l17|" "$TEST_DIR/tb_lim.out"
+    if grep -q "^wide|" "$TEST_DIR/tb_lim.out"; then false; fi
+    if grep -q "^l16|" "$TEST_DIR/tb_lim.out"; then false; fi
+    if grep -q "^l17|" "$TEST_DIR/tb_lim.out"; then false; fi
     for i in 1 7 20; do grep -q "^$i|round $i$" "$TEST_DIR/tb_lim.out"; done
     [ "$(grep -c "|round " "$TEST_DIR/tb_lim.out")" -eq 20 ]
     grep -q "^33$" "$TEST_DIR/tb_lim.out"
@@ -151,14 +151,15 @@ TBSQL
     }' > "$TEST_DIR/tb_val.sql"
     tb_sess "$TB_B" 15769 "$TEST_DIR/tb_val.sql" > "$TEST_DIR/tb_val.out"
     TB_VOK=$(grep -c "^INSERT 0 1$" "$TEST_DIR/tb_val.out")
-    [ "$TB_VOK" -gt 8900 ] && [ "$TB_VOK" -lt 9100 ]
+    [ "$TB_VOK" -gt 8900 ]
+    [ "$TB_VOK" -lt 9100 ]
     [ "$(grep -c "ERROR:  dynamic table value store full" "$TEST_DIR/tb_val.out")" -eq $((9100 - TB_VOK)) ]
     grep -q "^blob|2|$TB_VOK$" "$TEST_DIR/tb_val.out"
     printf 'SELECT * FROM blob WHERE id = %d;\nSELECT * FROM blob WHERE id = %d;\nSELECT * FROM blob WHERE id = 600;\nSELECT * FROM pg_tables;\n' "$TB_VOK" "$((TB_VOK + 1))" > "$TEST_DIR/tb_q6.sql"
     tb_sess "$TB_B" 15770 "$TEST_DIR/tb_q6.sql" > "$TEST_DIR/tb_q6.out"
     grep -q "^$TB_VOK|${TB_PAD}$(printf '%05d' "$TB_VOK")$" "$TEST_DIR/tb_q6.out"
     grep -q "^600|${TB_PAD}00600$" "$TEST_DIR/tb_q6.out"
-    ! grep -q "^$((TB_VOK + 1))|" "$TEST_DIR/tb_q6.out"
+    if grep -q "^$((TB_VOK + 1))|" "$TEST_DIR/tb_q6.out"; then false; fi
     grep -q "^blob|2|$TB_VOK$" "$TEST_DIR/tb_q6.out"
     echo "✓ Test 36b: dynamic table limits (16 tables, 8 columns, existing name, slot reuse after DROP, 4 MB value store) answer with errors, nothing dropped silently!"
 
@@ -198,16 +199,16 @@ TBSQL
     }' > "$TEST_DIR/tb_dep.sql"
     tb_sess "$TB_D" 15772 "$TEST_DIR/tb_dep.sql" root 'Tables-Root-1' > "$TEST_DIR/tb_dep.out"
     [ "$(grep -c "^INSERT 0 1$" "$TEST_DIR/tb_dep.out")" -eq 1400 ]
-    ! grep -q "ERROR" "$TEST_DIR/tb_dep.out"
+    if grep -q "ERROR" "$TEST_DIR/tb_dep.out"; then false; fi
     printf 'SELECT * FROM led WHERE id = 650;\nSELECT * FROM led;\nINSERT INTO led VALUES (701, 1);\nSELECT * FROM pub WHERE id = 650;\nSELECT * FROM pg_tables;\n' > "$TEST_DIR/tb_q7.sql"
     tb_sess "$TB_D" 15773 "$TEST_DIR/tb_q7.sql" dan 'dan-pass-1' > "$TEST_DIR/tb_dan.out"
     [ "$(grep -c "ERROR:  access denied" "$TEST_DIR/tb_dan.out")" -eq 3 ]
-    ! grep -q "5006" "$TEST_DIR/tb_dan.out"
+    if grep -q "5006" "$TEST_DIR/tb_dan.out"; then false; fi
     grep -q "^650|900650$" "$TEST_DIR/tb_dan.out"
     grep -q "^pub|" "$TEST_DIR/tb_dan.out"
-    ! grep -q "^led|" "$TEST_DIR/tb_dan.out"
+    if grep -q "^led|" "$TEST_DIR/tb_dan.out"; then false; fi
     tb_sess "$TB_D" 15774 "$TEST_DIR/tb_q7.sql" eve 'eve-pass-2' > "$TEST_DIR/tb_eve.out"
-    ! grep -q "ERROR" "$TEST_DIR/tb_eve.out"
+    if grep -q "ERROR" "$TEST_DIR/tb_eve.out"; then false; fi
     grep -q "^650|500650$" "$TEST_DIR/tb_eve.out"
     [ "$(grep -c "^[0-9]*|500[0-9]*$" "$TEST_DIR/tb_eve.out")" -eq 701 ]
     grep -q "^led|2|701$" "$TEST_DIR/tb_eve.out"
@@ -255,7 +256,7 @@ TBSQL
     printf 'SELECT * FROM t WHERE id = 20000;\nSELECT * FROM t WHERE id = 3;\nSELECT * FROM t WHERE id = 900001;\nSELECT COUNT(*), SUM(val1) FROM t;\n' > "$TEST_DIR/tb_e2.sql"
     tb_sess "$TB_E" 15778 "$TEST_DIR/tb_e2.sql" > "$TEST_DIR/tb_e2.out"
     grep -q "^20000|777|1$" "$TEST_DIR/tb_e2.out"
-    ! grep -q "^3|" "$TEST_DIR/tb_e2.out"
+    if grep -q "^3|" "$TEST_DIR/tb_e2.out"; then false; fi
     grep -q "^900001|5|1$" "$TEST_DIR/tb_e2.out"
     grep -q "^32768|8380670177$" "$TEST_DIR/tb_e2.out"
     tb_cli "$TB_E" select 0 > "$TEST_DIR/tb_e.cli"
@@ -286,12 +287,14 @@ TBSQL
         TB_F_N=$((TB_F_N + 1))
     done
     [ "$TB_F_N" -ge 4 ]
-    ls "$TB_F" | grep -q "कोषसारणीखण्डः" && ls "$TB_F" | grep -q "कोषसारणीदत्तम्" && [ -f "$TB_F/कोषसारणीशीर्षम्" ]
-    ! grep -a -r -q "WOMBAT-SEG" "$TB_F"
+    ls "$TB_F" | grep -q "कोषसारणीखण्डः"
+    ls "$TB_F" | grep -q "कोषसारणीदत्तम्"
+    [ -f "$TB_F/कोषसारणीशीर्षम्" ]
+    if grep -a -r -q "WOMBAT-SEG" "$TB_F"; then false; fi
     # without the key the server refuses the directory instead of showing an empty store
     mv "$TB_F/kosha_master.pem" "$TEST_DIR/tb_f_key"
     tb_sess "$TB_F" 15778 "$TEST_DIR/tb_seal2.sql" > "$TEST_DIR/tb_seal3.out"
     grep -q "data directory is encrypted" "$TEST_DIR/tb_seal3.out"
-    ! grep -q "WOMBAT" "$TEST_DIR/tb_seal3.out"
+    if grep -q "WOMBAT" "$TEST_DIR/tb_seal3.out"; then false; fi
     echo "✓ Test 36f: grown dynamic-table store under a master key (segments, value chunks and totals file encrypted, read back after restart, refused without the key) verified!"
 fi

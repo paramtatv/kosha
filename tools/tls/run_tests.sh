@@ -1,17 +1,17 @@
 #!/bin/sh
 # Builds and runs every test of the TLS 1.3 module in a work directory (nothing is written into the repo).
 #   usage: tools/tls/run_tests.sh WORKDIR [BASE_PORT] [openssl-binary]
-# Steps: generator reproduces src/tls13.t1; published vectors (6 programs, a single one is too large for
+# Steps: generator reproduces src/tls13.t1; published vectors (12 programs, a single one is too large for
 # Stage 1); the 1,000-iteration X25519 vector (native run); equal instruction count of X25519 for different
 # scalars and of the P-256 fixed-base multiplication for k = 1 and k = n - 1; live handshakes against
 # Python ssl and openssl s_client (HelloRetryRequest, ECDSA P-256 certificate, client certificates).
-# The live tests use about 70 consecutive ports from BASE_PORT. Exit status 0 only if all pass.
+# The live tests use 48 ports from BASE_PORT, in turn. Exit status 0 only if all pass.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 W=${1:?usage: run_tests.sh WORKDIR [BASE_PORT] [openssl-binary]}
 PORT=${2:-16500}
-NP=6
+NP=12
 OPENSSL=${3:-openssl}
 export PYTHONDONTWRITEBYTECODE=1
 mkdir -p "$W/files"
@@ -46,6 +46,10 @@ if [ -n "$sa" ] && [ "$sa" = "$sb" ]; then echo "PASS  x25519 executes the same 
 for m in a b; do python3 "$HERE/mktest.py" "$W/e$m.t1" ecmul-$m; build गुप्तवाहपरीक्षा "$W/e$m.elf" "$W/e$m.t1"; done
 sa=$(steps "$W/ea.elf"); sb=$(steps "$W/eb.elf")
 if [ -n "$sa" ] && [ "$sa" = "$sb" ]; then echo "PASS  P-256 fixed-base multiplication executes the same number of instructions for k = 1 and k = n - 1 ($sa)"; else echo "FAIL  P-256 instruction counts differ: $sa vs $sb"; fail=1; fi
+
+for m in gseal1k gseal1k-b; do python3 "$HERE/mktest.py" "$W/$m.t1" $m; build गुप्तवाहपरीक्षा "$W/$m.elf" "$W/$m.t1"; done
+sa=$(steps "$W/gseal1k.elf"); sb=$(steps "$W/gseal1k-b.elf")
+if [ -n "$sa" ] && [ "$sa" = "$sb" ]; then echo "PASS  AES-128-GCM seals 1,024 octets in the same number of instructions for two different keys and plaintexts ($sa)"; else echo "FAIL  AES-128-GCM instruction counts differ: $sa vs $sb"; fail=1; fi
 
 build गुप्तवाहसेवकः "$W/echo.elf" "$HERE/echo_server.t1"
 [ -s "$W/files/tls_cert" ] || "$HERE/mkcert.sh" "$W/files" localhost "$OPENSSL" > /dev/null

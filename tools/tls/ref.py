@@ -260,6 +260,98 @@ RFC8448 = dict(
 )
 
 
+
+# ---- AES-128-GCM (FIPS 197, NIST SP 800-38D), written from the definitions ----
+def _g8(a, b):
+    r = 0
+    while b:
+        if b & 1:
+            r ^= a
+        a <<= 1
+        if a & 0x100:
+            a ^= 0x11B
+        b >>= 1
+    return r
+
+
+def _sbox():
+    out = []
+    for x in range(256):
+        inv = 0 if x == 0 else next(y for y in range(1, 256) if _g8(x, y) == 1)
+        v = 0
+        for i in range(8):
+            v |= (((inv >> i) ^ (inv >> ((i + 4) % 8)) ^ (inv >> ((i + 5) % 8)) ^ (inv >> ((i + 6) % 8)) ^ (inv >> ((i + 7) % 8)) ^ (0x63 >> i)) & 1) << i
+        out.append(v)
+    return out
+
+
+AES_SBOX = _sbox()
+
+
+def aes128_block(key: bytes, blk: bytes) -> bytes:
+    w = [list(key[4 * i:4 * i + 4]) for i in range(4)]
+    rc = 1
+    for i in range(4, 44):
+        t = list(w[i - 1])
+        if i % 4 == 0:
+            t = [AES_SBOX[t[1]] ^ rc, AES_SBOX[t[2]], AES_SBOX[t[3]], AES_SBOX[t[0]]]
+            rc = _g8(rc, 2)
+        w.append([a ^ b for a, b in zip(w[i - 4], t)])
+    rk = [sum(w[4 * r:4 * r + 4], []) for r in range(11)]
+    s = [a ^ b for a, b in zip(blk, rk[0])]
+    for r in range(1, 11):
+        s = [AES_SBOX[x] for x in s]
+        s = [s[(i + 4 * (i % 4)) % 16] for i in range(16)]
+        if r < 10:
+            m = []
+            for c in range(4):
+                a = s[4 * c:4 * c + 4]
+                m += [_g8(a[j], 2) ^ _g8(a[(j + 1) % 4], 3) ^ a[(j + 2) % 4] ^ a[(j + 3) % 4] for j in range(4)]
+            s = m
+        s = [a ^ b for a, b in zip(s, rk[r])]
+    return bytes(s)
+
+
+def _ghash_mul(x: int, h: int) -> int:
+    z, v = 0, h
+    for i in range(128):
+        if (x >> (127 - i)) & 1:
+            z ^= v
+        v = (v >> 1) ^ (0xE1 << 120 if v & 1 else 0)
+    return z
+
+
+def gcm_seal(key: bytes, nonce: bytes, aad: bytes, pt: bytes) -> bytes:
+    h = int.from_bytes(aes128_block(key, bytes(16)), "big")
+    ct = bytes(p ^ aes128_block(key, nonce + (2 + i // 16).to_bytes(4, "big"))[i % 16] for i, p in enumerate(pt))
+    y = 0
+    for data in (aad, ct):
+        for i in range(0, len(data), 16):
+            y = _ghash_mul(y ^ int.from_bytes(data[i:i + 16].ljust(16, b"\0"), "big"), h)
+    y = _ghash_mul(y ^ ((len(aad) * 8) << 64 | (len(ct) * 8)), h)
+    tag = y ^ int.from_bytes(aes128_block(key, nonce + b"\0\0\0\1"), "big")
+    return ct + tag.to_bytes(16, "big")
+
+
+# FIPS 197 appendix C.1 and the GCM specification's test cases 1 - 4 (McGrew, Viega)
+AES_C1 = ("000102030405060708090a0b0c0d0e0f", "00112233445566778899aabbccddeeff", "69c4e0d86a7b0430d8cdb78070b4c55a")
+GCM_CASES = [
+    ("00000000000000000000000000000000", "000000000000000000000000", "", "", "58e2fccefa7e3061367f1d57a4e7455a"),
+    ("00000000000000000000000000000000", "000000000000000000000000", "", "00000000000000000000000000000000",
+     "0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf"),
+    ("feffe9928665731c6d6a8f9467308308", "cafebabefacedbaddecaf888", "",
+     "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b391aafd255",
+     "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091473f5985"
+     "4d5c2af327cd64a62cf35abd2ba6fab4"),
+    ("feffe9928665731c6d6a8f9467308308", "cafebabefacedbaddecaf888", "feedfacedeadbeeffeedfacedeadbeefabaddad2",
+     "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+     "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091"
+     "5bc94fbc3221a5db94fae95ae7121a47"),
+]
+assert aes128_block(bytes.fromhex(AES_C1[0]), bytes.fromhex(AES_C1[1])).hex() == AES_C1[2]
+for _k, _n, _a, _p, _c in GCM_CASES:
+    assert gcm_seal(bytes.fromhex(_k), bytes.fromhex(_n), bytes.fromhex(_a), bytes.fromhex(_p)).hex() == _c, "GCM reference disagrees with a published case"
+
 def selfcheck():
     bad = []
 

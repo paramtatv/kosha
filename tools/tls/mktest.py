@@ -234,6 +234,71 @@ if mode == "all":
         j += 1
     sg = ecd("ecdsa p256 signature with a leading zero octet removed (reference)", ref.RFC6979_X, short)
     assert len(sg) < 72
+    # AES-128-GCM: the specification's test cases, then lengths around the batch and block boundaries
+    def gcm(label, key, nonce, aad, pt):
+        sealed = ref.gcm_seal(key, nonce, aad, pt)
+        test(label + ": seal", [fill("ia", key), fill("ib", nonce), fill("ic", aad), fill("res", pt), fill("exp", sealed),
+             f"    {F('gcm_test')}(ia, ib, ic, {len(aad)}, res, {len(pt)}, 1)"], f"same({len(sealed)})")
+        test(label + ": open", [fill("ia", key), fill("ib", nonce), fill("ic", aad), fill("res", sealed), fill("exp", pt),
+             f"    var ok = {F('gcm_test')}(ia, ib, ic, {len(aad)}, res, {len(pt)}, 0)", "    if ok == 1 {", f"        ok = same({len(pt)})", "    }"], "ok")
+        return sealed
+    for no, (k_, n_, a_, p_, _) in enumerate(ref.GCM_CASES):
+        gcm(f"aes-128-gcm specification test case {no + 1}", hx(k_), hx(n_), hx(a_), hx(p_))
+    gkey = hashlib.sha256(b"gcm key").digest()[:16]
+    gnon = hashlib.sha256(b"gcm nonce").digest()[:12]
+    gaad = bytes([23, 3, 3, 1, 21])
+    for n in (1, 15, 16, 17, 47, 48, 49, 63, 64, 65, 111, 112, 113, 255, 700):
+        gcm(f"aes-128-gcm {n} octets, record header as associated data (reference)", gkey, gnon, gaad, bytes((7 * i + n) & 255 for i in range(n)))
+    gcm("aes-128-gcm 200 octets of ff, key and nonce of ff (reference)", b"\xff" * 16, b"\xff" * 12, b"\xff" * 5, b"\xff" * 200)
+    sealed = ref.gcm_seal(gkey, gnon, gaad, b"sixty-one octets of text that must not come out when forged....")
+    for where, what in ((0, "first ciphertext octet"), (len(sealed) - 17, "last ciphertext octet"), (len(sealed) - 16, "first tag octet"), (len(sealed) - 1, "last tag octet")):
+        bad = bytearray(sealed)
+        bad[where] ^= 1
+        test(f"aes-128-gcm forged ({what}): refused, buffer left as it was", [fill("ia", gkey), fill("ib", gnon), fill("ic", gaad), fill("res", bad), fill("exp", bad),
+             f"    var ok = {F('gcm_test')}(ia, ib, ic, 5, res, {len(sealed) - 16}, 0)", "    var r = 0", "    if ok == 0 {", f"        r = same({len(bad)})", "    }"], "r")
+    test("aes-128-gcm: another associated-data octet is refused", [fill("ia", gkey), fill("ib", gnon), fill("ic", bytes([23, 3, 3, 1, 22])), fill("res", sealed),
+         f"    var ok = {F('gcm_test')}(ia, ib, ic, 5, res, {len(sealed) - 16}, 0)", "    var r = 0", "    if ok == 0 {", "        r = 1", "    }"], "r")
+    # ECDSA verification: published signatures, then signatures and keys that must be refused
+    pubx = ref.p256_mul(ref.RFC6979_X, ref.G256)
+    pkey = b"\x04" + pubx[0].to_bytes(32, "big") + pubx[1].to_bytes(32, "big")
+
+    def ecv(label, h1, sig, want, key=pkey):
+        test(label, [fill("ia", h1), fill("ib", sig), fill("ic", key), f"    var n = {F('ecver_test')}(ia, ib, {len(sig)}, ic)",
+             "    var r = 0", f"    if n == {want} {{", "        r = 1", "    }"], "r")
+    for msg, _, _, _ in ref.RFC6979:
+        ecv(f"ecdsa verify rfc6979 A.2.5 message {msg.decode()!r}", ref.H(msg), ref.ecdsa_der(*ref.ecdsa_sign(ref.RFC6979_X, ref.H(msg))), 1)
+    hs_ = ref.H(b"sample")
+    r_, s_ = ref.ecdsa_sign(ref.RFC6979_X, hs_)
+    good = ref.ecdsa_der(r_, s_)
+    assert ref.ecdsa_verify(pubx, hs_, r_, s_)
+    ecv("ecdsa verify: (r, n - s) is the other valid signature", hs_, ref.ecdsa_der(r_, ref.N256 - s_), 1)
+    ecv("ecdsa verify: another hash is refused", ref.H(b"sample."), good, 0)
+    ecv("ecdsa verify: r + 1 is refused", hs_, ref.ecdsa_der(r_ + 1, s_), 0)
+    ecv("ecdsa verify: s + 1 is refused", hs_, ref.ecdsa_der(r_, s_ + 1), 0)
+    ecv("ecdsa verify: r = 0 is refused", hs_, ref.ecdsa_der(0, s_), 0)
+    ecv("ecdsa verify: s = 0 is refused", hs_, ref.ecdsa_der(r_, 0), 0)
+    ecv("ecdsa verify: s = n is refused", hs_, ref.ecdsa_der(r_, ref.N256), 0)
+    ecv("ecdsa verify: r + n (33 octets) is refused", hs_, ref.ecdsa_der(r_ + ref.N256, s_), 0)
+    ecv("ecdsa verify: one octet after the signature is refused", hs_, good + b"\x00", 0)
+    ecv("ecdsa verify: a truncated signature is refused", hs_, good[:-1], 0)
+    ecv("ecdsa verify: key with the other y (the negated point) is refused", hs_, good, 0,
+        b"\x04" + pubx[0].to_bytes(32, "big") + (ref.P256 - pubx[1]).to_bytes(32, "big"))
+    ecv("ecdsa verify: key that is not on the curve is refused", hs_, good, 0,
+        b"\x04" + pubx[0].to_bytes(32, "big") + (pubx[1] ^ 1).to_bytes(32, "big"))
+    ecv("ecdsa verify: compressed key form is refused", hs_, good, 0, b"\x02" + pkey[1:])
+    ecv("ecdsa verify: key coordinate x = p (not reduced) is refused", hs_, good, 0, b"\x04" + ref.P256.to_bytes(32, "big") + pkey[33:])
+    hn = ref.N256.to_bytes(32, "big")
+    ecv("ecdsa verify: hash equal to the group order (first multiplier is 0)", hn, ref.ecdsa_der(*ref.ecdsa_sign(ref.RFC6979_X, hn)), 1)
+    hf = b"\xff" * 32
+    ecv("ecdsa verify: hash above the group order", hf, ref.ecdsa_der(*ref.ecdsa_sign(ref.RFC6979_X, hf)), 1)
+    g1 = b"\x04" + ref.G256[0].to_bytes(32, "big") + ref.G256[1].to_bytes(32, "big")
+    ecv("ecdsa verify: private key 1 (the key is the base point)", hs_, ref.ecdsa_der(*ref.ecdsa_sign(1, hs_)), 1, g1)
+elif mode == "ecver":
+    pubx = ref.p256_mul(ref.RFC6979_X, ref.G256)
+    hs_ = ref.H(b"sample")
+    sig = ref.ecdsa_der(*ref.ecdsa_sign(ref.RFC6979_X, hs_))
+    test("", [fill("ia", hs_), fill("ib", sig), fill("ic", b"\x04" + pubx[0].to_bytes(32, "big") + pubx[1].to_bytes(32, "big")),
+              f"    {F('ecver_test')}(ia, ib, {len(sig)}, ic)"])
 elif mode == "base":
     test("", [f"    {F('setup')}()"])
 elif mode in ("ecmul-a", "ecmul-b"):
@@ -256,6 +321,52 @@ elif mode in ("seal1k", "open1k"):
     pt = bytes(i & 255 for i in range(1024))
     data = pt if mode == "seal1k" else ref.aead_seal(key, nonce, aad, pt)
     test("", [fill("ia", key), fill("ib", nonce), fill("ic", aad), fill("res", data), f"    {F('aead_test')}(ia, ib, ic, 5, res, 1024, {1 if mode == 'seal1k' else 0})"])
+elif mode in ("gseal1k", "gopen1k", "gseal1k-b"):
+    key = hashlib.sha256(b"k").digest()[:16] if not mode.endswith("-b") else b"\xff" * 16
+    nonce = bytes(12)
+    aad = bytes([23, 3, 3, 4, 17])
+    pt = bytes(i & 255 for i in range(1024)) if not mode.endswith("-b") else bytes(1024)
+    data = pt if mode.startswith("gseal1k") else ref.gcm_seal(key, nonce, aad, pt)
+    test("", [fill("ia", key), fill("ib", nonce), fill("ic", aad), fill("res", data), f"    {F('gcm_test')}(ia, ib, ic, 5, res, 1024, {1 if mode.startswith('gseal1k') else 0})"])
+elif mode.startswith("ct-"):
+    # one run of a secret-handling primitive on input number idx (0 and 1 are the all-zero / all-one extremes,
+    # the rest are derived from a hash); tools/tls/ctcheck.py compares the instruction counts
+    _, prim, idx = mode.split("-")
+    idx = int(idx)
+
+    def rnd(tag, n):
+        if idx == 0:
+            return bytes(n)
+        if idx == 1:
+            return b"\xff" * n
+        out = b""
+        c = 0
+        while len(out) < n:
+            out += hashlib.sha256(f"kosha tls ct {prim} {tag} {idx} {c}".encode()).digest()
+            c += 1
+        return out[:n]
+    if prim == "x25519":
+        test("", [fill("ia", rnd("k", 32)), fill("ib", hx(ref.RFC7748[0][1])), f"    {F('x25519')}(res, 0, ia, 0, ib, 0)"])
+    elif prim == "ecmul":
+        k = int.from_bytes(rnd("k", 32), "big") % (ref.N256 - 1) + 1
+        test("", [fill("ia", k.to_bytes(32, "big")), f"    {F('ecmul_test')}(ia, res)"])
+    elif prim == "ecdsa":
+        d = int.from_bytes(rnd("d", 32), "big") % (ref.N256 - 1) + 1
+        h1 = rnd("h", 32)
+        test("", [fill("ia", d.to_bytes(32, "big")), fill("ib", h1), f"    {F('ecdsa_test')}(ia, ib, res)"])
+        r_, s_ = ref.ecdsa_sign(d, h1)
+        open(sys.argv[1] + ".shape", "w").write(f"{len(ref.der_int(r_))} {len(ref.der_int(s_))} {(32 - (r_.bit_length() + 7) // 8)} {(32 - (s_.bit_length() + 7) // 8)}\n")
+    elif prim in ("gcm", "gcmopen", "chacha", "chachaopen"):
+        g = prim.startswith("gcm")
+        key = rnd("key", 16 if g else 32)
+        nonce = rnd("nonce", 12)
+        aad = bytes([23, 3, 3, 4, 17])
+        pt = rnd("pt", 1024)
+        data = pt if not prim.endswith("open") else (ref.gcm_seal(key, nonce, aad, pt) if g else ref.aead_seal(key, nonce, aad, pt))
+        test("", [fill("ia", key), fill("ib", nonce), fill("ic", aad), fill("res", data),
+                  f"    {F('gcm_test' if g else 'aead_test')}(ia, ib, ic, 5, res, 1024, {0 if prim.endswith('open') else 1})"])
+    else:
+        raise SystemExit(f"unknown primitive {prim}")
 elif mode == "sha1k":
     test("", [fill("ia", bytes(1024)), f"    {F('sha256')}(ia, 0, 1024, res, 0)"])
 else:

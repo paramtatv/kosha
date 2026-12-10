@@ -2,7 +2,8 @@
 """Generate the dynamic-table code added in v0.9.7 from the compact notation in this directory.
 
     python3 tools/dyn/gen.py          rewrite the generated part of src/schema_catalog.t1 (from cat.src)
-                                      and the whole of src/dyn_sql.t1 (from dyn.src)
+                                      and the whole of src/dyn_sql.t1 (from dyn.src) and of
+                                      src/dyn_admin.t1 (from adm.src; linked into the CLI only)
     python3 tools/dyn/gen.py --check  exit 1 when either file differs from what the sources generate
 
 The notation is that of tools/tls/t1dsl.py with the additions described in tools/dyn/t1x.py.
@@ -27,28 +28,31 @@ CAT = {
     "nrows": "कुलपङ्क्तिः", "rowtab": "पङ्क्तिसारणी", "cnull": "कोषशून्य", "cval": "कोषमान", "clen": "कोषदै",
     "pool": "दत्तपूलः", "poollen": "दत्तपूलदै", "ierr": "निवेशदोषः", "bad": "सारणीदोषः",
     "grown": "विस्तारसक्रियः", "epoch": "सारणीयुगम्", "maindirty": "मुख्यमलिनम्",
-    "jbuf": "निष्कर्षपात्रम्", "jlen": "निष्कर्षदै",
     # existing routines
     "rowdirty": "पङ्क्तिमलिनता", "valdirty": "दत्तमलिनता", "segmark": "खण्डचिह्नम्", "chmark": "दत्तखण्डचिह्नम्",
     "rowsqueeze": "पङ्क्तिसङ्कोचः", "ordercheck": "दत्तक्रमपरीक्षा", "poolgrow": "दत्तविस्तारः",
     "extendrows": "पङ्क्तिविस्तारः", "textset": "पाठकोषस्थापनम्", "numfile": "क्रमपत्रक्रिया",
     "segread": "खण्डपठनम्", "chunkread": "दत्तखण्डपठनम्", "tabinit": "सारणीप्रारम्भः", "tabload": "सारणीभारणम्",
     "tabsave": "सारणीरक्षणम्", "tabfind": "सारणीखोजः", "namecmp": "नामतुलना", "typeoid": "प्रकारसङ्केतः",
-    "rowalloc": "पङ्क्तिआवंटनम्", "rowundo": "पङ्क्तिप्रत्याहारः", "numset": "अङ्ककोषस्थापनम्",
-    "jsonget": "जसननिष्कर्षणम्",
+    "rowalloc": "पङ्क्तिआवंटनम्", "rowundo": "पङ्क्तिप्रत्याहारः",
     # other modules
-    "putc": "अष्टकॱमुद्रणम्", "fileread": "सुरक्षाॱगुप्तपठनम्", "rd8": "परीक्षकःॱअष्टपठनम्",
+    "putc": "अष्टकॱमुद्रणम्", "fileread": "सुरक्षाॱगुप्तपठनम्", "rd8": "परीक्षकःॱअष्टपठनम्", "wr8": "परीक्षकःॱअष्टलेखः", "segwrite": "खण्डलेखनम्",
     "crcslow": "परीक्षकःॱचक्रपरीक्षा", "bytetab": "परीक्षकःॱअष्टतालिका",
     # new in v0.9.7
     "fasta": "द्रुतचक्रअ", "fastb": "द्रुतचक्रब", "fastready": "द्रुतचक्रसज्जा", "slowoctets": "मन्दचक्रगणः",
     "chload": "दत्तखण्डभारितम्", "lazyon": "अलससक्रियः", "lazylen": "अलसदै", "mainonly": "केवलमुख्यम्",
-    "totrows": "शीर्षपङ्क्तयः", "totoctets": "शीर्षदत्तम्",
     "crcbuild": "द्रुतचक्रनिर्माणम्", "crcfast": "द्रुतचक्रम्", "lazyreset": "अलसपुनःस्थापनम्",
     "lazyload": "अलसभारणम्", "chunkneed": "दत्तखण्डसज्जा", "poolneed": "दत्तसज्जा", "tailneed": "पुच्छसज्जा",
     "poolneedall": "सर्वदत्तसज्जा", "rowdelete": "पङ्क्तिविलोपनम्", "cellnull": "शून्यकोषस्थापनम्",
     "cellnum": "अङ्ककोषपरिवर्तनम्", "celltext": "पाठकोषपरिवर्तनम्", "deadrows": "मृतपङ्क्तिगणना",
     "liveoctets": "जीवदत्तगणना", "poolrebuild": "दत्तपुनर्निर्माणम्", "alldirty": "सर्वमलिनता",
-    "storecompact": "सारणीसङ्कोचः", "spaceready": "स्थानसज्जा", "storecheck": "सारणीजाँच",
+    "storecompact": "सारणीसङ्कोचः", "spaceready": "स्थानसज्जा", 
+    "poke": "चरस्थापनम्", "sbuf": "खण्डपात्रम्", "ckey": "स्तम्भकुञ्जी",
+}
+
+# names that live in सारणीपरीक्षा (dyn_admin.t1, CLI only) since v0.9.8
+ADM_OWN = {
+    "dynadm": "सारणीपरीक्षा", "storecheck": "सारणीजाँच", "totrows": "शीर्षपङ्क्तयः", "totoctets": "शीर्षदत्तम्",
     "say8": "अष्टवर्णमुद्रणम्", "saynum": "अङ्कमुद्रणम्", "sayraw": "नाममुद्रणम्", "saydev": "देवाङ्कमुद्रणम्",
     "saystate": "दशामुद्रणम्", "totprobe": "शीर्षपरीक्षा", "segprobe": "खण्डपरीक्षा", "chprobe": "दत्तखण्डपरीक्षा",
 }
@@ -58,8 +62,12 @@ DYN = {k: ("सारणीकोषःॱ" + v if "ॱ" not in v else v) for k,
 DYN.update({
     "dynsql": "गतिकपृच्छा", "run": "निष्पादनम्", "nextrow": "अग्रिमपङ्क्तिः", "out": "उत्तरम्", "olen": "उत्तरदै",
     "rkind": "फलप्रकारः", "rcount": "फलगणः", "changed": "परिवर्तितम्",
-    "onlydesc": "केवलविवरणम्", "desc": "विवरणम्",
+    "onlydesc": "केवलविवरणम्", "desc": "विवरणम्", "keys": "कुञ्जीनिर्णयः",
 })
+
+
+ADM = {k: ("सारणीकोषःॱ" + v if "ॱ" not in v else v) for k, v in CAT.items()}
+ADM.update(ADM_OWN)
 
 
 def top_names(text):
@@ -82,16 +90,19 @@ def build():
         raise SystemExit(f"cat.src defines names the module already has: {sorted(clash)}")
     new_cat = head + "\n" + BEGIN + "\n" + block
     dyn = generated("dyn.src", DYN) if os.path.exists(os.path.join(HERE, "dyn.src")) else None
-    return cat_path, cat, new_cat, dyn
+    adm = generated("adm.src", ADM)
+    return cat_path, cat, new_cat, dyn, adm
 
 
 def main():
-    cat_path, cat, new_cat, dyn = build()
+    cat_path, cat, new_cat, dyn, adm = build()
     dyn_path = os.path.join(ROOT, "src", "dyn_sql.t1")
+    adm_path = os.path.join(ROOT, "src", "dyn_admin.t1")
     if "--check" in sys.argv:
         ok = cat == new_cat
         if dyn is not None:
             ok = ok and os.path.exists(dyn_path) and open(dyn_path, encoding="utf-8").read() == dyn
+        ok = ok and os.path.exists(adm_path) and open(adm_path, encoding="utf-8").read() == adm
         print("generated files are up to date" if ok else "generated files DIFFER from tools/dyn/*.src")
         sys.exit(0 if ok else 1)
     with open(cat_path, "w", encoding="utf-8") as f:
@@ -99,7 +110,9 @@ def main():
     if dyn is not None:
         with open(dyn_path, "w", encoding="utf-8") as f:
             f.write(dyn)
-    print("wrote", os.path.relpath(cat_path, ROOT), "and" if dyn else "", "src/dyn_sql.t1" if dyn else "")
+    with open(adm_path, "w", encoding="utf-8") as f:
+        f.write(adm)
+    print("wrote", os.path.relpath(cat_path, ROOT), "and" if dyn else "", "src/dyn_sql.t1" if dyn else "", "and src/dyn_admin.t1")
 
 
 if __name__ == "__main__":

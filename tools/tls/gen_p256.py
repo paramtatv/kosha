@@ -23,8 +23,8 @@ R = 1 << 260
 # slots of ten limbs in ec[]
 ES = dict(RX=0, RY=10, RZ=20, QX=30, QY=40, QZ=50, X3=60, Y3=70, Z3=80, t0=90, t1=100, t2=110, t3=120, t4=130,
           B=140, ONE=150, PL1=160, ZERO=170, R2N=180, PU=190, PW=200, V=210, S=220, K=230, D=240, ZZ=250, W2=260,
-          PM=270, NM=280, W=290, WD=300, TB=320)
-EC_WORDS = 320 + 480
+          PM=270, NM=280, W=290, WD=300, TB=320, R2P=800, VA=810, VQ=840, RR=870, QT=880)
+EC_WORDS = 880 + 480
 N0P = (-pow(P, -1, 1 << 26)) % (1 << 26)
 N0N = (-pow(N, -1, 1 << 26)) % (1 << 26)
 
@@ -299,7 +299,8 @@ end
     E("    if ecrdy == 1 {")
     E("        return 0")
     E("    }")
-    for slot, v in (("B", B * R % P), ("ONE", R % P), ("PL1", 1), ("R2N", R * R % N), ("PM", P), ("NM", N)):
+    for slot, v in (("B", B * R % P), ("ONE", R % P), ("PL1", 1), ("R2N", R * R % N), ("PM", P), ("NM", N),
+                    ("R2P", R * R % P)):
         E(f"    ec_unp({ES[slot]}, {pack(v)})")
     TB = ES["TB"]
     for j in range(1, 16):
@@ -612,6 +613,225 @@ fn ec_sign(hh[], hq, o[], op)
     o[op] = 48
     o[op + 1] = (q - op) - 2
     return q - op
+end
+
+# ---- ECDSA verification (public data only: branches and table indices may depend on it) ----
+# DER INTEGER at a[p ..] (ending at or before e) as 32 big-endian octets into o[0 .. 32); returns the position
+# after it, or 0 when it is not an INTEGER of at most 32 significant octets.
+fn ec_int(a[], p, e, o[])
+    var q = der_hdr(a, p, e)
+    var v = dval
+    var l = dlen
+    var i = 0
+    if q == 0 {{
+        return 0
+    }}
+    if dtag != 2 {{
+        return 0
+    }}
+    if l == 33 {{
+        if a[v] != 0 {{
+            return 0
+        }}
+        v = v + 1
+        l = 32
+    }}
+    if l > 32 {{
+        return 0
+    }}
+    if l < 1 {{
+        return 0
+    }}
+    while i < 32 {{
+        o[i] = 0
+        i = i + 1
+    }}
+    i = 0
+    while i < l {{
+        o[(32 - l) + i] = a[v + i]
+        i = i + 1
+    }}
+    return q
+end
+
+# 1 when the ten limbs at g and at h are equal.
+fn ec_eq(g, h)
+    var i = 0
+    while i < 10 {{
+        if ec[g + i] != ec[h + i] {{
+            return 0
+        }}
+        i = i + 1
+    }}
+    return 1
+end
+
+# The point (30 limbs) at a copied to g.
+fn ec_pcp(g, a)
+    var i = 0
+    while i < 30 {{
+        ec[g + i] = ec[a + i]
+        i = i + 1
+    }}
+    return 0
+end
+
+# Coordinate key[p .. p+32) into slot g in Montgomery form; 0 when it is not below p.
+fn ec_coord(g, key[], p)
+    var i = 0
+    ec_rd(g, key, p)
+    pa(g, g, {ES['ZERO']})
+    ec_wr(g, exb, 0)
+    while i < 32 {{
+        if exb[i] != key[p + i] {{
+            return 0
+        }}
+        i = i + 1
+    }}
+    pm(g, g, {ES['R2P']})
+    return 1
+end
+
+# 1 when sgn[so .. so+sl) is a DER ECDSA signature {{ r, s }} over the 32-octet hash hh[hq ..] by the P-256 key
+# key[ko .. ko+65) (04 || X || Y). The key must be a point of the curve; r and s must lie in 1 .. n-1.
+fn ec_verify(hh[], hq, sgn[], so, sl, key[], ko)
+    var i = 0
+    var j = 0
+    var lb = 0
+    var by = 0
+    var sf = 0
+    var e = so + sl
+    var q = 0
+    ec_setup()
+    q = der_hdr(sgn, so, e)
+    if q != e {{
+        return 0
+    }}
+    if dtag != 48 {{
+        return 0
+    }}
+    q = ec_int(sgn, dval, e, sgr)
+    if q == 0 {{
+        return 0
+    }}
+    q = ec_int(sgn, q, e, sgs)
+    if q != e {{
+        return 0
+    }}
+    while i < 32 {{
+        kb[i] = sgr[i]
+        i = i + 1
+    }}
+    if ec_kok() == 0 {{
+        return 0
+    }}
+    i = 0
+    while i < 32 {{
+        kb[i] = sgs[i]
+        i = i + 1
+    }}
+    if ec_kok() == 0 {{
+        return 0
+    }}
+    if key[ko] != 4 {{
+        return 0
+    }}
+    if ec_coord({ES['VQ']}, key, ko + 1) == 0 {{
+        return 0
+    }}
+    if ec_coord({ES['VQ'] + 10}, key, ko + 33) == 0 {{
+        return 0
+    }}
+    ec_cp({ES['VQ'] + 20}, {ES['ONE']})
+    pm({ES['t0']}, {ES['VQ']}, {ES['VQ']})
+    pm({ES['t0']}, {ES['t0']}, {ES['VQ']})
+    pa({ES['t1']}, {ES['VQ']}, {ES['VQ']})
+    pa({ES['t1']}, {ES['t1']}, {ES['VQ']})
+    ps({ES['t0']}, {ES['t0']}, {ES['t1']})
+    pa({ES['t0']}, {ES['t0']}, {ES['B']})
+    pm({ES['t1']}, {ES['VQ'] + 10}, {ES['VQ'] + 10})
+    if ec_eq({ES['t0']}, {ES['t1']}) == 0 {{
+        return 0
+    }}
+    ec_rd({ES['S']}, sgs, 0)
+    nm({ES['S']}, {ES['S']}, {ES['R2N']})
+    ec_pow({ES['K']}, {ES['S']}, 1)
+    ec_rd({ES['ZZ']}, hh, hq)
+    na({ES['ZZ']}, {ES['ZZ']}, {ES['ZERO']})
+    nm({ES['ZZ']}, {ES['ZZ']}, {ES['R2N']})
+    nm({ES['ZZ']}, {ES['ZZ']}, {ES['K']})
+    nm({ES['ZZ']}, {ES['ZZ']}, {ES['PL1']})
+    ec_wr({ES['ZZ']}, kb, 0)
+    ec_rd({ES['RR']}, sgr, 0)
+    nm({ES['W2']}, {ES['RR']}, {ES['R2N']})
+    nm({ES['W2']}, {ES['W2']}, {ES['K']})
+    nm({ES['W2']}, {ES['W2']}, {ES['PL1']})
+    ec_wr({ES['W2']}, ech, 0)
+    # comb table for the key: entry j = (bit0(j) + bit1(j) 2^64 + bit2(j) 2^128 + bit3(j) 2^192) Q at ec[QT + 30 j ..]
+    ec_pcp({ES['QT'] + 30}, {ES['VQ']})
+    j = 2
+    while j < 16 {{
+        ec_pcp({ES['QT']} + (j * 30), {ES['QT']} + ((j >> 1) * 30))
+        i = 0
+        while i < 64 {{
+            ec_padd({ES['QT']} + (j * 30), {ES['QT']} + (j * 30))
+            i = i + 1
+        }}
+        j = j << 1
+    }}
+    j = 3
+    while j < 16 {{
+        lb = 1
+        while (j & lb) == 0 {{
+            lb = lb << 1
+        }}
+        if lb != j {{
+            ec_pcp({ES['QT']} + (j * 30), {ES['QT']} + ((j - lb) * 30))
+            ec_padd({ES['QT']} + (j * 30), {ES['QT']} + (lb * 30))
+        }}
+        j = j + 1
+    }}
+    # u1 G + u2 Q: 64 doublings, each followed by one base-point table entry and one key table entry
+    i = 0
+    while i < 30 {{
+        ec[i] = 0
+        i = i + 1
+    }}
+    ec_cp({ES['RY']}, {ES['ONE']})
+    i = 64
+    while i > 0 {{
+        i = i - 1
+        ec_padd(0, 0)
+        by = 31 - (i >> 3)
+        sf = i & 7
+        j = (kb[by] >> sf) & 1
+        j = j + (((kb[by - 8] >> sf) & 1) << 1)
+        j = j + (((kb[by - 16] >> sf) & 1) << 2)
+        j = j + (((kb[by - 24] >> sf) & 1) << 3)
+        ec_sel(j)
+        ec_padd(0, {ES['QX']})
+        j = (ech[by] >> sf) & 1
+        j = j + (((ech[by - 8] >> sf) & 1) << 1)
+        j = j + (((ech[by - 16] >> sf) & 1) << 2)
+        j = j + (((ech[by - 24] >> sf) & 1) << 3)
+        if j != 0 {{
+            ec_padd(0, {ES['QT']} + (j * 30))
+        }}
+    }}
+    if ec_eq({ES['RZ']}, {ES['ZERO']}) == 1 {{
+        return 0
+    }}
+    ec_pow({ES['V']}, {ES['RZ']}, 0)
+    pm({ES['V']}, {ES['RX']}, {ES['V']})
+    pm({ES['V']}, {ES['V']}, {ES['PL1']})
+    na({ES['V']}, {ES['V']}, {ES['ZERO']})
+    return ec_eq({ES['V']}, {ES['RR']})
+end
+
+# Test entry: 1 when sgn[0 .. sl) is a valid signature over hash h[0 .. 32) by key k[0 .. 65).
+fn ecver_test(h[], sgn[], sl, k[]) pub
+    setup()
+    return ec_verify(h, 0, sgn, 0, sl, k, 0)
 end
 
 # Test entry: o[0 .. 64) = affine x and y of k G for the 32-octet big-endian scalar k[] (0 < k < n).
