@@ -2,8 +2,8 @@
 # The extended query protocol and the manifest check, v0.9.8:
 #  1. a bound parameter is a value: quotes, semicolons, comment markers, keywords, `$1` and NULL inside it
 #     cannot change the statement (table t, dynamic tables, vectors, role passwords); `'$1'` inside a quoted
-#     literal is text; binary parameters, a fifth parameter, a parameter without a value and a statement
-#     longer than 512 octets are errors
+#     literal is text; binary parameters, a 17th parameter (v0.9.9; a fifth up to v0.9.8), a parameter without a value and a statement
+#     longer than 2,048 octets (512 up to v0.9.8) are errors
 #  2. the Executes between two Syncs are one transaction: after an error the rest is skipped and everything
 #     before it is taken back
 #  3. CREATE | ALTER | DROP ROLE and CREATE RINGFENCE RULE are refused with 25001 inside a transaction block
@@ -16,6 +16,7 @@ mkdir -p "$PR_DIR"
 YANTRA_STEPS=20000000 YANTRA_FILES="$PR_DIR" sassembly-run build/kosha_t1.elf >/dev/null 2>&1
 # pr_one <dir> <script> <out> [user]: one server process, one client run
 pr_one() {
+    : > "$TEST_DIR/pr.err"
     YANTRA_STEPS=4000000000 yantra-run --files "$1" --record-events "$TEST_DIR/pr.log" --listen "127.0.0.1:16200" build/kosha_pg.elf > /dev/null 2> "$TEST_DIR/pr.err" &
     local pid=$!
     for _ in $(seq 1 100); do grep -q "socket: listening" "$TEST_DIR/pr.err" 2>/dev/null && break; sleep 0.05; done
@@ -57,7 +58,7 @@ XS ["SELECT id FROM t WHERE id = $1", {"bin": "00000065"}]
 XS ["SELECT id FROM t WHERE id = $5", "101"]
 XS ["SELECT id FROM t WHERE id = $2", "101"]
 XS ["SELECT id FROM t WHERE id = $10", "101"]
-XS ["SELECT id FROM t WHERE id = $1", "1", "2", "3", "4", "5"]
+XS ["SELECT id FROM t WHERE id = $1", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17"]
 XS ["SELECT id FROM t WHERE id = $1"]
 XS ["INSERT INTO vecs VALUES ($1, $2)", "901", "[1, 2, 3, 4]"]
 XS ["SELECT id FROM vecs ORDER BY emb <-> $1 LIMIT 1", "[1, 2, 3, 4]"]
@@ -67,17 +68,18 @@ SHOWDESC
 XDS ["SELECT body, id FROM notes WHERE body = $1", "it's; -- /* $1 $2 */ WHERE id = 1"]
 XDS ["SELECT val1, id FROM t WHERE id = $1", "101"]
 PR_EOF
-# one value of 256 octets fits, 257 do not; a statement of 513 octets is refused at Parse
+# v0.9.9: values of 2,048 octets together fit, 2,049 do not; a statement of 2,049 octets is refused at Parse
+# (v0.9.8: 256 octets of values and 512 of text)
 python3 - "$TEST_DIR" <<'PR_EOF'
 import json, sys
 d = sys.argv[1]
 with open(d + "/pr_long.txt", "w") as f:
     f.write("Q CREATE TABLE wide (id INT, body TEXT);\n")
-    f.write("XS " + json.dumps(["INSERT INTO wide VALUES ($1, $2)", "1", "a" * 255]) + "\n")
-    f.write("XS " + json.dumps(["INSERT INTO wide VALUES ($1, $2)", "2", "b" * 256]) + "\n")
-    f.write("XS " + json.dumps(["INSERT INTO wide VALUES (3, $1)" + " " * 250, "c" * 250]) + "\n")
-    f.write("XS " + json.dumps(["SELECT id FROM wide WHERE id = 1" + " " * 481]) + "\n")
-    f.write("XS " + json.dumps(["SELECT id FROM wide WHERE id = 1" + " " * 480]) + "\n")
+    f.write("XS " + json.dumps(["INSERT INTO wide VALUES ($1, $2)", "1", "a" * 2047]) + "\n")
+    f.write("XS " + json.dumps(["INSERT INTO wide VALUES ($1, $2)", "2", "b" * 2048]) + "\n")
+    f.write("XS " + json.dumps(["INSERT INTO wide VALUES (3, $1)" + " " * 1900, "c" * 2000]) + "\n")
+    f.write("XS " + json.dumps(["SELECT id FROM wide WHERE id = 1" + " " * 2017]) + "\n")
+    f.write("XS " + json.dumps(["SELECT id FROM wide WHERE id = 1" + " " * 2016]) + "\n")
     f.write("Q SELECT id FROM wide;\n")
 PR_EOF
 pr_one "$PR_DIR" "$TEST_DIR/pr_bind.txt" "$TEST_DIR/pr_bind.out"
@@ -161,15 +163,15 @@ tag SELECT 1
 ready I
 err 0A000 binary parameters are not supported
 ready I
-err 08P01 a parameter of the statement has no bound value ($1 to $4 are available)
+err 08P01 a parameter of the statement has no bound value ($1 to $16 are available)
 ready I
-err 08P01 a parameter of the statement has no bound value ($1 to $4 are available)
+err 08P01 a parameter of the statement has no bound value ($1 to $16 are available)
 ready I
-err 08P01 a parameter of the statement has no bound value ($1 to $4 are available)
+err 08P01 a parameter of the statement has no bound value ($1 to $16 are available)
 ready I
-err 54000 statement or parameters too long (512 octets; 4 parameters of 256 octets together)
+err 54000 statement or parameters too long (2,048 octets; 16 parameters of 2,048 octets together)
 ready I
-err 08P01 a parameter of the statement has no bound value ($1 to $4 are available)
+err 08P01 a parameter of the statement has no bound value ($1 to $16 are available)
 ready I
 tag INSERT 0 1
 ready I
@@ -193,10 +195,11 @@ ready I
 PR_EOF
 diff "$TEST_DIR/pr_bind.exp" "$TEST_DIR/pr_bind.out" > "$TEST_DIR/pr_bind.diff"
 pr_one "$PR_DIR" "$TEST_DIR/pr_long.txt" "$TEST_DIR/pr_long.out"
-[ "$(grep -c '^tag INSERT 0 1$' "$TEST_DIR/pr_long.out")" -eq 1 ]
-[ "$(grep -c '^err 54000 ' "$TEST_DIR/pr_long.out")" -eq 3 ]
+[ "$(grep -c '^tag INSERT 0 1$' "$TEST_DIR/pr_long.out")" -eq 2 ]
+[ "$(grep -c '^err 54000 ' "$TEST_DIR/pr_long.out")" -eq 2 ]
 [ "$(grep -c '^row 1$' "$TEST_DIR/pr_long.out")" -eq 2 ]
-[ "$(grep -c '^row ' "$TEST_DIR/pr_long.out")" -eq 2 ]
+[ "$(grep -c '^row 3$' "$TEST_DIR/pr_long.out")" -eq 1 ]
+[ "$(grep -c '^row ' "$TEST_DIR/pr_long.out")" -eq 3 ]
 
 # --- 2. one transaction per batch, 3. role statements in a transaction block
 PR_SEC="$TEST_DIR/pr_sec"; mkdir -p "$PR_SEC"
@@ -279,7 +282,7 @@ ready I
 row 1
 tag SELECT 1
 tag INSERT 0 1
-err 08P01 a parameter of the statement has no bound value ($1 to $4 are available)
+err 08P01 a parameter of the statement has no bound value ($1 to $16 are available)
 ready I
 row 0
 tag SELECT 1
@@ -340,6 +343,7 @@ diff "$TEST_DIR/pr_batch.exp" "$TEST_DIR/pr_batch.out" > "$TEST_DIR/pr_batch.dif
 # the roles that exist afterwards are r1 (its password holds a quote) and r5; r2, r3 and r4 do not
 if [ -n "$PG_BIN" ]; then
     pr_login() {  # $1 role, $2 password: prints current_user or the error
+        : > "$TEST_DIR/pr.err"
         YANTRA_STEPS=4000000000 yantra-run --files "$PR_SEC" --record-events "$TEST_DIR/pr.log" --listen "127.0.0.1:16201" build/kosha_pg.elf > /dev/null 2> "$TEST_DIR/pr.err" &
         local pid=$!
         for _ in $(seq 1 100); do grep -q "socket: listening" "$TEST_DIR/pr.err" 2>/dev/null && break; sleep 0.05; done
@@ -385,6 +389,7 @@ grep -q "^err XX001 " "$TEST_DIR/pr_mf.out"
 # --- 5. through the front end with several sessions
 PR_FD="$TEST_DIR/pr_front"; mkdir -p "$PR_FD"
 YANTRA_STEPS=20000000 YANTRA_FILES="$PR_FD" sassembly-run build/kosha_t1.elf >/dev/null 2>&1
+: > "$TEST_DIR/pr_front.err"
 ./scripts/kosha-front --listen 127.0.0.1:16202 --sessions 2 --data "$PR_FD" > /dev/null 2> "$TEST_DIR/pr_front.err" &
 PR_F=$!
 for _ in $(seq 1 100); do grep -q "kosha-front: listening" "$TEST_DIR/pr_front.err" 2>/dev/null && break; sleep 0.05; done
@@ -407,4 +412,4 @@ kill "$PR_F" 2>/dev/null || true; wait "$PR_F" 2>/dev/null || true
 [ "$(grep -c '^tag INSERT 0 1$' "$TEST_DIR/pr_fr.out")" -eq 4 ]
 printf "row 1\ntag SELECT 1\nready I\nrow 2|x'); DELETE FROM fl; --\ntag SELECT 1\nready I\n" > "$TEST_DIR/pr_fr2.exp"
 diff "$TEST_DIR/pr_fr2.exp" "$TEST_DIR/pr_fr2.out" > "$TEST_DIR/pr_fr2.diff"
-echo "✓ Test 42: extended protocol - bound parameters are values (quotes, ';', comment markers, keywords, \$n, NULL, 256 octets; binary and unbound refused), one transaction per batch of Executes (error skips the rest and takes the batch back), role statements refused in a transaction block (25001), damaged manifest refused with XX001 and left untouched, the same through kosha-front --sessions 2"
+echo "✓ Test 42: extended protocol - bound parameters are values (quotes, ';', comment markers, keywords, \$n, NULL, 2,048 octets and 16 values; binary and unbound refused), one transaction per batch of Executes (error skips the rest and takes the batch back), role statements refused in a transaction block (25001), damaged manifest refused with XX001 and left untouched, the same through kosha-front --sessions 2"

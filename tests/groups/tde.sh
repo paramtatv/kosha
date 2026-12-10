@@ -81,6 +81,7 @@ if [ -n "$PG_BIN" ]; then
         local dir="$1" port="$2"; shift 2
         local args=() s
         for s in "$@"; do args+=(-c "$s"); done
+        : > "$TEST_DIR/tde.err"
         YANTRA_STEPS=4000000000 yantra-run --files "$dir" --record-events "$TEST_DIR/tde.log" --listen "127.0.0.1:$port" build/kosha_pg.elf > "$TEST_DIR/tde.out" 2> "$TEST_DIR/tde.err" &
         local pid=$!
         for _ in $(seq 1 400); do

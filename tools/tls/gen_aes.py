@@ -238,24 +238,32 @@ def rep16(nib_mask, nibbles):
 def emit(E, block):
     nl = "\n"
     PACKDECL = nl.join(f"    var w{b} = 0" for b in range(8))
-    PACKBODY = nl.join(f"        w{b} = (w{b} << 1) + ((v >> {b}) & 1)" if b else "        w0 = (w0 << 1) + (v & 1)" for b in range(8))
+    PACKBODY = nl.join(f"        w{b} = (w{b} << 8) + ((x >> {8 * b}) & 255)" if b else "        w0 = (w0 << 8) + (x & 255)" for b in range(8))
     PACKSTORE = nl.join(f"    aw[{b}] = w{b}" for b in range(8))
     UNPACKLOAD = nl.join(f"    var w{b} = aw[{b}]" for b in range(8))
-    UNPACKEXPR = " + ".join(f"(((w{b} >> i) & 1) << {b})" if b else "((w0 >> i) & 1)" for b in range(8))
+    UNPACKEXPR = " + ".join(f"(((w{b} >> gs) & 255) << {8 * b})" if b else "((w0 >> gs) & 255)" for b in range(8))
     code, outs = sbox_program()
     SBOXLOAD = nl.join(f"    var x{b} = aw[{b}]" for b in range(8))
     SBOXCODE = nl.join(code)
     SBOXSTORE = nl.join(f"    aw[{b}] = {ALL} - {outs[b]}" if (0x63 >> b) & 1 else f"    aw[{b}] = {outs[b]}" for b in range(8))
     block(f"""
 # ---- AES-128-GCM (bit-sliced; see tools/tls/gen_aes.py) ----
-# The 64 octets akb[] as eight words aw[0 .. 8): bit i of word b is bit b of octet i.
+# The 64 octets akb[] as eight words aw[0 .. 8): bit i of word b is bit b of octet i. v0.9.9: eight octets at a
+# time, as an 8 x 8 bit matrix that a_tr transposes (about half the instructions of one bit at a time).
 fn a_pack()
-    var i = 64
-    var v = 0
+    var g = 8
+    var m = 0
+    var x = 0
 {PACKDECL}
-    while i > 0 {{
-        i = i - 1
-        v = akb[i]
+    while g > 0 {{
+        g = g - 1
+        x = 0
+        m = 8
+        while m > 0 {{
+            m = m - 1
+            x = (x << 8) + akb[(g << 3) + m]
+        }}
+        x = a_tr(x)
 {PACKBODY}
     }}
 {PACKSTORE}
@@ -263,13 +271,34 @@ fn a_pack()
 end
 
 fn a_unpack()
-    var i = 0
+    var g = 0
+    var m = 0
+    var x = 0
+    var gs = 0
 {UNPACKLOAD}
-    while i < 64 {{
-        akb[i] = {UNPACKEXPR}
-        i = i + 1
+    while g < 8 {{
+        x = a_tr({UNPACKEXPR})
+        m = 0
+        while m < 8 {{
+            akb[(g << 3) + m] = x & 255
+            x = x >> 8
+            m = m + 1
+        }}
+        gs = gs + 8
+        g = g + 1
     }}
     return 0
+end
+
+# Bit 8 m + b of x to bit 8 b + m (three swaps of bit groups; Hacker's Delight 7-3).
+fn a_tr(xz)
+    var x = xz
+    var t = ((x >> 7) ^ x) & {0x00AA00AA00AA00AA}
+    x = (x ^ t) ^ (t << 7)
+    t = ((x >> 14) ^ x) & {0x0000CCCC0000CCCC}
+    x = (x ^ t) ^ (t << 14)
+    t = ((x >> 28) ^ x) & {0x00000000F0F0F0F0}
+    return (x ^ t) ^ (t << 28)
 end
 
 # The S-box on all 64 octets of the state aw[0 .. 8): a fixed sequence of AND and XOR on whole words
@@ -305,8 +334,9 @@ fn a_sr()
     return 0
 end
 
-# MixColumns: row r becomes 2 a(r) + 3 a(r+1) + a(r+2) + a(r+3) = x (a(r) + a(r+1)) + a(r+1) + a(r+2) + a(r+3).
-fn a_mc()
+# MixColumns: row r becomes 2 a(r) + 3 a(r+1) + a(r+2) + a(r+3) = x (a(r) + a(r+1)) + a(r+1) + a(r+2) + a(r+3);
+# then the round key words rkp[k .. k+8) are added (v0.9.9: AddRoundKey as part of the last store).
+fn a_mc(k)
     var b = 0
     var w = 0
     var p = 0
@@ -341,7 +371,7 @@ fn a_mc()
         if ((27 >> b) & 1) == 1 {{
             w = w ^ y
         }}
-        aw[b] = w
+        aw[b] = w ^ rkp[k + b]
         b = b + 1
     }}
     return 0
@@ -366,8 +396,7 @@ fn a_enc(c)
     while r < 10 {{
         a_sbox()
         a_sr()
-        a_mc()
-        a_ark(k + (r << 3))
+        a_mc(k + (r << 3))
         r = r + 1
     }}
     a_sbox()

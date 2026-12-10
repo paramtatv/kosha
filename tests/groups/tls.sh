@@ -14,6 +14,7 @@ if [ -n "$PG_BIN" ] && command -v openssl >/dev/null 2>&1; then
     { printf 'KOSHAIN1'; tl_part 3 "$TL_C/tls_cert"; } > "$TEST_DIR/tl_input_nokey"
     TL_INPUT="$TEST_DIR/tl_input"
     tl_serve() {  # port
+        : > "$TEST_DIR/tl$1.err"
         env ${TL_INPUT:+YANTRA_INPUT="$TL_INPUT" YANTRA_INPUT_NAME=tls} YANTRA_STEPS=4000000000 yantra-run --files "$TL_DIR" --record-events "$TEST_DIR/tl$1.log" --listen "127.0.0.1:$1" build/kosha_pg.elf > /dev/null 2> "$TEST_DIR/tl$1.err" &
         TL_PID=$!
         for _ in $(seq 1 100); do grep -q "socket: listening" "$TEST_DIR/tl$1.err" 2>/dev/null && break; sleep 0.05; done
@@ -274,8 +275,7 @@ if [ -n "$PG_BIN" ] && command -v openssl >/dev/null 2>&1; then
     grep -q "the certificate has an ECDSA P-256 key" <<< "$TB_OUT"
     TB_OUT=$(scripts/kosha-serve --data "$TB_D" --port 16586 --tls-cert "$TB_C/ec/kosha-front.crt" --tls-key "$TB_C/ec2/kosha-front.key" 2>&1 || true)
     grep -q "is not the private key of --tls-cert" <<< "$TB_OUT"
-    TB_OUT=$(scripts/kosha-serve --data "$TB_D" --port 16586 "${TB_EC[@]}" --front 127.0.0.1:16587 --engine-tls --sessions 2 2>&1 || true)
-    grep -q "cannot be combined with --sessions" <<< "$TB_OUT"
+    # (v0.9.9: --engine-tls with --sessions is served; see tls3.sh)
     # (v0.9.8: P-256 and RSA-2048 anchors are accepted now; a P-384 one is not)
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -days 30 -subj "/CN=p384 CA" -keyout "$TB_C/p384ca.key" -out "$TB_C/p384ca.pem" 2>/dev/null
     TB_OUT=$(scripts/kosha-serve --data "$TB_D" --port 16586 "${TB_EC[@]}" --tls-client-ca "$TB_C/p384ca.pem" 2>&1 || true)

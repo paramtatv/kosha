@@ -75,6 +75,7 @@ if [ -n "$PG_BIN" ]; then
     # 6. The server finishes a v0.9.7 journal too
     cp "$CRASH2_DIR/lgA/"* "$CRASH2_DIR/lgC/"
     python3 tools/crash/legacy_journal.py "$CRASH2_DIR/lgC" "$CRASH2_DIR/lgB" > /dev/null
+    : > "$CRASH2_DIR/lg.err"
     YANTRA_STEPS=200000000 yantra-run --files "$CRASH2_DIR/lgC" --record-events "$CRASH2_DIR/lg.ev" --listen 127.0.0.1:16252 build/kosha_pg.elf > "$CRASH2_DIR/lg.srv" 2> "$CRASH2_DIR/lg.err" &
     C2_PID=$!
     for _ in $(seq 1 100); do
@@ -91,6 +92,6 @@ if [ -n "$PG_BIN" ]; then
     #    and leave the journal emptied
     python3 tools/crash/sweep_sessions.py --psql "$PG_BIN/psql" --port 16253 --work "$CRASH2_DIR/sess" --from 0 --to 1200 --step 400 > "$CRASH2_DIR/sess.out" 2>&1 || { cat "$CRASH2_DIR/sess.out" >&2; false; }
     grep -q "^failures 0$" "$CRASH2_DIR/sess.out"
-    grep -Eq "A ended \| journal left by A [0-9]{3,} b*a?b+ \| B sees after \| journal then 8 \| new server sees after" "$CRASH2_DIR/sess.out"
+    grep -Eq "A ended \| journal left by A [0-9]{3,} b*a?b+ \| B sees after \| journal then (8|[0-9]{3,}) \| new server sees after" "$CRASH2_DIR/sess.out"
 fi
 echo "✓ Test 46 (crash2): one commit for every store - CLI and server ended after each file write (all stores on one side), 35 kinds of damaged journal dropped, master key outside the directory, v0.9.7 journal finished, a session ended inside its COMMIT finished by another session"

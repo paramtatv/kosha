@@ -110,6 +110,44 @@ garr mark b
 
 garr jbuf b
 global jlen = 0
+garr ixr w
+garr ixh w
+garr ixb b
+garr cnd w
+global csn = 99999
+global ixcap = 0
+global ixn = 0
+global ixgen = 99999
+global ixrows = 0
+global ixq = 0
+garr jo b
+global jol = 0
+global jbad = 0
+garr whk w
+garr icol w
+global hkind = 0
+global hvmode = 0
+global wpe = 0
+global wwn = 0
+global hpa = 0
+global hpe = 0
+global gfirst = 0
+global glast = 0
+global ret = 0
+global pool0 = 0
+global packed = 0
+global acol = 0
+global akind = 0
+global avcnt = 0
+global avbest = 0
+global avmag = 0
+global avneg = 0
+global avty = 0
+global aok = 0
+global okk = 0
+global okc = 0
+garr akm w
+garr akn w
 global dbad = 0
 
 fn o1(v)
@@ -225,7 +263,7 @@ fn fail(code)
     }
     if code == 5 {
         fh(K'0A000')
-        msg "WHERE form not supported for a dynamic table (no LIKE, expressions or subqueries; at most 16 comparisons)"
+        msg "WHERE form not supported for a dynamic table (no expressions or subqueries; at most 16 comparisons)"
         return fend()
     }
     if code == 6 {
@@ -318,13 +356,23 @@ fn fail(code)
         msg "column reference is ambiguous: write table.column"
         return fend()
     }
+    if code == 26 {
+        fh(K'42P10')
+        msg "for SELECT DISTINCT, ORDER BY expressions must appear in select list"
+        return fend()
+    }
+    if code == 27 {
+        fh(K'42883')
+        msg "LIKE needs a TEXT column"
+        return fend()
+    }
     if code == 22 {
         fh(K'0A000')
         msg "CREATE TABLE constraint not supported (PRIMARY KEY, UNIQUE and NOT NULL only; 4 keys; table constraints last)"
         return fend()
     }
     fh(K'0A000')
-    msg "statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)"
+    msg "statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)"
     return fend()
 end
 
@@ -1038,7 +1086,11 @@ fn jsfix()
     if jws(lbuf, p, n) != n {
         return 16
     }
-    return 0
+    # v0.9.9: kept as written; jo[0 .. jol) holds jsonb's own spelling, which = and <> compare
+    jol = 0
+    jbad = 0
+    jn(lbuf, 0, n)
+    return jbad
 end
 
 # A literal for a column of type ty, starting at the current token. On success (0) the current token is
@@ -1349,32 +1401,7 @@ end
 # octets buf[at .. at + n). 9 = the cell's value could not be read (store damaged).
 fn ccmp(k, ty, mag, neg, buf[], at, n)
     if ty < 4 {
-        var am = cval[k]
-        var an = clen[k]
-        var bn = neg
-        if am == 0 {
-            an = 0
-        }
-        if mag == 0 {
-            bn = 0
-        }
-        if an != bn {
-            if an == 1 {
-                return 1
-            }
-            return 2
-        }
-        if am == mag {
-            return 0
-        }
-        var x = 2
-        if am < mag {
-            x = 1
-        }
-        if an == 1 {
-            x = 3 - x
-        }
-        return x
+        return ncmp(cval[k], clen[k], mag, neg)
     }
     var off = cval[k]
     var cn = clen[k]
@@ -1382,6 +1409,101 @@ fn ccmp(k, ty, mag, neg, buf[], at, n)
         return 9
     }
     return tcmp(pool, off, cn, buf, at, n)
+end
+
+# Two numbers as magnitude and sign
+fn ncmp(am, an0, mag, neg)
+    var an = an0
+    var bn = neg
+    if am == 0 {
+        an = 0
+    }
+    if mag == 0 {
+        bn = 0
+    }
+    if an != bn {
+        if an == 1 {
+            return 1
+        }
+        return 2
+    }
+    if am == mag {
+        return 0
+    }
+    var x = 2
+    if am < mag {
+        x = 1
+    }
+    if an == 1 {
+        x = 3 - x
+    }
+    return x
+end
+
+# LIKE: the octets s[sa .. sa + sn) against the pattern p[pa .. pa + pn): % any run, _ one character,
+# \ the next pattern character literally. 1 match, 0 not.
+fn likem(s[], sa, sn, p[], pa, pn)
+    var i = 0
+    var j = 0
+    var bi = 99999
+    var bj = 0
+    while i < sn {
+        var ok = 0
+        if j < pn {
+            var pc = p[pa + j]
+            if pc == 37 {
+                j = j + 1
+                bj = j
+                bi = i
+                ok = 2
+            } else {
+                var w = 1
+                if pc == 92 {
+                    if (j + 1) < pn {
+                        w = 2
+                        pc = p[(pa + j) + 1]
+                    }
+                }
+                if (w * 100) + pc == 195 {
+                    ok = 1
+                } else if pc == s[sa + i] {
+                    ok = 1
+                }
+                if ok == 1 {
+                    i = i + 1
+                    j = j + w
+                    if pc == 95 {
+                        # _ takes a whole UTF-8 character
+                        var more = 1
+                        while more == 1 {
+                            more = 0
+                            if i < sn {
+                                if (s[sa + i] & 192) == 128 {
+                                    i = i + 1
+                                    more = 1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if ok == 0 {
+            if bi == 99999 {
+                return 0
+            }
+            bi = bi + 1
+            i = bi
+            j = bj
+        }
+    }
+    while j < pn {
+        if p[pa + j] != 37 {
+            return 0
+        }
+        j = j + 1
+    }
+    return 1
 end
 
 # Two cells of type ty, neither NULL. An unreadable value sets sfault and compares equal.
@@ -1432,13 +1554,14 @@ fn wadd(c, op)
     if pn > 56 {
         return 5
     }
-    if cty(c) == 7 {
+    if (cty(c) + hkind) == 7 {
         if op < 6 {
             if op > 1 {
                 return 9
             }
         }
     }
+    whk[wn] = hkind
     wcol[wn] = c
     wop[wn] = op
     wmag[wn] = lvmag
@@ -1450,6 +1573,17 @@ fn wadd(c, op)
         wbuf[wbuflen] = lbuf[j]
         wbuflen = wbuflen + 1
         j = j + 1
+    }
+    if (cty(c) + hkind) == 7 {
+        # a JSONB literal is compared in jsonb's spelling (see jsfix)
+        wbuflen = wat[wn]
+        j = 0
+        while j < jol {
+            wbuf[wbuflen] = jo[j]
+            wbuflen = wbuflen + 1
+            j = j + 1
+        }
+        wlen[wn] = jol
     }
     wprog[pn] = wn
     pn = pn + 1
@@ -1474,12 +1608,38 @@ fn wcond(q[], raw[])
     if tk != 1 {
         return 5
     }
-    var c = col(q, raw)
-    if c == 99 {
-        return 2
+    # v0.9.9: in HAVING (hvmode 1) an aggregate, or a GROUP BY column
+    hkind = 0
+    var c = 0
+    if hvmode == 1 {
+        hkind = aggpeek(q)
+    }
+    if hkind > 0 {
+        var ea = aggarg(q, raw, hkind)
+        if ea > 0 {
+            return ea
+        }
+        hkind = akind
+        c = acol
+    } else {
+        c = col(q, raw)
+        if c == 99 {
+            return cerr
+        }
+        if hvmode == 1 {
+            if grouped(c) == 0 {
+                return 20
+            }
+        }
+        tok(q)
     }
     var ty = cty(c)
-    tok(q)
+    if hkind > 0 {
+        if any3(hkind, 13, 14, 14) == 0 {
+            # COUNT, SUM and AVG are compared as NUMERIC
+            ty = 3
+        }
+    }
     var e = 0
     if tk == 1 {
         if tv == K'IS' {
@@ -1501,7 +1661,16 @@ fn wcond(q[], raw[])
             inv = 1
             tok(q)
         }
-        if isword(K'IN') == 1 {
+        if isword(K'LIKE') == 1 {
+            if ty != 4 {
+                return 27
+            }
+            tok(q)
+            e = wlit(q, raw, c, ty, 10)
+            if e > 0 {
+                return e
+            }
+        } else if isword(K'IN') == 1 {
             tok(q)
             if issym(40) == 0 {
                 return 5
@@ -1599,15 +1768,17 @@ end
 
 # WHERE clause; the current token is the word WHERE. Returns 0 with the current token after the clause,
 # or an error code for fail().
-fn where(q[], raw[])
+fn where(q[], raw[], hv)
     arr ops w
     ops[63] = 0
     var on = 0
     var want = 1
     var go = 1
-    wn = 0
-    pn = 0
-    wbuflen = 0
+    if hv == 0 {
+        wn = 0
+        pn = 0
+        wbuflen = 0
+    }
     tok(q)
     while go == 1 {
         if on > 56 {
@@ -1682,6 +1853,10 @@ fn where(q[], raw[])
         wprog[pn] = ops[on]
         pn = pn + 1
     }
+    if hv == 0 {
+        wpe = pn
+        wwn = wn
+    }
     return 0
 end
 
@@ -1692,6 +1867,24 @@ fn cond(r, i)
     var ty = cty(c)
     var op = wop[i]
     var isnull = cnull[k]
+    var hk = whk[i]
+    if hk > 0 {
+        # HAVING: the aggregate over the rows of the group
+        if aggval(hk, c, gfirst, glast) > 0 {
+            return 2
+        }
+        isnull = 0
+        if avcnt == 0 {
+            if hk > 11 {
+                isnull = 1
+            }
+        }
+        if any3(hk, 13, 14, 14) == 1 {
+            k = cell(avbest, c)
+        } else {
+            ty = 0
+        }
+    }
     if op == 8 {
         return isnull
     }
@@ -1701,7 +1894,26 @@ fn cond(r, i)
     if isnull == 1 {
         return 3
     }
-    if ty > 3 {
+    if ty == 0 {
+        var am = avmag
+        if avty == 1 {
+            am = am * 10000
+        }
+        return (op >> ncmp(am, avneg, wmag[i], wneg[i])) & 1
+    }
+    if op == 10 {
+        var lo = cval[k]
+        var ln = clen[k]
+        if poolneed(lo, ln) == 0 {
+            return 2
+        }
+        return likem(pool, lo, ln, wbuf, wat[i], wlen[i])
+    }
+    var x = 0
+    if ty == 7 {
+        # JSONB = and <>: the two values in jsonb's spelling
+        x = jeq(k, i)
+    } else if ty > 3 {
         if clen[k] != wlen[i] {
             if op == 1 {
                 return 0
@@ -1720,28 +1932,58 @@ fn cond(r, i)
         }
         return 1
     }
-    var x = ccmp(k, ty, wmag[i], wneg[i], wbuf, wat[i], wlen[i])
+    if ty != 7 {
+        x = ccmp(k, ty, wmag[i], wneg[i], wbuf, wat[i], wlen[i])
+    }
     if x == 9 {
         return 2
     }
     return (op >> x) & 1
 end
 
-# Does row r satisfy the WHERE clause? 1 yes, 0 no (false or unknown), 2 a value could not be read
-fn match(r)
-    if pn == 0 {
+# v0.9.9: JSONB cell k against comparison i, both in jsonb's spelling: 0 equal, 1 not, 9 unreadable
+fn jeq(k, i)
+    var a = cval[k]
+    var n = clen[k]
+    if poolneed(a, n) == 0 {
+        return 9
+    }
+    jol = 0
+    jn(pool, a, a + n)
+    if jol != wlen[i] {
         return 1
     }
-    if pn == 1 {
-        var one = cond(r, 0)
+    var b = wat[i]
+    var j = 0
+    while j < jol {
+        if jo[j] != wbuf[b + j] {
+            return 1
+        }
+        j = j + 1
+    }
+    return 0
+end
+
+# Does row r satisfy the WHERE clause? 1 yes, 0 no (false or unknown), 2 a value could not be read
+fn match(r)
+    return prog(r, 0, wpe)
+end
+
+# The program wprog[lo .. hi) for row r (WHERE; HAVING for the group that starts at row r)
+fn prog(r, lo, hi)
+    if hi == lo {
+        return 1
+    }
+    if (hi - lo) == 1 {
+        var one = cond(r, wprog[lo])
         if one == 3 {
             return 0
         }
         return one
     }
     var sp = 0
-    var i = 0
-    while i < pn {
+    var i = lo
+    while i < hi {
         var x = wprog[i]
         if x < 100 {
             var v = cond(r, x)
@@ -1991,6 +2233,284 @@ fn jget(b[], at, n, kat, kn)
 end
 
 # ----------------------------------------------------------------------------
+# v0.9.9: a checked JSON text in PostgreSQL's jsonb spelling, into jo[0 .. jol): no white space except one
+# space after ':' and ','; object members ordered by the length of their name and then its octets, of two
+# members with one name the last; strings with only \" \\ \b \f \n \r \t and \u00XX for the other control
+# characters escaped; numbers as numeric prints them (1e2 -> 100, 1.50 -> 1.50, -0 -> 0, 1E-2 -> 0.01).
+# ----------------------------------------------------------------------------
+fn jo1(c)
+    if jol < 70000 {
+        jo[jol] = c
+    }
+    jol = jol + 1
+    return 0
+end
+
+# the octets b[a .. a + n) as a JSON string
+fn jsout(b[], a, n)
+    jo1(34)
+    var j = a
+    while j < (a + n) {
+        var c = b[j]
+        if c < 32 {
+            jo1(92)
+            if c == 0 {
+                # PostgreSQL refuses \u0000 in jsonb
+                jbad = 16
+            }
+            if (any3(c, 8, 9, 10) + any3(c, 12, 13, 13)) == 1 {
+                jo1((0x62746E0066720000 >> (56 - ((c - 8) * 8))) & 255)
+            } else {
+                jo1(117)
+                jo1(48)
+                jo1(48)
+                jo1(48 + (c >> 4))
+                var h = c & 15
+                if h > 9 {
+                    h = h + 39
+                }
+                jo1(48 + h)
+            }
+        } else {
+            if any3(c, 34, 92, 92) == 1 {
+                jo1(92)
+            }
+            jo1(c)
+        }
+        j = j + 1
+    }
+    jo1(34)
+    return 0
+end
+
+# the number b[p0 .. e) (checked) as PostgreSQL's numeric prints it
+fn jnumout(b[], p0, e)
+    arr dg b
+    dg[0] = 0
+    var p = p0
+    var neg = 0
+    if b[p] == 45 {
+        neg = 1
+        p = p + 1
+    }
+    var nd = 0
+    var il = 0
+    var nz = 0
+    var dot = 0
+    var go = 1
+    while go == 1 {
+        go = 0
+        if p < e {
+            var c = b[p]
+            if ccls[c] == 2 {
+                dg[nd] = c
+                nd = nd + 1
+                il = il + (1 - dot)
+                nz = nz + (c - 48)
+                go = 1
+            } else if c == 46 {
+                dot = 1
+                go = 1
+            }
+            p = p + go
+        }
+    }
+    # pos = where the point goes, counted from the first digit, plus 2000
+    var pos = il + 2000
+    if p < e {
+        p = p + 1
+        var sg = 1
+        if b[p] == 45 {
+            sg = 0
+        }
+        if ccls[b[p]] != 2 {
+            p = p + 1
+        }
+        if (e - p) > 3 {
+            # an exponent past 999 is kept as written
+            while p0 < e {
+                jo1(b[p0])
+                p0 = p0 + 1
+            }
+            return 0
+        }
+        var ev = num(b, p, e)
+        pos = (pos + (ev * sg)) - (ev * (1 - sg))
+    }
+    if nz > 0 {
+        if neg == 1 {
+            jo1(45)
+        }
+    }
+    # the integer part without its leading zeros (at least one digit), then the fraction
+    var k = 2000
+    var lead = 1
+    if pos < 2001 {
+        jo1(48)
+    }
+    while k < pos {
+        var d = 48
+        if (k - 2000) < nd {
+            d = dg[k - 2000]
+        }
+        if d > 48 {
+            lead = 0
+        }
+        if (k + 1) == pos {
+            lead = 0
+        }
+        if lead == 0 {
+            jo1(d)
+        }
+        k = k + 1
+    }
+    if (nd + 2000) > pos {
+        jo1(46)
+        if pos < 2000 {
+            k = pos
+        }
+        while k < 2000 {
+            jo1(48)
+            k = k + 1
+        }
+        while (k - 2000) < nd {
+            jo1(dg[k - 2000])
+            k = k + 1
+        }
+    }
+    return 0
+end
+
+# One checked JSON value at b[p0 ..] (white space before it allowed) into jo; returns the position after it
+fn jn(b[], p0, e)
+    var p = jws(b, p0, e)
+    var c = b[p]
+    if c == 34 {
+        var q = jstr(b, p, e)
+        junesc(b, p + 1, q - 1)
+        jsout(jbuf, 0, jlen)
+        return q
+    }
+    if c == 123 {
+        return jobj(b, p, e)
+    }
+    if c == 91 {
+        jo1(91)
+        p = jws(b, p + 1, e)
+        var first = 1
+        while b[p] != 93 {
+            if first == 0 {
+                jo1(44)
+                jo1(32)
+            }
+            first = 0
+            p = jws(b, jn(b, p, e), e)
+            if b[p] == 44 {
+                p = jws(b, p + 1, e)
+            }
+        }
+        jo1(93)
+        return p + 1
+    }
+    var q2 = jskip(b, p, e)
+    if ccls[c] == 1 {
+        while p < q2 {
+            jo1(b[p])
+            p = p + 1
+        }
+        return q2
+    }
+    jnumout(b, p, q2)
+    return q2
+end
+
+# the object at b[p0] (its opening brace)
+fn jobj(b[], p0, e)
+    arr vs w
+    arr ko w
+    arr kl w
+    arr ord w
+    arr kb b
+    vs[0] = 0
+    ko[0] = 0
+    kl[0] = 0
+    ord[0] = 0
+    kb[0] = 0
+    var kn = 0
+    var kbl = 0
+    var p = jws(b, p0 + 1, e)
+    while b[p] != 125 {
+        var q = jstr(b, p, e)
+        junesc(b, p + 1, q - 1)
+        ko[kn] = kbl
+        kl[kn] = jlen
+        var j = 0
+        while j < jlen {
+            kb[kbl] = jbuf[j]
+            kbl = kbl + 1
+            j = j + 1
+        }
+        p = jws(b, jws(b, q, e) + 1, e)
+        vs[kn] = p
+        p = jws(b, jskip(b, p, e), e)
+        # into ord by name length, then octets; equal names keep their order
+        j = kn
+        var go = 1
+        while go == 1 {
+            go = 0
+            if j > 0 {
+                var o = ord[j - 1]
+                var x = 1
+                if kl[o] == jlen {
+                    x = tcmp(kb, ko[o], jlen, kb, ko[kn], jlen)
+                } else if kl[o] > jlen {
+                    x = 2
+                }
+                if x == 2 {
+                    ord[j] = o
+                    j = j - 1
+                    go = 1
+                }
+            }
+        }
+        ord[j] = kn
+        kn = kn + 1
+        if b[p] == 44 {
+            p = jws(b, p + 1, e)
+        }
+    }
+    jo1(123)
+    var i = 0
+    var first = 1
+    while i < kn {
+        var m = ord[i]
+        var keep = 1
+        if (i + 1) < kn {
+            var m2 = ord[i + 1]
+            if kl[m2] == kl[m] {
+                if tcmp(kb, ko[m], kl[m], kb, ko[m2], kl[m2]) == 0 {
+                    keep = 0
+                }
+            }
+        }
+        if keep == 1 {
+            if first == 0 {
+                jo1(44)
+                jo1(32)
+            }
+            first = 0
+            jsout(kb, ko[m], kl[m])
+            jo1(58)
+            jo1(32)
+            jn(b, vs[m], e)
+        }
+        i = i + 1
+    }
+    jo1(125)
+    return p + 1
+end
+
+# ----------------------------------------------------------------------------
 # Replies
 # ----------------------------------------------------------------------------
 # a scalar as text: ty 1 INT, 2 BOOL, 3 NUMERIC (four decimals)
@@ -2174,7 +2694,12 @@ end
 fn before(a, b)
     var i = 0
     while i < kn {
-        var x = cellcmp(a, b, okcol[i])
+        var x = 0
+        if okcol[i] == 64 {
+            x = akcmp(a, b)
+        } else {
+            x = cellcmp(a, b, okcol[i])
+        }
         if x != 0 {
             if okdesc[i] == 1 {
                 x = 3 - x
@@ -2187,6 +2712,19 @@ fn before(a, b)
         return 1
     }
     return 0
+end
+
+# The aggregate of the groups of rows a and b (ORDER BY an aggregate); NULL after every value
+fn akcmp(a, b)
+    var na = akn[a] >> 1
+    var nb = akn[b] >> 1
+    if (na + nb) > 0 {
+        return ncmp(na, 0, nb, 0)
+    }
+    if any3(okk, 13, 14, 14) == 1 {
+        return cellcmp(akm[a], akm[b], okc)
+    }
+    return ncmp(akm[a], akn[a], akm[b], akn[b])
 end
 
 fn sift(lo, n)
@@ -2235,9 +2773,10 @@ end
 fn collect()
     listn = 0
     sfault = 0
-    var total = nrows
-    var r = 0
-    while r < total {
+    var total = rowlim()
+    var i = 0
+    while i < total {
+        var r = rowat(i)
         if rowtab[r] == tb {
             var m = match(r)
             if m == 2 {
@@ -2248,12 +2787,72 @@ fn collect()
                 listn = listn + 1
             }
         }
-        r = r + 1
+        i = i + 1
     }
     if kn > 0 {
         sortlist()
     }
     return sfault * 8
+end
+
+# The matching rows into srt, in order. With ORDER BY an aggregate: first the rows of each group together,
+# then the group's aggregate put on each of its rows (akm, akn), then all the keys. Returns 0 or 8.
+fn aggorder()
+    var keep = kn
+    arr sk w
+    arr sd w
+    sk[15] = 0
+    sd[15] = 0
+    var i = 0
+    if aok == 1 {
+        while i < 16 {
+            sk[i] = okcol[i]
+            sd[i] = okdesc[i]
+            if i < gn {
+                okcol[i] = gcol[i]
+                okdesc[i] = 0
+            }
+            i = i + 1
+        }
+        kn = gn
+    }
+    if collect() > 0 {
+        return 8
+    }
+    if aok == 0 {
+        return 0
+    }
+    var a = 0
+    while a < listn {
+        var b = gend(a)
+        if aggval(okk, okc, a, b) > 0 {
+            return 8
+        }
+        var v = avmag
+        if any3(okk, 13, 14, 14) == 1 {
+            v = avbest
+        }
+        var nul = 0
+        if okk > 11 {
+            if avcnt == 0 {
+                nul = 2
+            }
+        }
+        while a < b {
+            akm[srt[a]] = v
+            akn[srt[a]] = avneg + nul
+            a = a + 1
+        }
+    }
+    i = 0
+    while i < 16 {
+        okcol[i] = sk[i]
+        okdesc[i] = sd[i]
+        i = i + 1
+    }
+    kn = keep
+    sortlist()
+    return 0
 end
 
 # The join: every pair of a row of tb and a row of tb2 whose columns jc1 and jc2 are equal (NULL is equal
@@ -2340,9 +2939,10 @@ fn joinrows()
     return sfault * 8
 end
 
-# One aggregate (kind k over column c) of the rows srt[first .. last), as one field. Returns 0, or an error
+# Aggregate k over column c of the rows srt[first .. last): avcnt (the rows counted), avbest (MIN / MAX: the
+# row that holds it), avmag / avneg / avty (COUNT, SUM, AVG: the value and its type). Returns 0, or an error
 # code for fail().
-fn aggout(k, c, first, last)
+fn aggval(k, c, first, last)
     var cnt = 0
     var pos = 0
     var neg = 0
@@ -2350,6 +2950,7 @@ fn aggout(k, c, first, last)
     var have = 0
     var ty = cty(c)
     var j = first
+    sfault = 0
     while j < last {
         var r = srt[j]
         var kk = cell(r, c)
@@ -2385,31 +2986,24 @@ fn aggout(k, c, first, last)
         }
         j = j + 1
     }
+    avcnt = cnt
+    avbest = best
+    avneg = 0
+    avmag = cnt
+    avty = 1
     if sfault == 1 {
         return 8
     }
     if k < 12 {
-        o4(0)
-        var lp = olen
-        odec(cnt)
-        p4(lp - 4, olen - lp)
         return 0
     }
     if cnt == 0 {
-        o4(4294967295)
         return 0
     }
-    if have == 1 {
-        if cellout(best, c) == 0 {
-            return 8
-        }
-        return 0
-    }
-    var sign = 0
     var mag = pos - neg
     if pos < neg {
         mag = neg - pos
-        sign = 1
+        avneg = 1
     }
     if k == 15 {
         # the average with four decimals, rounded half away from zero
@@ -2428,49 +3022,98 @@ fn aggout(k, c, first, last)
             mag = mag + 1
         }
     }
+    avmag = mag
+    avty = ty
+    return 0
+end
+
+# One aggregate (kind k over column c) of the rows srt[first .. last), as one field. Returns 0, or an error
+# code for fail().
+fn aggout(k, c, first, last)
+    var e = aggval(k, c, first, last)
+    if e > 0 {
+        return e
+    }
+    if k > 11 {
+        if avcnt == 0 {
+            o4(4294967295)
+            return 0
+        }
+        if any3(k, 13, 14, 14) == 1 {
+            if cellout(avbest, c) == 0 {
+                return 8
+            }
+            return 0
+        }
+    }
     o4(0)
     var lq = olen
-    valout(ty, mag, sign)
+    valout(avty, avmag, avneg)
     p4(lq - 4, olen - lq)
     return 0
 end
 
+# The end of the group of rows that starts at srt[first]: the first row with other GROUP BY values
+fn gend(first)
+    var last = first + 1
+    var go = 1
+    while go == 1 {
+        go = 0
+        if last < listn {
+            var same = 1
+            var g = 0
+            while g < gn {
+                if cellcmp(srt[first], srt[last], gcol[g]) != 0 {
+                    same = 0
+                }
+                g = g + 1
+            }
+            last = last + same
+            go = same
+        }
+    }
+    return last
+end
+
 # The next group of rows as one DataRow: 1, 0 when there is none, 9 with an ErrorResponse
 fn group()
+    var first = 0
+    var last = 0
+    var skip = 1
+    while skip == 1 {
     if done == 1 {
         return 0
     }
-    var first = cursor
-    var last = listn
+    first = cursor
+    last = listn
     if gn == 0 {
         done = 1
     } else {
         if first >= listn {
             return 0
         }
-        last = first + 1
-        var go = 1
-        while go == 1 {
-            go = 0
-            if last < listn {
-                var same = 1
-                var g = 0
-                while g < gn {
-                    if cellcmp(srt[first], srt[last], gcol[g]) != 0 {
-                        same = 0
-                    }
-                    g = g + 1
-                }
-                last = last + same
-                go = same
-            }
-        }
+        last = gend(first)
     }
     cursor = last
+    skip = 0
+    gfirst = first
+    glast = last
+    if hpe > hpa {
+        var r0 = 0
+        if first < listn {
+            r0 = srt[first]
+        }
+        var hm = prog(r0, hpa, hpe)
+        if hm == 2 {
+            sfault = 1
+        }
+        skip = 1 - hm
+    }
     if sfault == 1 {
         done = 1
         fail(8)
         return 9
+    }
     }
     olen = 0
     o1(68)
@@ -2502,7 +3145,7 @@ fn produce()
     if agg == 1 {
         return group()
     }
-    var total = nrows
+    var total = rowlim()
     var r = 0
     var m = 0
     if uselist == 1 {
@@ -2517,7 +3160,7 @@ fn produce()
         if cursor >= total {
             return 0
         }
-        r = cursor
+        r = rowat(cursor)
         cursor = cursor + 1
         if rowtab[r] == tb {
             m = match(r)
@@ -2628,6 +3271,33 @@ fn aggkind()
     return 0
 end
 
+# A column named by the current token, or by its position n in the select list (GROUP BY n, ORDER BY n;
+# that item must be a column). Returns 99 with cerr set when there is none.
+fn colpos(q[], raw[])
+    cerr = 1
+    if tk == 1 {
+        return col(q, raw)
+    }
+    if tk == 2 {
+        if (te - ta) < 3 {
+            var pos = num(q, ta, te)
+            if pos > 0 {
+                if pos <= sn {
+                    akind = skind[pos - 1]
+                    acol = scol[pos - 1]
+                    if akind == 0 {
+                        return acol
+                    }
+                    if akind > 9 {
+                        return 64
+                    }
+                }
+            }
+        }
+    }
+    return 99
+end
+
 # 1 when column c is one of the GROUP BY columns
 fn grouped(c)
     var g = 0
@@ -2653,6 +3323,184 @@ fn count9(q[])
     tok(q)
     return v
 end
+# The select list (also of RETURNING) from the current token: * or items, into s*[0 .. sn). Returns 0 with the
+# current token after it, or 1 with an ErrorResponse in the reply buffer.
+fn slist(q[], raw[])
+    sn = 0
+    agg = 0
+    kbuflen = 0
+    var go = 1
+    if issym(42) == 1 {
+        var c = 0
+        while c < 16 {
+            var have = 0
+            if c < tcols[tb] {
+                have = 1
+            } else if c > 7 {
+                if tb2 < 16 {
+                    if (c - 8) < tcols[tb2] {
+                        have = 1
+                    }
+                }
+            }
+            if have == 1 {
+                scol[sn] = c
+                skind[sn] = 0
+                sallen[sn] = 0
+                sn = sn + 1
+            }
+            c = c + 1
+        }
+        tok(q)
+    } else {
+        go = 1
+        while go == 1 {
+            if tk != 1 {
+                return fail(1)
+            }
+            if tv == K'FROM' {
+                return fail(1)
+            }
+            if tv == K'DISTINCT' {
+                return fail(1)
+            }
+            if sn > 15 {
+                return fail(1)
+            }
+            var c = 0
+            var f = aggpeek(q)
+            if f > 0 {
+                var ea = aggarg(q, raw, f)
+                if ea > 0 {
+                    return fail(ea)
+                }
+                f = akind
+                c = acol
+                agg = 1
+            } else {
+                c = col(q, raw)
+                if c == 99 {
+                    tok(q)
+                    if issym(40) == 1 {
+                        return fail(1)
+                    }
+                    return fail(cerr)
+                }
+                tok(q)
+                if issym(45) == 1 {
+                    if (ta + 2) >= qn {
+                        return fail(1)
+                    }
+                    if ((q[ta + 1] * 256) + q[ta + 2]) != 15934 {
+                        return fail(1)
+                    }
+                    te = ta + 3
+                    tok(q)
+                    if tk != 3 {
+                        return fail(1)
+                    }
+                    if cty(c) != 7 {
+                        return fail(10)
+                    }
+                    f = 1
+                    skat[sn] = kbuflen
+                    var j = ta + 1
+                    while j < (te - 1) {
+                        if raw[j] == 39 {
+                            j = j + 1
+                        }
+                        kbuf[kbuflen] = raw[j]
+                        kbuflen = kbuflen + 1
+                        j = j + 1
+                    }
+                    sklen[sn] = kbuflen - skat[sn]
+                    tok(q)
+                }
+            }
+            scol[sn] = c
+            skind[sn] = f
+            sallen[sn] = 0
+            if isword(K'AS') == 1 {
+                tok(q)
+                if tk != 1 {
+                    return fail(1)
+                }
+                salat[sn] = kbuflen
+                sallen[sn] = te - ta
+                var j = ta
+                while j < te {
+                    kbuf[kbuflen] = raw[j]
+                    kbuflen = kbuflen + 1
+                    j = j + 1
+                }
+                tok(q)
+            }
+            sn = sn + 1
+            go = issym(44)
+            if go == 1 {
+                tok(q)
+            }
+        }
+    }
+    return 0
+end
+
+# 10..15 when the current word is an aggregate followed by a parenthesis (the parenthesis is then the
+# current token), else 0 (the current token stays)
+fn aggpeek(q[])
+    var f = aggkind()
+    if f > 0 {
+        var back = ta
+        tok(q)
+        if issym(40) == 0 {
+            te = back
+            tok(q)
+            f = 0
+        }
+    }
+    return f
+end
+
+# The argument of aggregate f, the current token being its parenthesis: * or a column. Returns 0 with akind,
+# acol set and the current token after the closing parenthesis, or an error code for fail().
+fn aggarg(q[], raw[], f)
+    tok(q)
+    akind = f
+    acol = 0
+    if issym(42) == 1 {
+        if f != 11 {
+            return 1
+        }
+        akind = 10
+    } else {
+        if tk != 1 {
+            return 1
+        }
+        var c = col(q, raw)
+        if c == 99 {
+            return cerr
+        }
+        acol = c
+        var aty = cty(c)
+        if f > 11 {
+            if aty == 7 {
+                return 21
+            }
+            if any3(aty, 1, 3, 3) == 0 {
+                if any3(f, 12, 15, 15) == 1 {
+                    return 21
+                }
+            }
+        }
+    }
+    tok(q)
+    if issym(41) == 0 {
+        return 1
+    }
+    tok(q)
+    return 0
+end
+
 
 fn runselect(q[], raw[], limited, dept)
     var listat = te
@@ -2750,163 +3598,16 @@ fn runselect(q[], raw[], limited, dept)
     }
     var resume = ta
     te = listat
-    sn = 0
-    agg = 0
     gn = 0
     kn = 0
-    kbuflen = 0
     tok(q)
-    if issym(42) == 1 {
-        var c = 0
-        while c < 16 {
-            var have = 0
-            if c < tcols[tb] {
-                have = 1
-            } else if c > 7 {
-                if tb2 < 16 {
-                    if (c - 8) < tcols[tb2] {
-                        have = 1
-                    }
-                }
-            }
-            if have == 1 {
-                scol[sn] = c
-                skind[sn] = 0
-                sallen[sn] = 0
-                sn = sn + 1
-            }
-            c = c + 1
-        }
+    # v0.9.9: SELECT DISTINCT list = GROUP BY every item of the list
+    var dist = isword(K'DISTINCT')
+    if dist == 1 {
         tok(q)
-    } else {
-        go = 1
-        while go == 1 {
-            if tk != 1 {
-                return fail(1)
-            }
-            if tv == K'FROM' {
-                return fail(1)
-            }
-            if tv == K'DISTINCT' {
-                return fail(1)
-            }
-            if sn > 15 {
-                return fail(1)
-            }
-            var c = 0
-            var f = aggkind()
-            if f > 0 {
-                # an aggregate only when a parenthesis follows; else a column of that name
-                var back = ta
-                tok(q)
-                if issym(40) == 0 {
-                    te = back
-                    tok(q)
-                    f = 0
-                }
-            }
-            if f > 0 {
-                tok(q)
-                if issym(42) == 1 {
-                    if f != 11 {
-                        return fail(1)
-                    }
-                    f = 10
-                } else {
-                    if tk != 1 {
-                        return fail(1)
-                    }
-                    c = col(q, raw)
-                    if c == 99 {
-                        return fail(cerr)
-                    }
-                    var aty = cty(c)
-                    if f > 11 {
-                        if aty == 7 {
-                            return fail(21)
-                        }
-                        if aty != 1 {
-                            if aty != 3 {
-                                if f == 12 {
-                                    return fail(21)
-                                }
-                                if f == 15 {
-                                    return fail(21)
-                                }
-                            }
-                        }
-                    }
-                }
-                tok(q)
-                if issym(41) == 0 {
-                    return fail(1)
-                }
-                tok(q)
-                agg = 1
-            } else {
-                c = col(q, raw)
-                if c == 99 {
-                    tok(q)
-                    if issym(40) == 1 {
-                        return fail(1)
-                    }
-                    return fail(cerr)
-                }
-                tok(q)
-                if issym(45) == 1 {
-                    if (ta + 2) >= qn {
-                        return fail(1)
-                    }
-                    if ((q[ta + 1] * 256) + q[ta + 2]) != 15934 {
-                        return fail(1)
-                    }
-                    te = ta + 3
-                    tok(q)
-                    if tk != 3 {
-                        return fail(1)
-                    }
-                    if cty(c) != 7 {
-                        return fail(10)
-                    }
-                    f = 1
-                    skat[sn] = kbuflen
-                    var j = ta + 1
-                    while j < (te - 1) {
-                        if raw[j] == 39 {
-                            j = j + 1
-                        }
-                        kbuf[kbuflen] = raw[j]
-                        kbuflen = kbuflen + 1
-                        j = j + 1
-                    }
-                    sklen[sn] = kbuflen - skat[sn]
-                    tok(q)
-                }
-            }
-            scol[sn] = c
-            skind[sn] = f
-            sallen[sn] = 0
-            if isword(K'AS') == 1 {
-                tok(q)
-                if tk != 1 {
-                    return fail(1)
-                }
-                salat[sn] = kbuflen
-                sallen[sn] = te - ta
-                var j = ta
-                while j < te {
-                    kbuf[kbuflen] = raw[j]
-                    kbuflen = kbuflen + 1
-                    j = j + 1
-                }
-                tok(q)
-            }
-            sn = sn + 1
-            go = issym(44)
-            if go == 1 {
-                tok(q)
-            }
-        }
+    }
+    if slist(q, raw) == 1 {
+        return 1
     }
     if isword(K'FROM') == 0 {
         return fail(1)
@@ -2919,7 +3620,7 @@ fn runselect(q[], raw[], limited, dept)
     te = resume
     tok(q)
     if isword(K'WHERE') == 1 {
-        var e = where(q, raw)
+        var e = where(q, raw, 0)
         if e > 0 {
             return fail(e)
         }
@@ -2933,12 +3634,12 @@ fn runselect(q[], raw[], limited, dept)
         go = 1
         while go == 1 {
             tok(q)
-            if tk != 1 {
-                return fail(1)
-            }
-            var c = col(q, raw)
+            var c = colpos(q, raw)
             if c == 99 {
                 return fail(cerr)
+            }
+            if c == 64 {
+                return fail(1)
             }
             if gn > 7 {
                 return fail(1)
@@ -2949,6 +3650,18 @@ fn runselect(q[], raw[], limited, dept)
             go = issym(44)
         }
     }
+    hpa = pn
+    hpe = pn
+    if isword(K'HAVING') == 1 {
+        hvmode = 1
+        var eh = where(q, raw, 1)
+        hvmode = 0
+        if eh > 0 {
+            return fail(eh)
+        }
+        hpe = pn
+        agg = 1
+    }
     if isword(K'ORDER') == 1 {
         tok(q)
         if isword(K'BY') == 0 {
@@ -2958,28 +3671,30 @@ fn runselect(q[], raw[], limited, dept)
         while go == 1 {
             tok(q)
             var c = 99
-            if tk == 1 {
-                c = col(q, raw)
-                if c == 99 {
-                    return fail(cerr)
+            var f = aggpeek(q)
+            if f > 0 {
+                var ea = aggarg(q, raw, f)
+                if ea > 0 {
+                    return fail(ea)
                 }
-            } else if tk == 2 {
-                # ORDER BY n: the n-th item of the select list, when that is a column
-                if (te - ta) < 3 {
-                    var pos = num(q, ta, te)
-                    if pos > 0 {
-                        if pos <= sn {
-                            if skind[pos - 1] == 0 {
-                                c = scol[pos - 1]
-                            }
-                        }
-                    }
-                }
+                c = 64
+            } else {
+                c = colpos(q, raw)
+                tok(q)
             }
             if c == 99 {
-                return fail(1)
+                return fail(cerr)
             }
-            if cty(c) == 7 {
+            if c == 64 {
+                # v0.9.9: ORDER BY an aggregate (one per statement)
+                if (aok + jsh) > 0 {
+                    return fail(1)
+                }
+                aok = 1
+                agg = 1
+                okk = akind
+                okc = acol
+            } else if cty(c) == 7 {
                 return fail(9)
             }
             if kn > 7 {
@@ -2987,7 +3702,6 @@ fn runselect(q[], raw[], limited, dept)
             }
             okcol[kn] = c
             okdesc[kn] = 0
-            tok(q)
             if isword(K'ASC') == 1 {
                 tok(q)
             } else if isword(K'DESC') == 1 {
@@ -3027,6 +3741,31 @@ fn runselect(q[], raw[], limited, dept)
     if atend(q) == 0 {
         return fail(1)
     }
+    if dist == 1 {
+        if agg == 1 {
+            return fail(1)
+        }
+        var di = 0
+        while di < sn {
+            if skind[di] > 0 {
+                return fail(1)
+            }
+            if di > 7 {
+                return fail(1)
+            }
+            gcol[di] = scol[di]
+            di = di + 1
+        }
+        gn = sn
+        di = 0
+        while di < kn {
+            if grouped(okcol[di]) == 0 {
+                return fail(26)
+            }
+            di = di + 1
+        }
+        agg = 1
+    }
     if agg == 1 {
         # outside an aggregate only GROUP BY columns may be named; the rows are sorted by the ORDER BY
         # columns and then by the remaining GROUP BY columns, which puts the rows of a group together
@@ -3041,8 +3780,10 @@ fn runselect(q[], raw[], limited, dept)
         }
         i = 0
         while i < kn {
-            if grouped(okcol[i]) == 0 {
-                return fail(20)
+            if okcol[i] < 64 {
+                if grouped(okcol[i]) == 0 {
+                    return fail(20)
+                }
             }
             i = i + 1
         }
@@ -3072,6 +3813,7 @@ fn runselect(q[], raw[], limited, dept)
     skipped = 0
     done = 0
     uselist = 0
+    cands()
     if jsh == 16 {
         uselist = 1
         var je = joinrows()
@@ -3080,7 +3822,7 @@ fn runselect(q[], raw[], limited, dept)
         }
     } else if (agg + kn) > 0 {
         uselist = 1
-        if collect() > 0 {
+        if aggorder() > 0 {
             return fail(8)
         }
     }
@@ -3093,8 +3835,48 @@ end
 # a magnitude and sign, or the octets ubuf[uat .. uat + ulen).
 # ----------------------------------------------------------------------------
 # the literal just read becomes the new value of column c; returns its number of octets
+# [RETURNING list] and the end of the statement: 0 (ret = 1 when there is a list), or 1 with an
+# ErrorResponse. Aggregates are not allowed there.
+fn retlist(q[], raw[])
+    ret = 0
+    if isword(K'RETURNING') == 1 {
+        tok(q)
+        if slist(q, raw) == 1 {
+            return 1
+        }
+        if agg == 1 {
+            return fail(1)
+        }
+        ret = 1
+    }
+    if atend(q) == 0 {
+        return fail(1)
+    }
+    return 0
+end
+
+# The rows srt[0 .. n) as the answer of RETURNING: 2 (rows follow), or 3 when there is no RETURNING
+fn retout(n)
+    if ret == 0 {
+        return 3
+    }
+    listn = n
+    uselist = 1
+    agg = 0
+    kn = 0
+    cursor = 0
+    skipped = 0
+    limit = 4294967295
+    offset = 0
+    rcount = 0
+    describe()
+    return 2
+end
+
 fn uset(c)
-    umask = umask + (1 << c)
+    if ubit(c) == 0 {
+        umask = umask + (1 << c)
+    }
     unull[c] = lvnull
     umag[c] = lvmag
     uneg[c] = lvneg
@@ -3135,54 +3917,315 @@ fn kveq(r, src, c)
     return 0
 end
 
-# INSERT only: can any row of the table be equal to the new value of column c? One pass over that column:
-# a number by its magnitude, any other value by its length, its last octet and then its octets. 0 = none
-# can, so the key holds without the full comparison of every row.
-fn kmaybe(c)
-    var total = nrows
-    var r = 0
-    if cty(c) < 4 {
-        var m = umag[c]
-        while r < total {
-            if cval[(r * 8) + c] == m {
-                if rowtab[r] == tb {
-                    return 1
-                }
-            }
-            r = r + 1
+# ----------------------------------------------------------------------------
+# v0.9.9: the key index. One open-addressing table for every PRIMARY KEY / UNIQUE key of every table:
+# entry = row + 1 (0 empty) and the hash of the row's key values (the table and key number mixed in). An
+# entry is only a hint: whoever finds it compares the row itself, so entries of rows deleted or changed
+# since are harmless; every row of a built key must have an entry. Built per key on first use, from the
+# rows in memory; rows appended later are added at the next use; the whole index is dropped when the
+# store's row numbers may have changed (सारणीपीढी: a load, a compaction, DROP TABLE).
+# ----------------------------------------------------------------------------
+# h mixed with one value: a magnitude and sign (types 1-3), or the octets buf[at .. at + n)
+fn vh(h, ty, mag, neg, buf[], at, n)
+    var x = h * 1000003
+    if ty < 4 {
+        if mag == 0 {
+            return x + 7
         }
+        return (x + (mag * 2)) + neg
+    }
+    var j = 0
+    while j < n {
+        x = (x + buf[at + j]) * 31
+        j = j + 1
+    }
+    return x + n
+end
+
+# h mixed with cell k of type ty; 0 when it is NULL or cannot be read (sfault)
+fn ckh(h, k, ty)
+    if cnull[k] == 1 {
         return 0
     }
-    var n = ulen[c]
-    if n == 0 {
-        return 1
+    var v = cval[k]
+    var n = clen[k]
+    if ty > 3 {
+        if poolneed(v, n) == 0 {
+            sfault = 1
+            return 0
+        }
     }
-    var at = uat[c]
-    var last = ubuf[(at + n) - 1]
-    while r < total {
-        var k = (r * 8) + c
-        if clen[k] == n {
-            if rowtab[r] == tb {
-                # the same length: the last octet, then the whole value
-                var off = cval[k]
-                if poolneed(off, n) == 0 {
-                    return 1
+    return vh(h, ty, v, n, pool, v, n)
+end
+
+# Hash of key s of table t: of row r (u = 0), or of the row being written over row r (u = 1: the new
+# values for the columns in umask). 0 when a column of the key is NULL.
+fn kh(r, t, s, u)
+    var mask = ckey[(t * 8) + s] & 255
+    var h = (t * 4) + s + 1
+    var c = 0
+    while c < 8 {
+        if ((mask >> c) & 1) == 1 {
+            if (u * ubit(c)) == 1 {
+                if unull[c] == 1 {
+                    return 0
                 }
-                if pool[(off + n) - 1] == last {
-                    if tcmp(pool, off, n, ubuf, at, n) == 0 {
-                        return 1
-                    }
+                h = vh(h, cty(c), umag[c], uneg[c], ubuf, uat[c], ulen[c])
+            } else {
+                h = ckh(h, (r * 8) + c, ctype[(t * 8) + c])
+                if h == 0 {
+                    return 0
                 }
             }
         }
-        r = r + 1
+        c = c + 1
+    }
+    if h == 0 {
+        return 1
+    }
+    return h
+end
+
+fn ixslot(h)
+    return ((h * 0x9E3779B97F4A7C15) >> 40) & (ixcap - 1)
+end
+
+fn ixput(r, h)
+    if h == 0 {
+        return 0
+    }
+    if (ixn * 2) >= ixcap {
+        ixgrow()
+    }
+    var i = ixslot(h)
+    while ixr[i] > 0 {
+        if ixr[i] == (r + 1) {
+            if ixh[i] == h {
+                return 0
+            }
+        }
+        i = (i + 1) & (ixcap - 1)
+    }
+    ixr[i] = r + 1
+    ixh[i] = h
+    ixn = ixn + 1
+    return 0
+end
+
+# twice the slots (at least 1,024), every entry put in again
+fn ixgrow()
+    arr or w
+    arr oh w
+    or[0] = 0
+    oh[0] = 0
+    var n = 0
+    var i = 0
+    while i < ixcap {
+        if ixr[i] > 0 {
+            or[n] = ixr[i]
+            oh[n] = ixh[i]
+            n = n + 1
+        }
+        i = i + 1
+    }
+    var cap = ixcap * 2
+    if cap < 1024 {
+        cap = 1024
+    }
+    ixcap = cap
+    ixr[cap - 1] = 0
+    ixh[cap - 1] = 0
+    i = 0
+    while i < cap {
+        ixr[i] = 0
+        i = i + 1
+    }
+    ixn = 0
+    i = 0
+    while i < n {
+        ixput(or[i] - 1, oh[i])
+        i = i + 1
     }
     return 0
 end
 
-# May the row be written? src = the row it replaces (99999 for an INSERT). For an UPDATE (upd 1) a row
-# marked in mark[] is compared as it will be after the statement: it gets the same new values, so only its
-# other key columns count. Returns 0, or 18 duplicate key, 19 NULL not allowed, 8 a value could not be read.
+# row r of table t into every built key index of t
+fn ixrow(r, t)
+    var s = 0
+    while s < 4 {
+        if ixb[(t * 4) + s] == 1 {
+            ixput(r, kh(r, t, s, 0))
+        }
+        s = s + 1
+    }
+    return 0
+end
+
+# Make the index of key s of table tb complete. Returns 0, or 8 when a value could not be read.
+fn ixready(s)
+    if len(ixb) < 64 {
+        ixb[63] = 0
+    }
+    sfault = 0
+    if ixgen != sgen {
+        ixgen = sgen
+        var i = 0
+        while i < 64 {
+            ixb[i] = 0
+            i = i + 1
+        }
+        ixcap = 0
+        ixn = 0
+        ixrows = 0
+        ixgrow()
+    }
+    if nrows < ixrows {
+        ixrows = nrows
+    }
+    while ixrows < nrows {
+        var t = rowtab[ixrows]
+        if t < 16 {
+            ixrow(ixrows, t)
+        }
+        ixrows = ixrows + 1
+    }
+    var b = (tb * 4) + s
+    if ixb[b] == 0 {
+        ixb[b] = 1
+        var r = 0
+        while r < nrows {
+            if rowtab[r] == tb {
+                ixput(r, kh(r, tb, s, 0))
+            }
+            r = r + 1
+        }
+    }
+    if sfault == 1 {
+        ixb[b] = 0
+        return 8
+    }
+    return 0
+end
+
+# The rows a statement on tb has to look at: cnd[0 .. csn) in row order, or every row (csn = 99999).
+# A WHERE that is a chain of ANDs with `col = literal` for every column of a key needs only the rows the
+# index gives for those values. A key of numbers is indexed on first use; a key with other values only
+# when its index is built already (by INSERT) or every value is in memory: building it would read the
+# whole value store.
+fn cands()
+    csn = 99999
+    if jsh > 0 {
+        return 0
+    }
+    if wpe == 0 {
+        return 0
+    }
+    ixq = ixq + 1
+    var i = 0
+    while i < wpe {
+        if wprog[i] > 99 {
+            if wprog[i] != 101 {
+                return 0
+            }
+        }
+        i = i + 1
+    }
+    var s = 0
+    while s < 4 {
+        var mask = ckey[(tb * 8) + s] & 255
+        var h = (tb * 4) + s + 1
+        # (1 + (all in memory)) * (lookups so far / 4) > (a value of the key lives in the value store): a
+        # process's first three lookups scan (building an index costs about three scans), later ones use the
+        # index, built if need be; a key with text in the value store from the eighth lookup
+        var cheap = (2 - lazyon) * (ixq >> 2)
+        var txt = 0
+        var c = 0
+        while c < 8 {
+            if ((mask >> c) & 1) == 1 {
+                var ty = cty(c)
+                if ty > 3 {
+                    txt = 1
+                }
+                var w = 99
+                i = 0
+                while i < wwn {
+                    if wcol[i] == c {
+                        if wop[i] == 1 {
+                            w = i
+                        }
+                    }
+                    i = i + 1
+                }
+                if ty == 7 {
+                    # stored as written: the index does not hold jsonb's spelling
+                    w = 99
+                }
+                if w == 99 {
+                    mask = 0
+                } else {
+                    h = vh(h, ty, wmag[w], wneg[w], wbuf, wat[w], wlen[w])
+                }
+            }
+            c = c + 1
+        }
+        if mask > 0 {
+            if cheap > txt {
+                if ixready(s) == 0 {
+                    if h == 0 {
+                        h = 1
+                    }
+                    # a key holds one live row per value: no order to keep (ixput keeps each entry once)
+                    var n = 0
+                    i = ixslot(h)
+                    while ixr[i] > 0 {
+                        if ixh[i] == h {
+                            cnd[n] = ixr[i] - 1
+                            n = n + 1
+                        }
+                        i = (i + 1) & (ixcap - 1)
+                    }
+                    csn = n
+                    return 1
+                }
+            }
+        }
+        s = s + 1
+    }
+    return 0
+end
+
+fn rowlim()
+    if csn == 99999 {
+        return nrows
+    }
+    return csn
+end
+
+fn rowat(i)
+    if csn == 99999 {
+        return i
+    }
+    return cnd[i]
+end
+
+# the columns in live of row r equal those of the row being written over src? 1 yes
+fn keysame(r, src, live)
+    var c = 0
+    while c < 8 {
+        if ((live >> c) & 1) == 1 {
+            if kveq(r, src, c) == 0 {
+                return 0
+            }
+        }
+        c = c + 1
+    }
+    return 1
+end
+
+# May the row be written? src = the row it replaces (99999 for an INSERT). upd 0 INSERT, 2 an UPDATE of
+# one row (both through the index), 1 an UPDATE of several rows: a row marked in mark[] is compared as it
+# will be after the statement - it gets the same new values, so only its other key columns count.
+# Returns 0, or 18 duplicate key, 19 NULL not allowed, 8 a value could not be read.
 fn keycheck(src, upd)
     var nc = tcols[tb]
     var total = nrows
@@ -3201,6 +4244,38 @@ fn keycheck(src, upd)
         if (mask & umask) == 0 {
             mask = 0
         }
+        if mask > 0 {
+            if upd != 1 {
+                # through the index
+                if ixready(s) > 0 {
+                    return 8
+                }
+                var h = kh(src, tb, s, 1)
+                if sfault == 1 {
+                    return 8
+                }
+                if h > 0 {
+                    var i = ixslot(h)
+                    while ixr[i] > 0 {
+                        if ixh[i] == h {
+                            var r = ixr[i] - 1
+                            if rowtab[r] == tb {
+                                if r != src {
+                                    if keysame(r, src, mask) == 1 {
+                                        return 18
+                                    }
+                                    if sfault == 1 {
+                                        return 8
+                                    }
+                                }
+                            }
+                        }
+                        i = (i + 1) & (ixcap - 1)
+                    }
+                }
+                mask = 0
+            }
+        }
         var c = 0
         if mask > 0 {
             while c < nc {
@@ -3217,44 +4292,20 @@ fn keycheck(src, upd)
                 c = c + 1
             }
         }
-        if upd == 0 {
-            if mask > 0 {
-                c = 0
-                while ((mask >> c) & 1) == 0 {
-                    c = c + 1
-                }
-                if kmaybe(c) == 0 {
-                    mask = 0
-                }
-            }
-        }
         if mask > 0 {
             var r = 0
             while r < total {
                 if rowtab[r] == tb {
                     if r != src {
                         var live = mask
-                        if upd == 1 {
-                            if mark[r] == 1 {
-                                live = mask & (255 - umask)
-                            }
+                        if mark[r] == 1 {
+                            live = mask & (255 - umask)
                         }
-                        var same = 1
-                        c = 0
-                        while c < nc {
-                            if ((live >> c) & 1) == 1 {
-                                if kveq(r, src, c) == 0 {
-                                    same = 0
-                                    c = nc
-                                }
-                            }
-                            c = c + 1
+                        if keysame(r, src, live) == 1 {
+                            return 18
                         }
                         if sfault == 1 {
                             return 8
-                        }
-                        if same == 1 {
-                            return 18
                         }
                     }
                 }
@@ -3266,6 +4317,50 @@ fn keycheck(src, upd)
     return 0
 end
 
+# One row of an INSERT from the new values. Returns 0, or an error code for fail().
+fn insrow()
+    var nc = tcols[tb]
+    var ke = keycheck(99999, 0)
+    if ke > 0 {
+        return ke
+    }
+    if spaceready(ubuflen) == 1 {
+        changed = 1
+        packed = 1
+    }
+    if (poollen + ubuflen) > 4194304 {
+        return 7
+    }
+    var r = rowalloc(tb)
+    if ierr == 6 {
+        return 8
+    }
+    if ierr > 0 {
+        return 6
+    }
+    changed = 1
+    var c = 0
+    while c < nc {
+        if unull[c] == 0 {
+            if cty(c) < 4 {
+                cellnum(r, c, umag[c], uneg[c])
+            } else if textset(r, c, ubuf, uat[c], ulen[c]) == 0 {
+                var why = ierr
+                rowundo(r)
+                if why == 6 {
+                    return 8
+                }
+                return 7
+            }
+        }
+        c = c + 1
+    }
+    return 0
+end
+
+# INSERT INTO name [(col, ...)] VALUES (v, ...) [, (v, ...) ...] [RETURNING list]. Every row is read and
+# checked first; then the rows are written, and when one of them breaks a key the rows written before it
+# are taken back, so the statement changes all or nothing. Columns not named are NULL.
 fn runinsert(q[], raw[], limited, dept, canwrite)
     tok(q)
     if isword(K'INTO') == 0 {
@@ -3277,80 +4372,123 @@ fn runinsert(q[], raw[], limited, dept, canwrite)
         return t
     }
     tok(q)
+    var nc = tcols[tb]
+    var ni = 0
+    var named = issym(40)
+    if named == 1 {
+        var go = 1
+        while go == 1 {
+            tok(q)
+            if tk != 1 {
+                return fail(1)
+            }
+            var c = col(q, raw)
+            if c == 99 {
+                return fail(cerr)
+            }
+            var j = 0
+            while j < ni {
+                if icol[j] == c {
+                    return fail(1)
+                }
+                j = j + 1
+            }
+            icol[ni] = c
+            ni = ni + 1
+            tok(q)
+            go = issym(44)
+        }
+        if issym(41) == 0 {
+            return fail(1)
+        }
+        tok(q)
+    } else {
+        while ni < nc {
+            icol[ni] = ni
+            ni = ni + 1
+        }
+    }
     if isword(K'VALUES') == 0 {
         return fail(1)
     }
-    tok(q)
-    if issym(40) == 0 {
-        return fail(1)
-    }
-    var nc = tcols[tb]
-    var need = 0
-    var c = 0
-    tok(q)
-    while c < nc {
-        if issym(41) == 1 {
-            return fail(3)
+    var n = 0
+    pool0 = poollen
+    packed = 0
+    var more = 1
+    while more == 1 {
+        tok(q)
+        if issym(40) == 0 {
+            return insundo(n, 1)
         }
-        var e = lit(q, raw, cty(c))
-        if e > 0 {
-            return fail(e)
+        umask = 0
+        ubuflen = 0
+        lvnull = 1
+        lvlen = 0
+        var c2 = 0
+        while c2 < nc {
+            uset(c2)
+            c2 = c2 + 1
         }
-        need = need + uset(c)
-        c = c + 1
-        if c < nc {
-            if issym(44) == 0 {
-                return fail(3)
+        tok(q)
+        var i = 0
+        var go2 = 1
+        while go2 == 1 {
+            if i >= ni {
+                return insundo(n, 3)
             }
-            tok(q)
-        }
-    }
-    if issym(41) == 0 {
-        return fail(3)
-    }
-    tok(q)
-    if atend(q) == 0 {
-        return fail(1)
-    }
-    var ke = keycheck(99999, 0)
-    if ke > 0 {
-        return fail(ke)
-    }
-    if spaceready(need) == 1 {
-        changed = 1
-    }
-    if (poollen + need) > 4194304 {
-        return fail(7)
-    }
-    var r = rowalloc(tb)
-    if ierr == 6 {
-        return fail(8)
-    }
-    if ierr > 0 {
-        return fail(6)
-    }
-    c = 0
-    while c < nc {
-        if unull[c] == 0 {
-            if cty(c) < 4 {
-                cellnum(r, c, umag[c], uneg[c])
-            } else {
-                if textset(r, c, ubuf, uat[c], ulen[c]) == 0 {
-                    var why = ierr
-                    rowundo(r)
-                    if why == 6 {
-                        return fail(8)
-                    }
-                    return fail(7)
-                }
+            c2 = icol[i]
+            var e = lit(q, raw, cty(c2))
+            if e > 0 {
+                return insundo(n, e)
+            }
+            uset(c2)
+            i = i + 1
+            go2 = issym(44)
+            if go2 == 1 {
+                tok(q)
             }
         }
-        c = c + 1
+        if issym(41) == 0 {
+            return insundo(n, 3)
+        }
+        if (named * (ni - i)) > 0 {
+            return insundo(n, 3)
+        }
+        var e2 = insrow()
+        if e2 > 0 {
+            return insundo(n, e2)
+        }
+        n = n + 1
+        tok(q)
+        more = issym(44)
     }
-    changed = 1
+    if retlist(q, raw) == 1 {
+        return insundo(n, 0)
+    }
     rkind = 1
-    rcount = 1
-    return 3
+    rcount = n
+    var k = 0
+    while k < n {
+        srt[k] = (nrows - n) + k
+        k = k + 1
+    }
+    return retout(n)
+end
+
+# An INSERT that failed after writing n of its rows takes them back; then the ErrorResponse for code e
+# (e = 0: already in the reply buffer). Returns 1.
+fn insundo(n, e)
+    while n > 0 {
+        rowundo(nrows - 1)
+        n = n - 1
+    }
+    if packed == 0 {
+        poke(3, pool0)
+    }
+    if e > 0 {
+        return fail(e)
+    }
+    return 1
 end
 
 # Pass over the rows of an UPDATE. step 1: mark the matching rows and return in rcount their number and in
@@ -3358,11 +4496,12 @@ end
 # Returns 0, or an error code for fail().
 fn upass(step)
     var nc = tcols[tb]
-    var total = nrows
-    var r = 0
+    var total = rowlim()
+    var i = 0
     rcount = 0
     listn = 0
-    while r < total {
+    while i < total {
+        var r = rowat(i)
         var m = 0
         if rowtab[r] == tb {
             m = match(r)
@@ -3374,6 +4513,7 @@ fn upass(step)
             mark[r] = m
         }
         if m == 1 {
+            srt[rcount] = r
             rcount = rcount + 1
             var c = 0
             while c < nc {
@@ -3404,7 +4544,7 @@ fn upass(step)
                 c = c + 1
             }
         }
-        r = r + 1
+        i = i + 1
     }
     return 0
 end
@@ -3445,20 +4585,27 @@ fn runupdate(q[], raw[], limited, dept, canwrite)
         go = issym(44)
     }
     if isword(K'WHERE') == 1 {
-        var e = where(q, raw)
+        var e = where(q, raw, 0)
         if e > 0 {
             return fail(e)
         }
     }
-    if atend(q) == 0 {
-        return fail(1)
+    if retlist(q, raw) == 1 {
+        return 1
     }
     rkind = 2
+    cands()
     if upass(1) > 0 {
         return fail(8)
     }
+    if rcount > 1 {
+        if csn != 99999 {
+            csn = 99999
+            upass(1)
+        }
+    }
     if rcount == 0 {
-        return 3
+        return retout(0)
     }
     var need = listn
     # the constraints, for every row as it will be, before anything is changed
@@ -3474,16 +4621,21 @@ fn runupdate(q[], raw[], limited, dept, canwrite)
         }
         s = s + 1
     }
-    var total = nrows
-    var r = 0
-    while r < total {
+    var one = 1
+    if rcount == 1 {
+        one = 2
+    }
+    var i = 0
+    var total = rowlim()
+    while i < total {
+        var r = rowat(i)
         if (mark[r] * keyed) > 0 {
-            var ke = keycheck(r, 1)
+            var ke = keycheck(r, one)
             if ke > 0 {
                 return fail(ke)
             }
         }
-        r = r + 1
+        i = i + 1
     }
     if need > 0 {
         if poollen > 0 {
@@ -3495,6 +4647,7 @@ fn runupdate(q[], raw[], limited, dept, canwrite)
     if (poollen + need) > 4194304 {
         if spaceready(need) == 1 {
             changed = 1
+            csn = 99999
         }
         if (poollen + need) > 4194304 {
             return fail(7)
@@ -3512,7 +4665,21 @@ fn runupdate(q[], raw[], limited, dept, canwrite)
     if rcount > 0 {
         changed = 1
     }
-    return 3
+    # rows whose key changed go into the index again under their new values
+    if keyed > 0 {
+        if ixgen == sgen {
+            i = 0
+            total = rowlim()
+            while i < total {
+                var r = rowat(i)
+                if mark[r] == 1 {
+                    ixrow(r, tb)
+                }
+                i = i + 1
+            }
+        }
+    }
+    return retout(rcount)
 end
 
 fn rundelete(q[], raw[], limited, dept, canwrite)
@@ -3528,39 +4695,43 @@ fn rundelete(q[], raw[], limited, dept, canwrite)
     tok(q)
     wn = 0
     if isword(K'WHERE') == 1 {
-        var e = where(q, raw)
+        var e = where(q, raw, 0)
         if e > 0 {
             return fail(e)
         }
     }
-    if atend(q) == 0 {
-        return fail(1)
+    if retlist(q, raw) == 1 {
+        return 1
     }
     # pass 1 finds out whether every row can be tested before any row is removed
-    var total = nrows
-    var r = 0
-    while r < total {
+    cands()
+    var total = rowlim()
+    var i = 0
+    while i < total {
+        var r = rowat(i)
         if rowtab[r] == tb {
             if match(r) == 2 {
                 return fail(8)
             }
         }
-        r = r + 1
+        i = i + 1
     }
     rkind = 3
     rcount = 0
-    r = 0
-    while r < total {
+    i = 0
+    while i < total {
+        var r = rowat(i)
         if rowtab[r] == tb {
             if match(r) == 1 {
                 rowdelete(r)
+                srt[rcount] = r
                 rcount = rcount + 1
                 changed = 1
             }
         }
-        r = r + 1
+        i = i + 1
     }
-    return 3
+    return retout(rcount)
 end
 
 # One more key (the columns in mask) for table tb. Returns 0, or 1 when the table already has four.
@@ -3779,6 +4950,13 @@ fn run(q[], raw[], n, at, limited, dept, canwrite) pub
     nm[5] = 0
     umask = 0
     ubuflen = 0
+    csn = 99999
+    wpe = 0
+    wwn = 0
+    hpa = 0
+    hpe = 0
+    ret = 0
+    aok = 0
     tok(q)
     if tk != 1 {
         return 0

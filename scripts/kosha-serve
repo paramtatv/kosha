@@ -12,6 +12,8 @@ set -euo pipefail
 #   4. audit anchor    --anchor FILE (outside the data directory): before the server starts the audit log is
 #                      checked against the last head recorded there; after each session the new head is
 #                      appended. A log that was rewritten or rolled back between runs stops the launcher.
+#                      v0.9.9: with a master key the next write number of the write-order table is recorded
+#                      too ("<time> W <n>"); a directory put back whole from an older copy stops the launcher.
 #                      --anchor-cmd CMD also pipes each new head line to CMD (e.g. `ssh loghost 'cat >> kosha.heads'`
 #                      or `logger -t kosha-audit`), so a copy can live on another machine.
 #                      --anchor-check-cmd CMD reads the recorded heads back from that other place (CMD prints
@@ -64,8 +66,9 @@ set -euo pipefail
 #                      --engine-tls is given: then the front end passes the TLS octets through untouched
 #                      (it queues clients and, with --sign-address, tells the server the client address in
 #                      a signed message ahead of the handshake) and the server ends TLS as above.
-#                      --engine-tls cannot be combined with --sessions: taking turns between sessions needs
-#                      a front end that can read the protocol messages.
+#                      With --sessions as well (v0.9.9), each server process ends TLS for its client and tells
+#                      the front end in clear where each request ends; every request then holds the turn
+#                      alone and a transaction holds it to its end (the front end cannot see SELECTs).
 #   7. several sessions --sessions N (with --front): N clients are connected at once, each served by its own
 #                      server process on this data directory; statements and transactions take turns (see
 #                      scripts/kosha-front). Single SELECTs run side by side; transactions overlap, with row
@@ -196,9 +199,6 @@ fi
 [[ "$SESSIONS" =~ ^[0-9]+$ ]] || { echo "kosha-serve: --sessions takes a number" >&2; exit 2; }
 if [[ "$SESSIONS" -gt 0 && -z "$FRONT" ]]; then
     echo "kosha-serve: --sessions needs --front HOST:PORT (the front end starts the server processes)" >&2; exit 2
-fi
-if [[ "$SESSIONS" -gt 0 && "$ENGINE_TLS" -eq 1 ]]; then
-    echo "kosha-serve: --engine-tls cannot be combined with --sessions (the front end must read the messages to pass turns)" >&2; exit 2
 fi
 mkdir -p "$DATA"
 DATA="$(cd "$DATA" && pwd)"
@@ -399,7 +399,7 @@ anchor_check() {
             return 0
         fi
         last="$(printf '%s\n' "$out" | grep -E '^[^ ]+ [0-9]+ [0-9a-f]{64}$' | tail -1 || true)"
-        if [[ -z "$last" ]]; then
+        if [[ -z "$last" ]] && ! printf '%s\n' "$out" | grep -qE '^[^ ]+ W [0-9]+$'; then
             if [[ "$(cli audit-head | grep -E '^[0-9]+ [0-9a-f]{64}$' | tail -1 | cut -d' ' -f1)" =~ ^[1-9] ]]; then
                 echo "kosha-serve: ALERT: the audit log has entries but --anchor-check-cmd returned no recorded head" >&2
                 if [[ "$FORCE" -ne 1 ]]; then echo "kosha-serve: not starting (use --force to start anyway)" >&2; exit 3; fi
@@ -409,9 +409,11 @@ anchor_check() {
     else
         [[ -n "$ANCHOR" && -s "$ANCHOR" ]] || return 0
         where="$ANCHOR"
+        out="$(cat "$ANCHOR")"
         last="$(grep -E '^[^ ]+ [0-9]+ [0-9a-f]{64}$' "$ANCHOR" | tail -1 || true)"
-        [[ -n "$last" ]] || return 0
     fi
+    order_check "$where" "${out:-}"
+    [[ -n "$last" ]] || return 0
     entries="$(echo "$last" | awk '{print $2}')"
     hex="$(echo "$last" | awk '{print $3}')"
     out="$(cli audit-verify "$entries" "$hex" | grep 'लेखपरीक्षा' | tail -1 || true)"
@@ -423,21 +425,50 @@ anchor_check() {
            if [[ "$FORCE" -ne 1 ]]; then echo "kosha-serve: not starting (use --force to start anyway)" >&2; exit 3; fi ;;
     esac
 }
+# v0.9.9: the anchor also holds lines "<time> W <n>": the next write number of the write-order table of an
+# encrypted directory (गुप्तक्रमाः, printed by `kosha audit-head`). It only grows while the server runs, so a
+# directory that was put back whole from an older copy (files and table together, which the server cannot
+# tell from inside) shows a smaller number than the one recorded here, and the launcher does not start.
+# Not detected: a copy put back that is as new as the last recorded number (taken after the last record),
+# and anything done by someone who holds the master key.
+order_check() {
+    local where="$1" text="$2" rec cur
+    rec="$(printf '%s\n' "$text" | grep -E '^[^ ]+ W [0-9]+$' | tail -1 | awk '{print $3}' || true)"
+    [[ -n "$rec" ]] || return 0
+    cur="$(cli audit-head | LC_ALL=C awk -F' [|] ' '/^गुप्तक्रमाः/{print $2}' | tail -1 || true)"
+    [[ "$cur" =~ ^[0-9]+$ ]] || cur=0
+    if [[ "$cur" -lt "$rec" ]]; then
+        echo "kosha-serve: ALERT: the write-order table of the data directory is OLDER than the one anchored in $where (next write $cur, anchored $rec): the directory was put back from an earlier copy" >&2
+        if [[ "$FORCE" -ne 1 ]]; then echo "kosha-serve: not starting (use --force to start anyway)" >&2; exit 3; fi
+    else
+        echo "kosha-serve: write order matches the anchor (next write $cur, anchored $rec)"
+    fi
+}
 LAST_HEAD=""
-anchor_record() {
-    [[ -n "$ANCHOR" || -n "$ANCHOR_CMD" ]] || return 0
-    local head line
-    head="$(cli audit-head | grep -E '^[0-9]+ [0-9a-f]{64}$' | tail -1 || true)"
-    [[ -n "$head" && "${head%% *}" != "0" ]] || return 0
-    [[ "$head" != "$LAST_HEAD" ]] || return 0
-    LAST_HEAD="$head"
-    line="$(date -u +%Y-%m-%dT%H:%M:%SZ) $head"
+LAST_ORDER=""
+anchor_line() {
+    local line="$(date -u +%Y-%m-%dT%H:%M:%SZ) $1"
     if [[ -n "$ANCHOR" ]]; then
         mkdir -p "$(dirname "$ANCHOR")"
         echo "$line" >> "$ANCHOR"
     fi
     if [[ -n "$ANCHOR_CMD" ]]; then
-        echo "$line" | sh -c "$ANCHOR_CMD" || echo "kosha-serve: WARNING: --anchor-cmd failed; this audit head was NOT copied off the host: $line" >&2
+        echo "$line" | sh -c "$ANCHOR_CMD" || echo "kosha-serve: WARNING: --anchor-cmd failed; this line was NOT copied off the host: $line" >&2
+    fi
+}
+anchor_record() {
+    [[ -n "$ANCHOR" || -n "$ANCHOR_CMD" ]] || return 0
+    local out head order
+    out="$(cli audit-head || true)"
+    head="$(printf '%s\n' "$out" | grep -E '^[0-9]+ [0-9a-f]{64}$' | tail -1 || true)"
+    order="$(printf '%s\n' "$out" | LC_ALL=C awk -F' [|] ' '/^गुप्तक्रमाः/{print $2}' | tail -1 || true)"
+    if [[ -n "$head" && "${head%% *}" != "0" && "$head" != "$LAST_HEAD" ]]; then
+        LAST_HEAD="$head"
+        anchor_line "$head"
+    fi
+    if [[ "$order" =~ ^[0-9]+$ && "$order" != "$LAST_ORDER" ]]; then
+        LAST_ORDER="$order"
+        anchor_line "W $order"
     fi
 }
 if [[ -n "$ANCHOR" ]]; then
@@ -448,9 +479,12 @@ fi
 if [[ "$ANCHOR_ONLY" -eq 1 ]]; then
     # one anchoring pass, run by the front end between two turns (--sessions); the last recorded head is
     # remembered in --anchor-state so the same head is not appended twice
-    [[ -n "$ANCHOR_STATE" && -s "$ANCHOR_STATE" ]] && LAST_HEAD="$(cat "$ANCHOR_STATE")"
+    if [[ -n "$ANCHOR_STATE" && -s "$ANCHOR_STATE" ]]; then
+        LAST_HEAD="$(sed -n 1p "$ANCHOR_STATE")"
+        LAST_ORDER="$(sed -n 2p "$ANCHOR_STATE")"
+    fi
     anchor_record
-    [[ -n "$ANCHOR_STATE" && -n "$LAST_HEAD" ]] && printf '%s' "$LAST_HEAD" > "$ANCHOR_STATE"
+    [[ -n "$ANCHOR_STATE" ]] && [[ -n "$LAST_HEAD" || -n "$LAST_ORDER" ]] && printf '%s\n%s\n' "$LAST_HEAD" "$LAST_ORDER" > "$ANCHOR_STATE"
     exit 0
 fi
 anchor_check
@@ -600,6 +634,9 @@ if [[ -n "$FRONT" ]]; then
     if [[ "$SESSIONS" -gt 0 ]]; then
         FRONT_ARGS+=(--sessions "$SESSIONS" --pg-elf "$PG_ELF")
         [[ -n "$STEPS" ]] && FRONT_ARGS+=(--steps "$STEPS")
+        # TLS inside the server: the front end hands each process the input window on its standard input
+        # (with the master key of --key-file put in front, as with_input does)
+        [[ "$ENGINE_TLS" -eq 1 ]] && export KOSHA_TLS_INPUT="$STATE_DIR/input" KOSHA_TLS_INPUT_NAME="$INPUT_NAME"
         # with a master key the per-session event logs (plain text) are kept only on request
         [[ "$RECORD_LOG" == "1" ]] && FRONT_ARGS+=(--record-log)
         if [[ -n "$ANCHOR" || -n "$ANCHOR_CMD" ]]; then

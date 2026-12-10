@@ -5,6 +5,7 @@ if [ -n "$PG_BIN" ]; then
     mkdir -p "$MS_DIR"
     YANTRA_STEPS=20000000 YANTRA_FILES="$MS_DIR" sassembly-run build/kosha_t1.elf >/dev/null 2>&1
     ms_front() {  # ms_front <dir> <port> <sessions>
+        : > "$TEST_DIR/ms_front.err"
         ./scripts/kosha-front --listen "127.0.0.1:$2" --sessions "$3" --data "$1" > /dev/null 2> "$TEST_DIR/ms_front.err" &
         MS_FRONT=$!
         for _ in $(seq 1 100); do grep -q "kosha-front: listening" "$TEST_DIR/ms_front.err" 2>/dev/null && break; sleep 0.05; done
@@ -112,6 +113,7 @@ if [ -n "$PG_BIN" ]; then
     wait "$MS_FRONT" 2>/dev/null || true
     # single server process, no front end: the same ROLLBACK check
     PGPASSWORD=x YANTRA_STEPS=1000000000 YANTRA_FILES="$MS_SEC" sassembly-run build/kosha_t1.elf auth-unlock paramtatv >/dev/null 2>&1 || true
+    : > "$TEST_DIR/ms_one.err"
     YANTRA_STEPS=4000000000 yantra-run --files "$MS_SEC" --record-events "$TEST_DIR/ms_one.log" --listen "127.0.0.1:15792" build/kosha_pg.elf > /dev/null 2> "$TEST_DIR/ms_one.err" &
     MS_ONE=$!
     for _ in $(seq 1 100); do grep -q "socket: listening" "$TEST_DIR/ms_one.err" 2>/dev/null && break; sleep 0.05; done
@@ -119,6 +121,7 @@ if [ -n "$PG_BIN" ]; then
         -c "CREATE ROLE carol READER DEPT 3 PASSWORD 'carolpw';" -c "ROLLBACK;" -c "SELECT current_user;" 2>&1 || true)
     wait "$MS_ONE" || true
     echo "$MS_RB1" | grep -qx "paramtatv"
+    : > "$TEST_DIR/ms_one.err"
     YANTRA_STEPS=4000000000 yantra-run --files "$MS_SEC" --record-events "$TEST_DIR/ms_one.log" --listen "127.0.0.1:15793" build/kosha_pg.elf > /dev/null 2> "$TEST_DIR/ms_one.err" &
     MS_ONE=$!
     for _ in $(seq 1 100); do grep -q "socket: listening" "$TEST_DIR/ms_one.err" 2>/dev/null && break; sleep 0.05; done
@@ -164,6 +167,7 @@ if [ -n "$PG_BIN" ]; then
     MQ_DIR="$TEST_DIR/multi_query"
     mkdir -p "$MQ_DIR"
     YANTRA_STEPS=20000000 YANTRA_FILES="$MQ_DIR" sassembly-run build/kosha_t1.elf >/dev/null 2>&1
+    : > "$TEST_DIR/mq.err"
     YANTRA_STEPS=4000000000 yantra-run --files "$MQ_DIR" --record-events "$TEST_DIR/mq.log" --listen "127.0.0.1:15796" build/kosha_pg.elf > /dev/null 2> "$TEST_DIR/mq.err" &
     MQ_PID=$!
     for _ in $(seq 1 100); do grep -q "socket: listening" "$TEST_DIR/mq.err" 2>/dev/null && break; sleep 0.05; done
@@ -203,6 +207,7 @@ if [ -n "$PG_BIN" ]; then
     YANTRA_STEPS=1000000000 YANTRA_FILES="$V7_SEC" sassembly-run build/kosha_t1.elf auth-init paramtatv secret123 64 >/dev/null 2>&1
     v7_front() {  # v7_front <dir> <port> <sessions> [args]: starts kosha-front, pid in V7_FRONT
         local dir="$1" port="$2" n="$3"; shift 3
+        : > "$TEST_DIR/v97_front_$port.err"
         ./scripts/kosha-front --listen "127.0.0.1:$port" --sessions "$n" --data "$dir" --stats-file "$dir/.stats" "$@" > /dev/null 2> "$TEST_DIR/v97_front_$port.err" &
         V7_FRONT=$!
         for _ in $(seq 1 100); do grep -q "kosha-front: listening" "$TEST_DIR/v97_front_$port.err" 2>/dev/null && break; sleep 0.05; done
@@ -232,6 +237,7 @@ if [ -n "$PG_BIN" ]; then
 
     # (b) one query string = one transaction, as PostgreSQL 17 does it (the expected lines are what
     #     PostgreSQL 17 printed for the same commands, without its ERROR and WARNING lines)
+    : > "$TEST_DIR/v97_tx.err"
     YANTRA_STEPS=4000000000 yantra-run --files "$V7_TX" --record-events "$TEST_DIR/v97_tx.log" --listen "127.0.0.1:16604" build/kosha_pg.elf > /dev/null 2> "$TEST_DIR/v97_tx.err" &
     V7_TXPID=$!
     for _ in $(seq 1 100); do grep -q "socket: listening" "$TEST_DIR/v97_tx.err" 2>/dev/null && break; sleep 0.05; done
@@ -326,6 +332,7 @@ if [ -n "$PG_BIN" ]; then
     python3 tools/sessions/stale_check.py 127.0.0.1 16606 6 2 4 700000 > "$TEST_DIR/v97_stale3.out" 2>&1
     kill "$V7_FRONT" 2>/dev/null || true; wait "$V7_FRONT" 2>/dev/null || true
     # a server process reached directly takes no private message from its client
+    : > "$TEST_DIR/v97_tx.err"
     YANTRA_STEPS=4000000000 yantra-run --files "$V7_TX" --record-events "$TEST_DIR/v97_tx.log" --listen "127.0.0.1:16607" build/kosha_pg.elf > /dev/null 2> "$TEST_DIR/v97_tx.err" &
     V7_TXPID=$!
     for _ in $(seq 1 100); do grep -q "socket: listening" "$TEST_DIR/v97_tx.err" 2>/dev/null && break; sleep 0.05; done

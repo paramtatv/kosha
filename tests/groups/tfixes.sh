@@ -15,6 +15,7 @@ if [ -n "$PG_BIN" ]; then
     # tf_one <dir> <psql args...>: one server process, one psql run; output in $TF_OUT, instructions in $TF_STEPS
     tf_one() {
         local dir="$1"; shift
+        : > "$TEST_DIR/tf.err"
         YANTRA_STEPS=4000000000 yantra-run --files "$dir" --record-events "$TEST_DIR/tf.log" --listen "127.0.0.1:16100" build/kosha_pg.elf > /dev/null 2> "$TEST_DIR/tf.err" &
         local pid=$!
         for _ in $(seq 1 100); do grep -q "socket: listening" "$TEST_DIR/tf.err" 2>/dev/null && break; sleep 0.05; done

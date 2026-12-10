@@ -48,6 +48,8 @@ CAT = {
     "liveoctets": "जीवदत्तगणना", "poolrebuild": "दत्तपुनर्निर्माणम्", "alldirty": "सर्वमलिनता",
     "storecompact": "सारणीसङ्कोचः", "spaceready": "स्थानसज्जा", 
     "poke": "चरस्थापनम्", "sbuf": "खण्डपात्रम्", "ckey": "स्तम्भकुञ्जी",
+    # new in v0.9.9
+    "sgen": "सारणीपीढी",
 }
 
 # names that live in सारणीपरीक्षा (dyn_admin.t1, CLI only) since v0.9.8

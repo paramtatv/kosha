@@ -155,17 +155,35 @@ fn der_time(a[], p, l, tag)
 end
 """)
     E()
+    block("""
+# 1 when a[p .. p+l) is the n-octet object identifier whose octets are w0 (the first seven, lowest octet first)
+# and w1 (the rest). v0.9.9: one loop for every identifier (each compare is an array access in the image).
+fn oid_is(a[], p, l, n, w0, w1)
+    var i = 0
+    var w = w0
+    if l != n {
+        return 0
+    }
+    while i < n {
+        if i == 7 {
+            w = w1
+        }
+        if a[p + i] != (w & 255) {
+            return 0
+        }
+        w = w >> 8
+        i = i + 1
+    }
+    return 1
+end
+""")
+    E()
     for name, oid in OIDS.items():
+        w0 = int.from_bytes(oid[:7], "little")
+        w1 = int.from_bytes(oid[7:], "little")
         E(f"# 1 when a[p .. p+l) is the object identifier {oid.hex()}")
         E(f"fn oid_{name}(a[], p, l)")
-        E(f"    if l != {len(oid)} {{")
-        E("        return 0")
-        E("    }")
-        for i, x in enumerate(oid):
-            E(f"    if a[p + {i}] != {x} {{" if i else f"    if a[p] != {x} {{")
-            E("        return 0")
-            E("    }")
-        E("    return 1")
+        E(f"    return oid_is(a, p, l, {len(oid)}, {w0}, {w1})")
         E("end")
         E()
     block("""

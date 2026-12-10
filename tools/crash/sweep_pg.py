@@ -51,6 +51,7 @@ class Rig:
         self.coarse = a.coarse
         self.torn = a.torn
         self.queries = []
+        self.password = None              # v0.9.9: set when the scenario's directory has a role catalog
 
     def serve(self, d, sql, steps=BIG, verdict=None):
         """One server process on directory d, one psql session with the statements in sql. Returns psql's output."""
@@ -75,7 +76,8 @@ class Rig:
             args = [self.psql, "host=127.0.0.1 port=%d user=x dbname=kosha sslmode=disable connect_timeout=5" % self.port, "-At"]
             for q in sql:
                 args += ["-c", q]
-            p = subprocess.run(args, capture_output=True, timeout=120)
+            penv = dict(os.environ, PGPASSWORD=self.password) if self.password else None
+            p = subprocess.run(args, capture_output=True, timeout=120, env=penv)
             out = p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace")
         try:
             srv.wait(timeout=60)
@@ -139,6 +141,13 @@ SCENARIOS = {
                     "SELECT * FROM led;"]),
     # a dynamic-table store that has grown past its main file (more than 512 rows): one save writes a segment
     # file, the main file and the totals file, here together with a row page of table t and the manifest
+    # v0.9.9: the role catalog, the ring-fence rules and the security log are saved as one commit (and each
+    # login's counter as a commit of one file): a role is there with its password and department, or not
+    "role": ([],
+             ["CREATE ROLE rone WRITER DEPT 1 PASSWORD 'ronepw';"],
+             ["CREATE ROLE rtwo READER DEPT 2 PASSWORD 'rtwopw';"],
+             ["SELECT * FROM pg_roles;"],
+             {"auth": ("x", "xpw"), "journal_of": "कोषअधिकारः"}),
     "grown-table": (["CREATE TABLE big (id INT, amt INT);", "BEGIN;"]
                     + ["INSERT INTO big VALUES (%d, %d);" % (i, 7 * i) for i in range(1, 531)] + ["COMMIT;"],
                     ["BEGIN;", "INSERT INTO big VALUES (531, 3717);", "INSERT INTO big VALUES (532, 3724);",
@@ -151,8 +160,21 @@ SCENARIOS = {
 
 
 def journal_targets(journal):
-    """File names of the images in a plain journal (overflow pages: the page prefix plus one octet)."""
+    """File names of the images in a plain journal (overflow pages: the page prefix plus one octet).
+    v0.9.9: the journal of a commit of one row page or of the manifest is that file's image itself."""
     import struct
+    if journal[-16:-8] == b"KOSHAJ1S":
+        # v0.9.9, encrypted directory: the sealed image of the target, "KOSHAJ1S", the target (page + 1, 101)
+        target = struct.unpack_from("<Q", journal, len(journal) - 8)[0]
+        if target == 101:
+            return ["कोषसूची".encode()]
+        journal = b"EGAP\0\0\0\0" + struct.pack("<Q", target - 1)
+    if journal[:8] == b"EGAP\0\0\0\0":
+        page = struct.unpack_from("<Q", journal, 8)[0]
+        prefix = "कोषपृष्ठम्".encode()
+        return [prefix + ("०१२३४५६७"[page]).encode() if page < 8 else prefix + bytes([page])]
+    if journal[:8] in (b"HSOK\0\0\0\0", b"ISOK\0\0\0\0"):
+        return ["कोषसूची".encode()]
     names, at = [], 32
     for _ in range(struct.unpack_from("<Q", journal, 16)[0]):
         kind, nl, dl = struct.unpack_from("<QQQ", journal, at)
@@ -160,6 +182,42 @@ def journal_targets(journal):
         names.append(name + bytes([kind]) if kind else name)
         at += 24 + nl + dl
     return names
+
+
+# the login counter is rewritten by every password login (by the reading session too), not by the journal
+def journal_written(d, journal):
+    """Plain KOSHAJN2 journal: for each record, whether its file in d already holds the record's image."""
+    import struct
+    if journal[:8] != b"KOSHAJN2":
+        return []
+    out, at = [], 32
+    for _ in range(struct.unpack_from("<Q", journal, 16)[0]):
+        kind, nl, dl = struct.unpack_from("<QQQ", journal, at)
+        name = journal[at + 24:at + 24 + nl]
+        f = os.path.join(os.fsencode(d), name + bytes([kind]) if kind else name)
+        out.append(os.path.exists(f) and open(f, "rb").read() == journal[at + 24 + nl:at + 24 + nl + dl])
+        at += 24 + nl + dl
+    return out
+
+
+NOT_TARGETS = {"कोषदैनिकी", "गुप्तक्रमाः", "कोषअग्रलेखः", "कोषपृष्ठसार", "pg.log", "कोषगुप्तिः", "कोषसत्रगणकः"}
+
+
+def changed_targets(before, after):
+    """v0.9.9: the files of an encrypted journal (it cannot be parsed here): those the next start rewrote,
+    i.e. the files that differ between the directory with the whole journal and the same directory after a
+    start applied it (every write of an encrypted file gives other octets). The journal, the write-order
+    table, the WAL file, the page summary and the marker are not targets."""
+    out = []
+    for n in sorted(set(os.listdir(before)) | set(os.listdir(after))):   # files the start created count too
+        if n in NOT_TARGETS:
+            continue
+        a, b = os.path.join(before, n), os.path.join(after, n)
+        if not os.path.isfile(a) and not os.path.isfile(b):
+            continue
+        if not os.path.isfile(a) or not os.path.isfile(b) or open(a, "rb").read() != open(b, "rb").read():
+            out.append(n.encode())
+    return out
 
 
 def torn_cases(journal, plain):
@@ -200,6 +258,8 @@ def torn_cases(journal, plain):
 def scenario(rig, name, npoints, verbose):
     prep, txn, follow = SCENARIOS[name][:3]
     rig.queries = SCENARIOS[name][3] if len(SCENARIOS[name]) > 3 else []
+    extra = SCENARIOS[name][4] if len(SCENARIOS[name]) > 4 else {}
+    rig.password = extra["auth"][1] if "auth" in extra else None
     work = os.path.join(rig.work, name)
     os.makedirs(work, exist_ok=True)
     base = os.path.join(work, "base")
@@ -207,6 +267,10 @@ def scenario(rig, name, npoints, verbose):
     os.makedirs(base)
     env = dict(os.environ, YANTRA_STEPS="200000000", YANTRA_FILES=base, **ENV_KEY)
     subprocess.run(["yantra-run", "--files", base, rig.cli], env=env, capture_output=True)   # rows 101, 102, 103
+    if "auth" in extra:
+        # the first ADMIN (64 PBKDF2 iterations, so that the many logins of the sweep stay cheap)
+        subprocess.run(["yantra-run", "--files", base, rig.cli, "auth-init", extra["auth"][0], extra["auth"][1], "64"],
+                       env=env, capture_output=True)
     if prep:
         rig.serve(base, prep)
     cache = {}
@@ -227,7 +291,11 @@ def scenario(rig, name, npoints, verbose):
     again = copy(base, os.path.join(work, "again"))
     rig.serve(again, txn, BIG, vf)
     total2 = [int(l.split()[1]) for l in open(vf).read().splitlines() if l.startswith("steps ")][0]
-    if total2 != total or state(again) != cache[total]:
+    if rig.password and abs(total2 - total) < 10000 and state(again) == cache[total]:
+        # a password login varies by a few instructions with the client's random nonce: the file writes are
+        # found a little less exactly, every stop is still a real stop inside the session and is checked
+        pass
+    elif total2 != total or state(again) != cache[total]:
         print("%-20s NOT REPEATABLE: %d and %d instructions" % (name, total, total2))
         return 1
     old_rows = rig.rows(copy(base, os.path.join(work, "old")))
@@ -296,11 +364,43 @@ def scenario(rig, name, npoints, verbose):
     ttext = ""
     if rig.torn:
         jstop = None
+        prev = None
         for steps in bounds:
             d = copy(base, os.path.join(work, "jprobe"))
             rig.serve(d, txn, steps)
             jf = os.path.join(d, JFILE)
+            before, prev = prev, steps
             if os.path.exists(jf) and os.path.getsize(jf) > 8 + (56 if ENV_KEY else 0):   # more than an emptied one
+                if "journal_of" in extra:
+                    # the session writes other commits of these files first (the login saves the role
+                    # catalog with its counters) and after (the security log): the journal wanted is the one
+                    # that completes the commit - with it the new rows, at the stop before it still the old
+                    if not ENV_KEY and extra["journal_of"].encode() not in open(jf, "rb").read():
+                        continue
+                    if rig.rows(copy(d, os.path.join(work, "jprobe2"))) != new_rows:
+                        continue
+                    # (a login's nonce moves the stops by some instructions between runs, so a stop can fall
+                    # after some of the commit's files were written, with its journal still there)
+                    if not ENV_KEY:
+                        # a file the commit changes (its image differs from the copy before) already written:
+                        # the state right after the journal write is the directory of the stop before (the
+                        # file write before the journal's) with this journal in it
+                        jd = open(jf, "rb").read()
+                        if any(w and not o for w, o in zip(journal_written(d, jd), journal_written(base, jd))):
+                            if before is None:
+                                continue
+                            d = copy(base, os.path.join(work, "jprobe3"))
+                            rig.serve(d, txn, before)
+                            open(os.path.join(d, JFILE), "wb").write(jd)
+                            if any(w and not o for w, o in zip(journal_written(d, jd), journal_written(base, jd))):
+                                continue
+                            if rig.rows(copy(d, os.path.join(work, "jprobe2"))) != new_rows:
+                                continue
+                    elif before is not None:
+                        p = copy(base, os.path.join(work, "jprobe2"))
+                        rig.serve(p, txn, before)
+                        if rig.rows(p) != old_rows:
+                            continue
                 jstop = copy(d, os.path.join(work, "jstop"))
                 break
         if jstop is None:
@@ -329,9 +429,14 @@ def scenario(rig, name, npoints, verbose):
                 bad.append((0, 0, "whole journal: not the state after the commit"))
             # a file write that was cut short while the journal was being written out: with the whole journal
             # still there, each of its files in turn is cut in half, emptied, or missing - the start repairs it
+            # (v0.9.9: with a master key too, the files found by changed_targets)
             ntarget = 0
-            if not ENV_KEY:
-                for tname in journal_targets(journal):
+            sealed = journal[-16:-8] == b"KOSHAJ1S"
+            targets = changed_targets(jstop, d) if ENV_KEY and not sealed else journal_targets(journal)
+            if not targets:
+                bad.append((0, 0, "no file of the journal found to cut short"))
+            if True:
+                for tname in targets:
                     for how in ("half", "empty", "missing"):
                         d = copy(jstop, os.path.join(work, "jcase"))
                         tf = os.path.join(os.fsencode(d), tname)
@@ -342,8 +447,9 @@ def scenario(rig, name, npoints, verbose):
                         else:
                             open(tf, "wb").write(old[:len(old) // 2] if how == "half" else b"")
                         ntarget += 1
-                        if rig.rows(d) != new_rows:
-                            bad.append((0, 0, "file of the journal %s (%r): not repaired at the next start" % (how, tname[-12:])))
+                        r = rig.rows(d)
+                        if r != new_rows:
+                            bad.append((0, 0, "file of the journal %s (%r): not repaired at the next start: %s" % (how, tname[-12:], r.replace("\n", " ; ")[:160])))
             ttext = " | journal %d octets, %d damaged-journal cases, %d cut-short file cases" % (len(journal), len(cases), ntarget)
     print("%-20s total %d insns | %s %d | stops checked %d | failures %d%s" %
           (name, total, "distinct states seen" if rig.coarse else "file writes", len(bounds), len(pick), len(bad), ttext))

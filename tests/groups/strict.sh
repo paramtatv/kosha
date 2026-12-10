@@ -6,6 +6,7 @@ if [ -n "$PG_BIN" ]; then
     mkdir -p "$ST_DIR"
     YANTRA_STEPS=20000000 YANTRA_FILES="$ST_DIR" sassembly-run build/kosha_t1.elf >/dev/null 2>&1
     st_one() {  # st_one <statement>: one server process, one statement, output in $ST_OUT
+        : > "$TEST_DIR/st.err"
         YANTRA_STEPS=4000000000 yantra-run --files "$ST_DIR" --record-events "$TEST_DIR/st.log" --listen "127.0.0.1:15880" build/kosha_pg.elf > /dev/null 2> "$TEST_DIR/st.err" &
         local pid=$!
         for _ in $(seq 1 100); do grep -q "socket: listening" "$TEST_DIR/st.err" 2>/dev/null && break; sleep 0.05; done

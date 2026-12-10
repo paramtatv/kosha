@@ -10,6 +10,7 @@ if [ -n "$PG_BIN" ]; then
     # lz_one <dir> <psql args...>: one server process, one psql run; output in $LZ_OUT, instructions in $LZ_STEPS
     lz_one() {
         local dir="$1"; shift
+        : > "$TEST_DIR/lz.err"
         YANTRA_STEPS=4000000000 yantra-run --files "$dir" --record-events "$TEST_DIR/lz.log" --listen "127.0.0.1:16300" build/kosha_pg.elf > /dev/null 2> "$TEST_DIR/lz.err" &
         local pid=$!
         for _ in $(seq 1 200); do grep -q "socket: listening" "$TEST_DIR/lz.err" 2>/dev/null && break; sleep 0.05; done
@@ -101,6 +102,7 @@ PY
     if [ -e "$LZ_T/कोषपृष्ठसार" ]; then false; fi
 
     # --- 42c. kosha-front --sessions on the keyed directory
+    : > "$TEST_DIR/lz_front.err"
     ./scripts/kosha-front --listen 127.0.0.1:16310 --sessions 8 --data "$LZ_K" --stats-file "$TEST_DIR/lz_stats" > /dev/null 2> "$TEST_DIR/lz_front.err" &
     LZ_F=$!
     for _ in $(seq 1 100); do grep -q "kosha-front: listening" "$TEST_DIR/lz_front.err" 2>/dev/null && break; sleep 0.05; done

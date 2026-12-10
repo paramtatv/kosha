@@ -4,7 +4,9 @@
 Session B stays connected. Session A's server process is ended inside its COMMIT by an instruction budget
 (the COMMIT changes two row pages, the manifest, the text, vector and graph stores and a dynamic table).
 B then reads every store. It must see all of the commit or none of it, a new server on the directory must
-see the same, and the journal file must have been emptied again.
+see the same, and the journal file must have been emptied again - or, since v0.9.9, still be whole when B
+saw the commit: B's reads share the turn, and a shared turn reads through a journal without applying it
+(the next turn held alone finishes it; tools/crash/sweep_shared.py checks that).
 
 The budget at which the commit first becomes visible is found by bisection; then budgets around it are
 tried one by one (instruction counts under the front end vary a little from run to run, so the points are
@@ -178,7 +180,9 @@ def main():
         first, a_ok, left, seen, after_b, fresh = run(base, hi + delta)
         which = "after" if seen == after else "before" if seen == before else "OTHER"
         which2 = "after" if fresh == after else "before" if fresh == before else "OTHER"
-        ok = which != "OTHER" and which == which2 and after_b <= 64 and (not a_ok or which == "after")
+        left_size = int(left.split()[0])
+        ok = (which != "OTHER" and which == which2 and (not a_ok or which == "after")
+              and (after_b <= 64 or (which == "after" and after_b == left_size)))
         fails += 0 if ok else 1
         print("budget %+7d: A %s | journal left by A %s | B sees %s | journal then %d | new server sees %s | %s"
               % (delta, "committed" if a_ok else "ended", left, which, after_b, which2, "ok" if ok else "FAIL"))

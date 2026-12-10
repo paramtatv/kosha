@@ -14,6 +14,13 @@ SCRIPT is a text file, one step per line (blank lines and lines starting with # 
   XS <json>          X followed by S
   XD, XDS <json>     as X and XS, with a Describe (portal) between Bind and Execute, as psql \\bind sends it
   XT, XTS <json>     as X and XS, with a Describe (statement) between Parse and Bind, as drivers send it
+                     In all of these the first element may also be a list ["sql", oid1, oid2, ...]: the
+                     parameter type OIDs sent in Parse (default: none, i.e. all unspecified)
+  PARSE <json>       Parse only: ["name", "sql", oid1, ...]
+  BIND <json>        Bind only: ["portal", "statement", p1, p2, ...] (parameters as for X)
+  DESC S|P <name>    Describe of a statement or portal (name may be empty)
+  EXEC <name>        Execute of a portal (name may be empty)
+  SHOWALL            as SHOWDESC, and also print NoData as  nodata  and ParameterDescription as  params n
 The answers are printed one per line:  row a|b   tag INSERT 0 1   err 23505 text   ready I   empty
 `closed` = the server closed the connection (the answers of the start-up are printed only then).
 ParseComplete, BindComplete, NoData, ParameterStatus and the like are not printed.
@@ -41,6 +48,7 @@ class Conn:
         self.buf = b""
         self.closed = False
         self.show_desc = False
+        self.show_all = False
         self.first = self.read_ready()
 
     def recv_msg(self):
@@ -83,6 +91,10 @@ class Conn:
                     names.append(body[at:end].decode())
                     at = end + 19
                 out.append("desc " + "|".join(names))
+            elif kind == b"n" and self.show_all:
+                out.append("nodata")
+            elif kind == b"t" and self.show_all:
+                out.append("params %d" % struct.unpack("!H", body[:2])[0])
             elif kind == b"C":
                 out.append("tag " + body[:-1].decode())
             elif kind == b"I":
@@ -98,8 +110,7 @@ class Conn:
                 return out
 
 
-def extended(conn, spec, describe=False, describe_stmt=False):
-    sql, params = spec[0], spec[1:]
+def bind_values(params):
     fmts, vals = [], b""
     for p in params:
         if p is None:
@@ -113,14 +124,31 @@ def extended(conn, spec, describe=False, describe_stmt=False):
             raw = p.encode("utf-8", "surrogateescape")
             fmts.append(0)
             vals += struct.pack("!i", len(raw)) + raw
-    out = msg(b"P", cstr("") + cstr(sql) + struct.pack("!H", 0))
-    if describe_stmt:
-        out += msg(b"D", b"S" + cstr(""))
-    bind = cstr("") + cstr("") + struct.pack("!H", len(fmts))
+    return fmts, vals
+
+
+def parse_msg(name, sql, oids):
+    return msg(b"P", cstr(name) + cstr(sql) + struct.pack("!H", len(oids)) + b"".join(struct.pack("!I", o) for o in oids))
+
+
+def bind_msg(portal, stmt, params):
+    fmts, vals = bind_values(params)
+    bind = cstr(portal) + cstr(stmt) + struct.pack("!H", len(fmts))
     for f in fmts:
         bind += struct.pack("!H", f)
     bind += struct.pack("!H", len(params)) + vals + struct.pack("!H", 0)
-    out += msg(b"B", bind)
+    return msg(b"B", bind)
+
+
+def extended(conn, spec, describe=False, describe_stmt=False):
+    sql, params = spec[0], spec[1:]
+    oids = []
+    if isinstance(sql, list):
+        sql, oids = sql[0], sql[1:]
+    out = parse_msg("", sql, oids)
+    if describe_stmt:
+        out += msg(b"D", b"S" + cstr(""))
+    out += bind_msg("", "", params)
     if describe:
         out += msg(b"D", b"P" + cstr(""))
     out += msg(b"E", cstr("") + struct.pack("!I", 0))
@@ -149,6 +177,19 @@ def main():
                 print("\n".join(conn.read_ready()))
         elif op == "SHOWDESC":
             conn.show_desc = True
+        elif op == "SHOWALL":
+            conn.show_desc = conn.show_all = True
+        elif op == "PARSE":
+            spec = json.loads(rest)
+            conn.s.sendall(parse_msg(spec[0], spec[1], spec[2:]))
+        elif op == "BIND":
+            spec = json.loads(rest)
+            conn.s.sendall(bind_msg(spec[0], spec[1], spec[2:]))
+        elif op == "DESC":
+            kind, _, name = rest.partition(" ")
+            conn.s.sendall(msg(b"D", kind.encode() + cstr(name)))
+        elif op == "EXEC":
+            conn.s.sendall(msg(b"E", cstr(rest) + struct.pack("!I", 0)))
         elif op == "W":
             time.sleep(float(rest))
         elif op == "S":

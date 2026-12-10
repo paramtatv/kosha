@@ -6,6 +6,7 @@ if [ -n "$PG_BIN" ]; then
     YANTRA_STEPS=20000000 YANTRA_FILES="$S2_D" sassembly-run build/kosha_t1.elf >/dev/null 2>&1
     s2_front() {  # s2_front <dir> <port> [args]: starts a front end with 8 sessions, pid in S2_FRONT
         local dir="$1" port="$2"; shift 2
+        : > "$TEST_DIR/s2_front_$port.err"
         ./scripts/kosha-front --listen "127.0.0.1:$port" --sessions 8 --data "$dir" --stats-file "$dir/.stats" "$@" > /dev/null 2> "$TEST_DIR/s2_front_$port.err" &
         S2_FRONT=$!
         for _ in $(seq 1 100); do grep -q "kosha-front: listening" "$TEST_DIR/s2_front_$port.err" 2>/dev/null && break; sleep 0.05; done

@@ -1,0 +1,4 @@
+# GitHub language statistics: Sassembly is RV64I assembly with Sanskrit keywords.
+*.t1  linguist-language=Assembly
+*.sas linguist-language=Assembly
+build/** linguist-generated

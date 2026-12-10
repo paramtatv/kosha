@@ -65,6 +65,7 @@ if [ -n "$PG_BIN" ]; then
     YANTRA_STEPS=20000000 YANTRA_FILES="$HD_OVR" sassembly-run build/kosha_t1.elf >/dev/null 2>&1
     for i in $(seq 1 4300); do echo "INSERT INTO t VALUES ($((10000 + i)), $i, 6);"; done > "$TEST_DIR/hd_ovr.sql"
     echo "SELECT COUNT(*), SUM(val1) FROM t WHERE id BETWEEN 10001 AND 14300;" >> "$TEST_DIR/hd_ovr.sql"
+    : > "$TEST_DIR/hd_ovr.err"
     YANTRA_STEPS=20000000000 yantra-run --files "$HD_OVR" --record-events "$TEST_DIR/hd_ovr.log" --listen "127.0.0.1:15847" build/kosha_pg.elf > /dev/null 2> "$TEST_DIR/hd_ovr.err" &
     HD_PID=$!
     for _ in $(seq 1 100); do grep -q "socket: listening" "$TEST_DIR/hd_ovr.err" 2>/dev/null && break; sleep 0.05; done

@@ -1210,6 +1210,9 @@
 सार्वजनिक चरः अलससक्रियः ॱॱ न६४ भवति ० ।
 सार्वजनिक चरः अलसदै ॱॱ न६४ भवति ० ।
 सार्वजनिक चरः केवलमुख्यम् ॱॱ न६४ भवति ० ।
+॰ v0.9.9: goes up whenever row numbers may have changed (the store is loaded again, compacted or a table is
+॰ dropped); the key index of गतिकपृच्छा is rebuilt then
+सार्वजनिक चरः सारणीपीढी ॱॱ न६४ भवति ० ।
 
 ॰ The two 65,536-entry tables for द्रुतचक्रम् (about as costly to build as checking 150 KB octet by octet)
 वृत्तिः द्रुतचक्रनिर्माणम् ददाति न६४ आदि
@@ -1480,6 +1483,7 @@
 ॰ Forget which value chunks are in memory (called when the store is initialised)
 वृत्तिः अलसपुनःस्थापनम् ददाति न६४ आदि
     चरः अव ॱॱ न६४ भवति ० ।
+    सारणीपीढी भवति सारणीपीढी योगः १ ।
     अलससक्रियः भवति ० ।
     अलसदै भवति ० ।
     केवलमुख्यम् भवति ० ।
@@ -1579,6 +1583,7 @@
 ॰ Every value chunk (before the pool is compacted or a table is dropped)
 सार्वजनिक वृत्तिः सर्वदत्तसज्जा ददाति न६४ आदि
     चरः अव ॱॱ न६४ भवति ० ।
+    सारणीपीढी भवति सारणीपीढी योगः १ ।
     यदि अलससक्रियः समम् ० आदि
         प्रत्यागमनम् १ ।
     इति

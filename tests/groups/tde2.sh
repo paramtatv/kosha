@@ -234,6 +234,7 @@ if [ -n "$PG_BIN" ]; then
     t2_wait() { for _ in $(seq 1 600); do grep -q "socket: listening" "$1" 2>/dev/null && break; kill -0 "$2" 2>/dev/null || break; sleep 0.05; done; sleep 0.12; }
     # 7. the server on a rolled-back directory and on a newer format: FATAL, with the reason
     t2_direct() {  # t2_direct <dir> <port> <statement>: server started directly, key in the directory
+        : > "$T2/pg.err"
         YANTRA_STEPS=4000000000 yantra-run --files "$1" --record-events "$T2/pg.log" --listen "127.0.0.1:$2" build/kosha_pg.elf > "$T2/pg.out" 2> "$T2/pg.err" &
         local pid=$!
         t2_wait "$T2/pg.err" "$pid"

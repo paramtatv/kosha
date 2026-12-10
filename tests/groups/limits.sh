@@ -177,6 +177,7 @@ if [ -n "$PG_BIN" ]; then
         local dir="$1" port="$2"; shift 2
         local args=() s
         for s in "$@"; do args+=(-c "$s"); done
+        : > "$TEST_DIR/lim.err"
         YANTRA_STEPS=4000000000 yantra-run --files "$dir" --record-events "$TEST_DIR/lim.log" --listen "127.0.0.1:$port" build/kosha_pg.elf > "$TEST_DIR/lim.pgout" 2> "$TEST_DIR/lim.err" &
         local pid=$!
         for _ in $(seq 1 100); do

@@ -13,6 +13,9 @@ garr chload b
 global lazyon = 0
 global lazylen = 0
 global mainonly = 0
+# v0.9.9: goes up whenever row numbers may have changed (the store is loaded again, compacted or a table is
+# dropped); the key index of गतिकपृच्छा is rebuilt then
+global sgen = 0
 
 # The two 65,536-entry tables for द्रुतचक्रम् (about as costly to build as checking 150 KB octet by octet)
 fn crcbuild()
@@ -277,6 +280,7 @@ end
 
 # Forget which value chunks are in memory (called when the store is initialised)
 fn lazyreset()
+    sgen = sgen + 1
     lazyon = 0
     lazylen = 0
     mainonly = 0
@@ -371,6 +375,7 @@ end
 
 # Every value chunk (before the pool is compacted or a table is dropped)
 fn poolneedall() pub
+    sgen = sgen + 1
     if lazyon == 0 {
         return 1
     }

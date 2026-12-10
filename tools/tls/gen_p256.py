@@ -23,9 +23,9 @@ R = 1 << 260
 # slots of ten limbs in ec[]
 ES = dict(RX=0, RY=10, RZ=20, QX=30, QY=40, QZ=50, X3=60, Y3=70, Z3=80, t0=90, t1=100, t2=110, t3=120, t4=130,
           B=140, ONE=150, PL1=160, ZERO=170, R2N=180, PU=190, PW=200, V=210, S=220, K=230, D=240, ZZ=250, W2=260,
-          PM=270, NM=280, W=290, WD=300, TB=320, R2P=800, VA=810, VQ=840, RR=870, QT=880)
-EC_WORDS = 880 + 480
-N0P = (-pow(P, -1, 1 << 26)) % (1 << 26)
+          PM=270, NM=280, W=290, WD=300, TB=320, R2P=800, VA=810, VQ=840, RR=870, QT=880, GT=1360,
+          J0=1760, J1=1770, J2=1780, J3=1790, J4=1800, J5=1810, J6=1820, TD=1830, RM=1880, PWT=1890)
+EC_WORDS = 1970
 N0N = (-pow(N, -1, 1 << 26)) % (1 << 26)
 
 ALG4 = """t0 = X1 * X2
@@ -134,9 +134,107 @@ def emit(E, block):
     TN = [f"t{i}" for i in range(10)]
     W, WD = ES["W"], ES["WD"]
 
+    PL = limbs(P)
     E("# ---- P-256: field and scalar arithmetic (ten 26-bit limbs in ec[], Montgomery form, R = 2^260) ----")
+    E("# v0.9.9: the field routines for p keep the limbs in locals and the modulus as constants; an element is")
+    E("# read once and written once (an array access costs about 25 instructions, a product 4).")
+    E()
+    def fin(name, ML, what):
+        E(f"# t0..t9 (limbs below 2^26, t9 below 2^25: a number below twice {what}) minus {what} when that is not negative,")
+        E("# into ec[g ..]. Arithmetic select, no branch.")
+        E(f"fn {name}(g, " + ", ".join(TN) + ")")
+        E("    var v = 0")
+        E("    var bw = 0")
+        for i in range(10):
+            E(f"    var d{i} = 0")
+        for i in range(10):
+            E(f"    v = ({TN[i]} + {(1 << 26) - ML[i]}) - bw")
+            E(f"    d{i} = v & {M26}")
+            E("    bw = 1 - (v >> 26)")
+        E("    bw = 1 - bw")
+        E("    # the stores sit in a loop that runs once: the machine stores into a module array inside a loop body")
+        E("    # for about 25 instructions, outside one for about 115 (measured, Sassembly v1.2.1)")
+        E("    var q = 0")
+        E("    while q < 1 {")
+        for i in range(10):
+            E(f"        ec[g + {i}] = {TN[i]} + (bw * (d{i} - {TN[i]}))" if i else f"        ec[g] = {TN[0]} + (bw * (d0 - {TN[0]}))")
+        E("        q = 1")
+        E("    }")
+        E("    return 0")
+        E("end")
+        E()
+    fin("pfin", PL, "p")
+    # 2p with every limb but the top one raised by 2^26 - 1 (the lowest by 2^26) and the top one lowered by 1:
+    # c - b needs no borrow for any b below p.
+    L2 = limbs(2 * P)
+    C2 = [L2[0] + (1 << 26)] + [L2[i] + (1 << 26) - 1 for i in range(1, 9)] + [L2[9] - 1]
+    assert sum(c << (26 * i) for i, c in enumerate(C2)) == 2 * P and C2[9] >= 1 << 22
+    E("# ec[g ..] = k ec[a ..] + ec[b ..] (s = 0) or ec[a ..] + 2p - ec[b ..] (k = 1, s = 1) modulo p, k = 1 .. 7.")
+    E("# The sum (below 2^259) minus q p, q = its bits from 2^256 up (below 2p then), with borrows of up to 8 per")
+    E("# limb; then pfin. 2p is held as limbs that are each at least the limb of b they lose it.")
+    E("fn pq(g, a, b, k, s)")
+    E("    var v = 0")
+    E("    var q = 0")
+    E("    var bw = 0")
+    E("    var x = 0")
+    for i in range(10):
+        E(f"    var {TN[i]} = 0")
+    for i in range(10):
+        E(f"    x = ec[b + {i}]" if i else "    x = ec[b]")
+        at = f"ec[a + {i}]" if i else "ec[a]"
+        E(f"    v = (v >> 26) + (k * {at}) + x + (s * ({C2[i]} - (x + x)))" if i else
+          f"    v = (k * {at}) + x + (s * ({C2[i]} - (x + x)))")
+        E(f"    {TN[i]} = v & {M26}" if i < 9 else f"    {TN[i]} = v")
+    E(f"    q = {TN[9]} >> 22")
+    for i in range(9):
+        E(f"    v = ({TN[i]} + {8 << 26}) - ((q * {PL[i]}) + bw)")
+        E(f"    {TN[i]} = v & {M26}")
+        E("    bw = 8 - (v >> 26)")
+    E(f"    {TN[9]} = {TN[9]} - ((q * {PL[9]}) + bw)")
+    E("    return pfin(g, " + ", ".join(TN) + ")")
+    E("end")
+    E()
+    # p + 1 = 2^256 - 2^224 + 2^192 + 2^96 and -1/p = 1 modulo 2^26: one row of the reduction adds m 2^96,
+    # m 2^192 and m (2^32 - 1) 2^224 (all positive) and drops the lowest limb, whose low 26 bits are m.
+    assert (-pow(P, -1, 1 << 26)) % (1 << 26) == 1 and P + 1 == (1 << 256) - (1 << 224) + (1 << 192) + (1 << 96)
+    E("# Montgomery product modulo p: ec[g ..] = ec[a ..] * ec[b ..] / 2^260. Row i adds a * b[i], then m = its lowest")
+    E("# limb (-1/p = 1 modulo 2^26) times p + 1 = 2^256 - 2^224 + 2^192 + 2^96 (as m 2^96 + m 2^192 + m (2^32 - 1) 2^224,")
+    E("# all positive), minus m in the lowest limb, which leaves that limb a multiple of 2^26: it is dropped.")
+    E("fn pm(g, a, b)")
+    E("    var v = 0")
+    E("    var m = 0")
+    E("    var bi = 0")
+    E("    var i = 0")
+    for i in range(10):
+        E(f"    var {AN[i]} = ec[a + {i}]" if i else f"    var {AN[i]} = ec[a]")
+    for i in range(10):
+        E(f"    var {TN[i]} = 0")
+    E("    while i < 10 {")
+    E("        bi = ec[b + i]")
+    for i in range(10):
+        E(f"        {TN[i]} = {TN[i]} + ({AN[i]} * bi)")
+    E(f"        m = {TN[0]} & {M26}")
+    E("        v = (m << 32) - m")
+    E(f"        {TN[0]} = {TN[1]} + ({TN[0]} >> 26)")
+    E(f"        {TN[1]} = {TN[2]}")
+    E(f"        {TN[2]} = {TN[3]} + (m << 18)")
+    E(f"        {TN[3]} = {TN[4]}")
+    E(f"        {TN[4]} = {TN[5]}")
+    E(f"        {TN[5]} = {TN[6]}")
+    E(f"        {TN[6]} = {TN[7]} + (m << 10)")
+    E(f"        {TN[7]} = {TN[8]} + ((v & 1023) << 16)")
+    E(f"        {TN[8]} = {TN[9]} + (v >> 10)")
+    E(f"        {TN[9]} = 0")
+    E("        i = i + 1")
+    E("    }")
+    for i in range(9):
+        E(f"    {TN[i + 1]} = {TN[i + 1]} + ({TN[i]} >> 26)")
+        E(f"    {TN[i]} = {TN[i]} & {M26}")
+    E("    return pfin(g, " + ", ".join(TN) + ")")
+    E("end")
+    E()
     block(f"""
-# Last step of every operation: the ten limbs at ec[{W} ..] (each below 2^26, the number below twice the
+# Last step of an operation modulo n: the ten limbs at ec[{W} ..] (each below 2^26, the number below twice the
 # modulus at ec[md ..]) minus the modulus when that is not negative, into ec[g ..]. Arithmetic select.
 fn ec_fin(g, md)
     var v = 0
@@ -170,75 +268,42 @@ fn ec_add(g, a, b, md)
     }}
     return ec_fin(g, md)
 end
-
-# ec[g ..] = ec[a ..] - ec[b ..] modulo the modulus at ec[md ..], as a + (modulus - b).
-fn ec_sub(g, a, b, md)
-    var v = 0
-    var bw = 0
-    var c = 0
-    var i = 0
-    while i < 10 {{
-        v = ((ec[md + i] + {1 << 26}) - ec[b + i]) - bw
-        bw = 1 - (v >> 26)
-        c = c + ec[a + i] + (v & {M26})
-        ec[{W} + i] = c & {M26}
-        c = c >> 26
-        i = i + 1
-    }}
-    return ec_fin(g, md)
-end
 """)
     E()
-    E("# Montgomery product: ec[g ..] = ec[a ..] * ec[b ..] / 2^260 modulo the modulus at ec[md ..]; n0 = -1/modulus")
-    E("# mod 2^26. Inputs and result fully reduced. Row i adds a * b[i] and the multiple of the modulus that clears")
-    E("# the lowest limb, then drops that limb; a limb takes part in at most ten rows, so it stays below 2^58.")
-    E("fn ec_mm(g, a, b, md, n0)")
+    E("# Montgomery product modulo n: ec[g ..] = ec[a ..] * ec[b ..] / 2^260; n0 = -1/n mod 2^26. Inputs and result")
+    E("# fully reduced. Row i adds a * b[i] and the multiple of n that clears the lowest limb, then drops that limb.")
+    E("fn nm(g, a, b)")
     E("    var v = 0")
     E("    var m = 0")
     E("    var bi = 0")
     E("    var i = 0")
+    NL = limbs(N)
     for i in range(10):
         E(f"    var {AN[i]} = ec[a + {i}]" if i else f"    var {AN[i]} = ec[a]")
-    for i in range(10):
-        E(f"    var {MN[i]} = ec[md + {i}]" if i else f"    var {MN[i]} = ec[md]")
     for i in range(10):
         E(f"    var {TN[i]} = 0")
     E("    while i < 10 {")
     E("        bi = ec[b + i]")
     for i in range(10):
         E(f"        {TN[i]} = {TN[i]} + ({AN[i]} * bi)")
-    E(f"        m = (({TN[0]} & {M26}) * n0) & {M26}")
-    E(f"        v = ({TN[0]} + (m * {MN[0]})) >> 26")
+    E(f"        m = (({TN[0]} & {M26}) * {N0N}) & {M26}")
+    E(f"        v = ({TN[0]} + (m * {NL[0]})) >> 26")
     for i in range(1, 10):
-        E(f"        {TN[i - 1]} = {TN[i]} + (m * {MN[i]})" + (" + v" if i == 1 else ""))
+        E(f"        {TN[i - 1]} = {TN[i]} + (m * {NL[i]})" + (" + v" if i == 1 else ""))
     E(f"        {TN[9]} = 0")
     E("        i = i + 1")
     E("    }")
+    E("    while i < 11 {")
     for i in range(9):
-        E(f"    v = {TN[i]} >> 26")
-        E(f"    ec[{W + i}] = {TN[i]} & {M26}")
-        E(f"    {TN[i + 1]} = {TN[i + 1]} + v")
-    E(f"    ec[{W + 9}] = {TN[9]}")
-    E("    return ec_fin(g, md)")
+        E(f"        {TN[i + 1]} = {TN[i + 1]} + ({TN[i]} >> 26)")
+        E(f"        ec[{W + i}] = {TN[i]} & {M26}")
+    E(f"        ec[{W + 9}] = {TN[9]}")
+    E("        i = 11")
+    E("    }")
+    E(f"    return ec_fin(g, {ES['NM']})")
     E("end")
     E()
     block(f"""
-fn pm(g, a, b)
-    return ec_mm(g, a, b, {ES['PM']}, {N0P})
-end
-
-fn pa(g, a, b)
-    return ec_add(g, a, b, {ES['PM']})
-end
-
-fn ps(g, a, b)
-    return ec_sub(g, a, b, {ES['PM']})
-end
-
-fn nm(g, a, b)
-    return ec_mm(g, a, b, {ES['NM']}, {N0N})
-end
-
 fn na(g, a, b)
     return ec_add(g, a, b, {ES['NM']})
 end
@@ -293,7 +358,8 @@ end
     E("end")
     E()
     E("# Constants and the comb table: entry j is (bit0(j) + bit1(j) 2^64 + bit2(j) 2^128 + bit3(j) 2^192) G,")
-    E("# entry 0 the point at infinity (0 : 1 : 0). An entry is X, Y, Z (30 limbs) at ec[TB + 30 j ..].")
+    E("# entry 0 the point at infinity (0 : 1 : 0). An entry is X, Y, Z (30 limbs) at ec[TB + 30 j ..]. v0.9.9: only")
+    E("# entries 1, 2, 4 and 8 are constants here; ec_mulg adds up the others the first time it runs.")
     E("fn ec_setup()")
     E("    var j = 1")
     E("    if ecrdy == 1 {")
@@ -303,13 +369,13 @@ end
                     ("R2P", R * R % P)):
         E(f"    ec_unp({ES[slot]}, {pack(v)})")
     TB = ES["TB"]
-    for j in range(1, 16):
+    for j in (1, 2, 4, 8):
         for c in range(2):
             E(f"    ec_unp({TB + j * 30 + c * 10}, {pack(TABLE[j][c] * R % P)})")
     E(f"    ec_cp({TB + 10}, {ES['ONE']})")
     E("    while j < 16 {")
     E(f"        ec_cp({TB + 20} + (j * 30), {ES['ONE']})")
-    E("        j = j + 1")
+    E("        j = j + j")
     E("    }")
     E(f"    ec_wr({ES['NM']}, nbb, 0)")
     E("    ecrdy = 1")
@@ -344,7 +410,8 @@ end
     E("fn ec_padd(pp, qq)")
     E("    var i = 0")
     for d, op, x, y in STEPS:
-        E(f"    {'pm' if op == '*' else 'pa' if op == '+' else 'ps'}({opn[d]}, {opn[x]}, {opn[y]})")
+        E(f"    pm({opn[d]}, {opn[x]}, {opn[y]})" if op == "*" else
+          f"    pq({opn[d]}, {opn[x]}, {opn[y]}, 1, {0 if op == '+' else 1})")
     E("    while i < 30 {")
     E(f"        ec[pp + i] = ec[{ES['X3']} + i]")
     E("        i = i + 1")
@@ -355,23 +422,18 @@ end
     block(f"""
 # Table entry j (0..15) into the point at slot {ES['QX']}: every entry is read and multiplied by 0 or 1.
 fn ec_sel(j)
-    var e = 0
     var i = 0
-    var mk = 0
-    var base = 0
+    var e = 0
+    var acc = 0
     while i < 30 {{
-        ec[{ES['QX']} + i] = 0
-        i = i + 1
-    }}
-    while e < 16 {{
-        mk = 1 - (((j ^ e) + 15) >> 4)
-        base = e * 30
-        i = 0
-        while i < 30 {{
-            ec[{ES['QX']} + i] = ec[{ES['QX']} + i] + (mk * ec[{ES['TB']} + base + i])
-            i = i + 1
+        acc = 0
+        e = 0
+        while e < 16 {{
+            acc = acc + ((1 - (((j ^ e) + 15) >> 4)) * ec[{ES['TB']} + (e * 30) + i])
+            e = e + 1
         }}
-        e = e + 1
+        ec[{ES['QX']} + i] = acc
+        i = i + 1
     }}
     return 0
 end
@@ -382,7 +444,20 @@ fn ec_mulg()
     var c = 64
     var by = 0
     var sf = 0
-    var j = 0
+    var j = 3
+    var k = 0
+    # entry j = entry (j without its lowest bit) + entry (its lowest bit); public data, once per process
+    while cbrdy == 0 {{
+        k = j & (j - 1)
+        if k != 0 {{
+            ec_pcp({ES['TB']} + (j * 30), {ES['TB']} + (k * 30))
+            ec_padd({ES['TB']} + (j * 30), {ES['TB']} + ((j - k) * 30))
+        }}
+        j = j + 1
+        if j == 16 {{
+            cbrdy = 1
+        }}
+    }}
     while i < 30 {{
         ec[i] = 0
         i = i + 1
@@ -406,8 +481,11 @@ end
     E()
     E("# ec[g ..] = ec[a ..]^(m - 2) modulo m, the inverse: wh 0 = modulo p, 1 = modulo n. The exponent is public.")
     E("fn ec_pow(g, a, wh)")
-    E("    var i = 255")
-    E("    var bt = 0")
+    E("    var i = 256")
+    E("    var j = 0")
+    E("    var k = 0")
+    E("    var v = 0")
+    E("    var sd = 0")
     E("    if wh == 0 {")
     E(f"        ec_wr({ES['PM']}, exb, 0)")
     E("    } else {")
@@ -416,25 +494,59 @@ end
     E("    # both moduli end in an octet above 1, so the exponent m - 2 differs from m in the last octet only")
     E("    exb[31] = exb[31] - 2")
     block(f"""
-    ec_cp({ES['PW']}, a)
-    ec_cp({ES['PU']}, a)
+    # v0.9.9: sliding window of 4 bits over the (public) exponent: a, a^3, .., a^15 at ec[{ES['PWT']} ..]; the order
+    # of products depends on the exponent only
+    ec_cp({ES['PWT']}, a)
+    ec_mul2({ES['PU']}, a, a, wh)
+    while j < 7 {{
+        ec_mul2({ES['PWT'] + 10} + (j * 10), {ES['PWT']} + (j * 10), {ES['PU']}, wh)
+        j = j + 1
+    }}
     while i > 0 {{
-        i = i - 1
-        bt = (exb[31 - (i >> 3)] >> (i & 7)) & 1
-        if wh == 0 {{
-            pm({ES['PU']}, {ES['PU']}, {ES['PU']})
-            if bt == 1 {{
-                pm({ES['PU']}, {ES['PU']}, {ES['PW']})
-            }}
+        if ec_bit(i - 1) == 0 {{
+            ec_mul2({ES['PU']}, {ES['PU']}, {ES['PU']}, wh)
+            i = i - 1
         }} else {{
-            nm({ES['PU']}, {ES['PU']}, {ES['PU']})
-            if bt == 1 {{
-                nm({ES['PU']}, {ES['PU']}, {ES['PW']})
+            j = 0
+            if i > 4 {{
+                j = i - 4
             }}
+            while ec_bit(j) == 0 {{
+                j = j + 1
+            }}
+            v = 0
+            k = i
+            while k > j {{
+                k = k - 1
+                v = (v << 1) + ec_bit(k)
+                if sd == 1 {{
+                    ec_mul2({ES['PU']}, {ES['PU']}, {ES['PU']}, wh)
+                }}
+            }}
+            if sd == 0 {{
+                ec_cp({ES['PU']}, {ES['PWT']} + ((v >> 1) * 10))
+                sd = 1
+            }} else {{
+                ec_mul2({ES['PU']}, {ES['PU']}, {ES['PWT']} + ((v >> 1) * 10), wh)
+            }}
+            i = j
         }}
     }}
     ec_cp(g, {ES['PU']})
     return 0
+end
+
+# Bit i of the 32-octet big-endian exb[].
+fn ec_bit(i)
+    return (exb[31 - (i >> 3)] >> (i & 7)) & 1
+end
+
+# Product modulo p (wh = 0) or n (wh = 1).
+fn ec_mul2(g, a, b, wh)
+    if wh == 0 {{
+        return pm(g, a, b)
+    }}
+    return nm(g, a, b)
 end
 
 # ---- ECDSA with the deterministic nonce of RFC 6979 (HMAC-SHA256) ----
@@ -592,6 +704,11 @@ fn ec_sign(hh[], hq, o[], op)
         i = i + 1
     }}
     i = 0
+    while i < 80 {{
+        ec[{ES['PWT']} + i] = 0
+        i = i + 1
+    }}
+    i = 0
     while i < 32 {{
         acc = acc + sgr[i]
         i = i + 1
@@ -680,7 +797,7 @@ end
 fn ec_coord(g, key[], p)
     var i = 0
     ec_rd(g, key, p)
-    pa(g, g, {ES['ZERO']})
+    pq(g, g, {ES['ZERO']}, 1, 0)
     ec_wr(g, exb, 0)
     while i < 32 {{
         if exb[i] != key[p + i] {{
@@ -697,9 +814,6 @@ end
 fn ec_verify(hh[], hq, sgn[], so, sl, key[], ko)
     var i = 0
     var j = 0
-    var lb = 0
-    var by = 0
-    var sf = 0
     var e = so + sl
     var q = 0
     ec_setup()
@@ -745,10 +859,10 @@ fn ec_verify(hh[], hq, sgn[], so, sl, key[], ko)
     ec_cp({ES['VQ'] + 20}, {ES['ONE']})
     pm({ES['t0']}, {ES['VQ']}, {ES['VQ']})
     pm({ES['t0']}, {ES['t0']}, {ES['VQ']})
-    pa({ES['t1']}, {ES['VQ']}, {ES['VQ']})
-    pa({ES['t1']}, {ES['t1']}, {ES['VQ']})
-    ps({ES['t0']}, {ES['t0']}, {ES['t1']})
-    pa({ES['t0']}, {ES['t0']}, {ES['B']})
+    pq({ES['t1']}, {ES['VQ']}, {ES['VQ']}, 1, 0)
+    pq({ES['t1']}, {ES['t1']}, {ES['VQ']}, 1, 0)
+    pq({ES['t0']}, {ES['t0']}, {ES['t1']}, 1, 1)
+    pq({ES['t0']}, {ES['t0']}, {ES['B']}, 1, 0)
     pm({ES['t1']}, {ES['VQ'] + 10}, {ES['VQ'] + 10})
     if ec_eq({ES['t0']}, {ES['t1']}) == 0 {{
         return 0
@@ -767,65 +881,188 @@ fn ec_verify(hh[], hq, sgn[], so, sl, key[], ko)
     nm({ES['W2']}, {ES['W2']}, {ES['K']})
     nm({ES['W2']}, {ES['W2']}, {ES['PL1']})
     ec_wr({ES['W2']}, ech, 0)
-    # comb table for the key: entry j = (bit0(j) + bit1(j) 2^64 + bit2(j) 2^128 + bit3(j) 2^192) Q at ec[QT + 30 j ..]
-    ec_pcp({ES['QT'] + 30}, {ES['VQ']})
-    j = 2
-    while j < 16 {{
-        ec_pcp({ES['QT']} + (j * 30), {ES['QT']} + ((j >> 1) * 30))
-        i = 0
-        while i < 64 {{
-            ec_padd({ES['QT']} + (j * 30), {ES['QT']} + (j * 30))
-            i = i + 1
-        }}
-        j = j << 1
+    # u1 G + u2 Q: width-5 NAF of both multipliers, one shared run of 257 doublings (Jacobian coordinates)
+    ec_wnaf(kb, wg)
+    ec_wnaf(ech, wq)
+    if gtrdy == 0 {{
+        jodd({ES['TB'] + 30}, {ES['GT']})
+        gtrdy = 1
     }}
-    j = 3
-    while j < 16 {{
-        lb = 1
-        while (j & lb) == 0 {{
-            lb = lb << 1
-        }}
-        if lb != j {{
-            ec_pcp({ES['QT']} + (j * 30), {ES['QT']} + ((j - lb) * 30))
-            ec_padd({ES['QT']} + (j * 30), {ES['QT']} + (lb * 30))
-        }}
-        j = j + 1
-    }}
-    # u1 G + u2 Q: 64 doublings, each followed by one base-point table entry and one key table entry
-    i = 0
-    while i < 30 {{
-        ec[i] = 0
-        i = i + 1
-    }}
-    ec_cp({ES['RY']}, {ES['ONE']})
-    i = 64
+    jodd({ES['VQ']}, {ES['QT']})
+    jinf = 1
+    i = 257
     while i > 0 {{
         i = i - 1
-        ec_padd(0, 0)
-        by = 31 - (i >> 3)
-        sf = i & 7
-        j = (kb[by] >> sf) & 1
-        j = j + (((kb[by - 8] >> sf) & 1) << 1)
-        j = j + (((kb[by - 16] >> sf) & 1) << 2)
-        j = j + (((kb[by - 24] >> sf) & 1) << 3)
-        ec_sel(j)
-        ec_padd(0, {ES['QX']})
-        j = (ech[by] >> sf) & 1
-        j = j + (((ech[by - 8] >> sf) & 1) << 1)
-        j = j + (((ech[by - 16] >> sf) & 1) << 2)
-        j = j + (((ech[by - 24] >> sf) & 1) << 3)
-        if j != 0 {{
-            ec_padd(0, {ES['QT']} + (j * 30))
+        if jinf == 0 {{
+            jdbl(0)
+        }}
+        j = wg[i]
+        if j > 16 {{
+            jadd(0, {ES['GT']} + (((j - 17) >> 1) * 50), 0)
+        }}
+        if j < 16 {{
+            jadd(0, {ES['GT']} + (((15 - j) >> 1) * 50), 1)
+        }}
+        j = wq[i]
+        if j > 16 {{
+            jadd(0, {ES['QT']} + (((j - 17) >> 1) * 50), 0)
+        }}
+        if j < 16 {{
+            jadd(0, {ES['QT']} + (((15 - j) >> 1) * 50), 1)
         }}
     }}
-    if ec_eq({ES['RZ']}, {ES['ZERO']}) == 1 {{
+    if jinf == 1 {{
         return 0
     }}
+    # x = X / Z^2 must equal r modulo n. First r Z^2 = X, which needs no inversion; else (r + n, or a bad
+    # signature) x itself, reduced modulo n.
+    ec_rd({ES['RM']}, sgr, 0)
+    pm({ES['RM']}, {ES['RM']}, {ES['R2P']})
+    pm({ES['t0']}, {ES['RZ']}, {ES['RZ']})
+    pm({ES['t1']}, {ES['RM']}, {ES['t0']})
+    if ec_eq({ES['t1']}, 0) == 1 {{
+        return 1
+    }}
     ec_pow({ES['V']}, {ES['RZ']}, 0)
-    pm({ES['V']}, {ES['RX']}, {ES['V']})
+    pm({ES['V']}, {ES['V']}, {ES['V']})
+    pm({ES['V']}, 0, {ES['V']})
     pm({ES['V']}, {ES['V']}, {ES['PL1']})
     na({ES['V']}, {ES['V']}, {ES['ZERO']})
     return ec_eq({ES['V']}, {ES['RR']})
+end
+
+# Doubling of the point at pp in Jacobian coordinates (x = X / Z^2, y = Y / Z^3), a = -3 (dbl-2001-b with
+# Z3 = 2 Y Z: 4M + 4S).
+# Z = 0 (the point at infinity) stays 0.
+fn jdbl(pp)
+    pm({ES['J0']}, pp + 20, pp + 20)
+    pm({ES['J1']}, pp + 10, pp + 10)
+    pm({ES['J2']}, pp, {ES['J1']})
+    pq({ES['J3']}, pp, {ES['J0']}, 1, 1)
+    pq({ES['J4']}, pp, {ES['J0']}, 1, 0)
+    pm({ES['J3']}, {ES['J3']}, {ES['J4']})
+    pq({ES['J5']}, {ES['J3']}, {ES['J3']}, 2, 0)
+    pm(pp + 20, pp + 10, pp + 20)
+    pq(pp + 20, pp + 20, pp + 20, 1, 0)
+    pm(pp, {ES['J5']}, {ES['J5']})
+    pq({ES['J2']}, {ES['J2']}, {ES['J2']}, 3, 0)
+    pq({ES['J4']}, {ES['J2']}, {ES['J2']}, 1, 0)
+    pq(pp, pp, {ES['J4']}, 1, 1)
+    pm({ES['J1']}, {ES['J1']}, {ES['J1']})
+    pq({ES['J1']}, {ES['J1']}, {ES['J1']}, 7, 0)
+    pq({ES['J3']}, {ES['J2']}, pp, 1, 1)
+    pm({ES['J3']}, {ES['J5']}, {ES['J3']})
+    pq(pp + 10, {ES['J3']}, {ES['J1']}, 1, 1)
+    return 0
+end
+
+# The point at pp plus the table entry at qq (X, Y, Z, Z^2, Z^3; its negative when ng = 1), Jacobian coordinates.
+# jinf = 1: the point at pp is the point at infinity. Equal points are doubled, opposite ones give infinity.
+fn jadd(pp, qq, ng)
+    if jinf == 1 {{
+        ec_pcp(pp, qq)
+        if ng == 1 {{
+            pq(pp + 10, {ES['ZERO']}, pp + 10, 1, 1)
+        }}
+        jinf = 0
+        return 0
+    }}
+    pm({ES['J0']}, pp + 20, pp + 20)
+    pm({ES['J1']}, pp, qq + 30)
+    pm({ES['J2']}, qq, {ES['J0']})
+    pm({ES['J3']}, pp + 10, qq + 40)
+    pm({ES['J4']}, {ES['J0']}, pp + 20)
+    pm({ES['J4']}, qq + 10, {ES['J4']})
+    if ng == 1 {{
+        pq({ES['J4']}, {ES['ZERO']}, {ES['J4']}, 1, 1)
+    }}
+    pq({ES['J2']}, {ES['J2']}, {ES['J1']}, 1, 1)
+    pq({ES['J4']}, {ES['J4']}, {ES['J3']}, 1, 1)
+    if ec_eq({ES['J2']}, {ES['ZERO']}) == 1 {{
+        if ec_eq({ES['J4']}, {ES['ZERO']}) == 1 {{
+            return jdbl(pp)
+        }}
+        jinf = 1
+        return 0
+    }}
+    pm({ES['J5']}, {ES['J2']}, {ES['J2']})
+    pm({ES['J6']}, {ES['J2']}, {ES['J5']})
+    pm({ES['J5']}, {ES['J1']}, {ES['J5']})
+    pm(pp + 20, pp + 20, qq + 20)
+    pm(pp + 20, pp + 20, {ES['J2']})
+    pm(pp, {ES['J4']}, {ES['J4']})
+    pq(pp, pp, {ES['J6']}, 1, 1)
+    pq(pp, pp, {ES['J5']}, 1, 1)
+    pq(pp, pp, {ES['J5']}, 1, 1)
+    pq({ES['J5']}, {ES['J5']}, pp, 1, 1)
+    pm({ES['J5']}, {ES['J4']}, {ES['J5']})
+    pm({ES['J3']}, {ES['J3']}, {ES['J6']})
+    pq(pp + 10, {ES['J5']}, {ES['J3']}, 1, 1)
+    return 0
+end
+
+# The odd multiples P, 3P, .., 15P of the affine point (X, Y at ec[src], ec[src + 10]) as eight table entries of
+# 50 limbs (X, Y, Z, Z^2, Z^3) at dst.
+fn jodd(src, dst)
+    var j = 1
+    var d = dst
+    ec_cp(dst, src)
+    ec_cp(dst + 10, src + 10)
+    ec_cp(dst + 20, {ES['ONE']})
+    ec_cp(dst + 30, {ES['ONE']})
+    ec_cp(dst + 40, {ES['ONE']})
+    ec_pcp({ES['TD']}, dst)
+    jdbl({ES['TD']})
+    pm({ES['TD']} + 30, {ES['TD']} + 20, {ES['TD']} + 20)
+    pm({ES['TD']} + 40, {ES['TD']} + 30, {ES['TD']} + 20)
+    jinf = 0
+    while j < 8 {{
+        d = dst + (j * 50)
+        ec_pcp(d, d - 50)
+        jadd(d, {ES['TD']}, 0)
+        pm(d + 30, d + 20, d + 20)
+        pm(d + 40, d + 30, d + 20)
+        j = j + 1
+    }}
+    return 0
+end
+
+# w (at most 5) bits of the 32-octet big-endian number k[] from bit pos on; bits above 255 are 0.
+fn ec_bits(k[], pos, w)
+    var r = 0
+    var j = 0
+    var b = 0
+    while j < w {{
+        b = pos + j
+        if b < 256 {{
+            r = r + (((k[31 - (b >> 3)] >> (b & 7)) & 1) << j)
+        }}
+        j = j + 1
+    }}
+    return r
+end
+
+# Width-5 NAF of k[] into o[0 .. 257): o[i] = 16 + the digit of 2^i (0, or odd from -15 to 15).
+fn ec_wnaf(k[], o[])
+    var i = 0
+    var c = 0
+    var d = 0
+    while i < 262 {{
+        o[i] = 16
+        i = i + 1
+    }}
+    i = 0
+    while i < 257 {{
+        if ec_bits(k, i, 1) == c {{
+            i = i + 1
+        }} else {{
+            d = ec_bits(k, i, 5) + c
+            c = d >> 4
+            o[i] = (d + 16) - (c << 5)
+            i = i + 5
+        }}
+    }}
+    return 0
 end
 
 # Test entry: 1 when sgn[0 .. sl) is a valid signature over hash h[0 .. 32) by key k[0 .. 65).

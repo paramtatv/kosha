@@ -26,7 +26,12 @@ echo "Stage 1 ELF64    : $(wc -c < build/kosha_t1.elf | tr -d ' ') bytes (engine
 
 echo ""
 echo "--- 1. Native Stage 1 15-Module Compile (sassembly-build) ---"
-BUILD_OUT=$(/usr/bin/time -p sassembly-build --entry कोषः मुख्यम् -o build/kosha_t1.elf $ENGINE_SRCS 2>&1) || {
+# v0.9.9: as `make build` does, the image is compiled from copies without the routines the CLI never calls
+# (tools/build/shake.py); the timed step is the compile itself
+python3 tools/build/shake.py --entry कोषः मुख्यम् --out build/t1_src $ENGINE_SRCS > /dev/null
+ENGINE_SHAKEN=""
+for f in $ENGINE_SRCS; do ENGINE_SHAKEN="$ENGINE_SHAKEN build/t1_src/$(basename "$f")"; done
+BUILD_OUT=$(/usr/bin/time -p sassembly-build --entry कोषः मुख्यम् -o build/kosha_t1.elf $ENGINE_SHAKEN 2>&1) || {
     echo "bench: sassembly-build failed. Its output:" >&2
     echo "$BUILD_OUT" >&2
     exit 1

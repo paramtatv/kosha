@@ -17,9 +17,13 @@ run alone), and reader threads sum the table outside any transaction. A transact
   * a row read twice inside one transaction has not changed in between;
   * nothing but the three errors above is ever answered.
 
-Usage: txn_check.py HOST PORT THREADS SECONDS [ACCOUNTS] [BASE_KEY] [extended] [forupdate] [ordered]
+Usage: txn_check.py HOST PORT THREADS SECONDS [ACCOUNTS] [BASE_KEY] [extended] [forupdate] [ordered] [increment]
   forupdate  the SELECTs say FOR UPDATE (no lock upgrades, so fewer deadlocks)
-  ordered    rows are always taken in key order (with forupdate: no deadlock at all)
+  ordered    rows are always taken in key order (with forupdate or increment: no deadlock at all)
+  increment  v0.9.9: no SELECT first; the transfer is
+                 BEGIN; UPDATE t SET val1 = val1 - x WHERE id = a; UPDATE t SET val1 = val1 + x WHERE id = b;
+                 SELECT a; SELECT a; COMMIT
+             (each UPDATE takes its row's lock at once, so nothing is upgraded; the two SELECTs of a must agree)
 Prints one summary line; exit status 1 when a check failed. Standard library only.
 """
 import os
@@ -28,6 +32,7 @@ import sys
 import threading
 import time
 
+sys.dont_write_bytecode = True           # no __pycache__ in the repository
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from stale_check import Conn  # noqa: E402
 
@@ -42,6 +47,7 @@ def main():
     use_extended = "extended" in flags
     for_update = " FOR UPDATE" if "forupdate" in flags else ""
     ordered = "ordered" in flags
+    increment = "increment" in flags
     start_value = 100000
     keys = [base + i for i in range(accounts)]
 
@@ -83,12 +89,45 @@ def main():
                 return True
         return False
 
+    def transfer_increment(conn, a, b, amount, undo):
+        steps = [("BEGIN", ()), ("UPDATE t SET val1 = val1 - $1 WHERE id = $2", (amount, a)),
+                 ("UPDATE t SET val1 = val1 + $1 WHERE id = $2", (amount, b)),
+                 ("SELECT id, val1 FROM t WHERE id = $1", (a,)), ("SELECT id, val1 FROM t WHERE id = $1", (a,)),
+                 ("ROLLBACK" if undo else "COMMIT", ())]
+        first = None
+        for index, (sql, params) in enumerate(steps):
+            # a negative amount gives `val1 - -5` (simple protocol) or a bound -5: both are taken
+            rows, tags, errors = run(conn, sql, params)
+            if errors:
+                if not refused(errors):
+                    fail("unexpected error in a transfer at %r %r: %s" % (sql, params, errors))
+                conn.query("ROLLBACK;")
+                return
+            if index in (1, 2) and tags != ["UPDATE 1"]:
+                fail("UPDATE answered %s" % tags)
+            if index == 3:
+                if len(rows) != 1:
+                    fail("account %d: %d rows" % (a, len(rows)))
+                else:
+                    first = rows[0]
+            if index == 4 and rows[:1] != [first]:
+                fail("account %d read twice inside its transaction: %s, then %s" % (a, first, rows))
+        with lock:
+            if undo:
+                counts["rollbacks"] += 1
+            else:
+                counts["commits"] += 1
+                applied[a] -= amount
+                applied[b] += amount
+
     def transfer(conn, rng):
         a, b = rng.sample(keys, 2)
         if ordered and a > b:
             a, b = b, a
         amount = rng.randint(1, 50) * rng.choice((1, -1))   # either way, so that no account runs dry
         undo = rng.random() < 0.1
+        if increment:
+            return transfer_increment(conn, a, b, amount, undo)
         seen = {}
         steps = [("BEGIN", ()), ("SELECT id, val1 FROM t WHERE id = $1" + for_update, (a,)),
                  ("SELECT id, val1 FROM t WHERE id = $1" + for_update, (b,)),

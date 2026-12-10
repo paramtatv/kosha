@@ -2,7 +2,9 @@
 (PKCS#1 v1.5) with a 2,048-bit modulus and the public exponent 65537, as certificate authorities use it.
 
 Only verification: every value here is public, so branches may depend on the data. There is no RSA signing
-(a private-key operation costs about 700 million instructions on this machine and is not offered).
+(a private-key operation costs about 700 million instructions with rs_mm below and is not offered; v0.9.9
+re-estimate: a product-scanning Montgomery product measured 169,713 instructions for 1,040 bits, so the two
+CRT halves of a 2,048-bit signature still take at least 2 x 1,280 x 169,713 = about 434 million).
 
 Numbers are 80 limbs of 26 bits in rw[]. s^65537 mod n is computed with a Montgomery product (R = 2^2080):
 s R mod n by 2,080 modular doublings, sixteen squarings, one product with s itself, which also leaves the

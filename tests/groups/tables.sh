@@ -6,6 +6,7 @@ if [ -n "$PG_BIN" ]; then
     # server's standard error (with its "steps:" line) is left in $TEST_DIR/tb.err
     tb_sess() {
         local dir="$1" port="$2" sqlf="$3" user="${4:-x}" pw="${5:-}"
+        : > "$TEST_DIR/tb.err"
         YANTRA_STEPS=$TB_STEPS yantra-run --files "$dir" --record-events "$TEST_DIR/tb.log" --listen "127.0.0.1:${port}" build/kosha_pg.elf > "$TEST_DIR/tb.out" 2> "$TEST_DIR/tb.err" &
         local pid=$!
         for _ in $(seq 1 200); do grep -q "socket: listening" "$TEST_DIR/tb.err" 2>/dev/null && break; sleep 0.02; done

@@ -7,6 +7,7 @@ if [ -n "$PG_BIN" ]; then
     # server's standard error (with its "steps:" line) is left in $TEST_DIR/dy.err
     dy_sess() {
         local dir="$1" port="$2" sqlf="$3" user="${4:-x}" pw="${5:-}"
+        : > "$TEST_DIR/dy.err"
         YANTRA_STEPS=$DY_STEPS yantra-run --files "$dir" --record-events "$TEST_DIR/dy.log" --listen "127.0.0.1:${port}" build/kosha_pg.elf > "$TEST_DIR/dy.out" 2> "$TEST_DIR/dy.err" &
         local pid=$!
         for _ in $(seq 1 200); do grep -q "socket: listening" "$TEST_DIR/dy.err" 2>/dev/null && break; sleep 0.02; done
@@ -108,14 +109,14 @@ UPDATE emp SET nosuch = 1;
 DELETE FROM emp WHERE nosuch = 1;
 SELECT * FROM emp, emp;
 SELECT * FROM emp a LEFT JOIN emp b ON a.id = b.id;
-SELECT DISTINCT id FROM emp;
-SELECT id FROM emp GROUP BY id HAVING id > 1;
+SELECT DISTINCT ON (id) id FROM emp;
+SELECT id FROM emp GROUP BY id HAVING id + 1 > 1;
 SELECT id FROM emp ORDER BY id NULLS FIRST;
-INSERT INTO emp (id, name) VALUES (9, 'x');
-INSERT INTO emp VALUES (9, 'x', 1, NULL, true), (10, 'y', 1, NULL, true);
+INSERT INTO emp DEFAULT VALUES;
+INSERT INTO emp SELECT * FROM emp;
 UPDATE emp SET sal = sal + 1 WHERE id = 2;
-UPDATE emp SET sal = 5 WHERE id = 2 RETURNING id;
-DELETE FROM emp WHERE name LIKE 'r%';
+UPDATE emp SET sal = 5 WHERE id = 2 RETURNING id + 1;
+DELETE FROM emp WHERE name ILIKE 'r%';
 DELETE FROM emp WHERE id = 2 OR;
 SELECT id FROM emp WHERE doc < '{}';
 SELECT id FROM emp ORDER BY doc;
@@ -124,7 +125,7 @@ SELECT COUNT(*) FROM emp ORDER BY id;
 SELECT SUM(name) FROM emp;
 SELECT name->>'k' FROM emp;
 UPDATE emp SET id = 'abc' WHERE id = 2;
-INSERT INTO emp VALUES (9, 'x');
+INSERT INTO emp VALUES (9, 'x', 1, NULL, true, 5);
 INSERT INTO emp VALUES (9, 'x', 1, NULL, maybe);
 SELECT * FROM nosuchtable WHERE id = 1;
 UPDATE nosuchtable SET a = 1;
@@ -133,8 +134,8 @@ SELECT * FROM emp;
 DYSQL
     dy_sess "$DY_A" 16202 "$TEST_DIR/dy_a3.sql" > "$TEST_DIR/dy_a3.out"
     [ "$(grep -c "^ERROR:  column does not exist in this dynamic table$" "$TEST_DIR/dy_a3.out")" -eq 4 ]
-    [ "$(grep -c "^$DY_FORM" "$TEST_DIR/dy_a3.out")" -eq 8 ]
-    [ "$(grep -c "^ERROR:  WHERE form not supported for a dynamic table" "$TEST_DIR/dy_a3.out")" -eq 2 ]
+    [ "$(grep -c "^$DY_FORM" "$TEST_DIR/dy_a3.out")" -eq 7 ]
+    [ "$(grep -c "^ERROR:  WHERE form not supported for a dynamic table" "$TEST_DIR/dy_a3.out")" -eq 3 ]
     [ "$(grep -c "^ERROR:  only = and <> are supported for a JSONB column$" "$TEST_DIR/dy_a3.out")" -eq 2 ]
     [ "$(grep -c "^ERROR:  column must appear in the GROUP BY clause or be used in an aggregate function$" "$TEST_DIR/dy_a3.out")" -eq 2 ]
     [ "$(grep -c "^ERROR:  SUM and AVG need an INT or NUMERIC column" "$TEST_DIR/dy_a3.out")" -eq 1 ]
@@ -154,7 +155,7 @@ DYSQL
     [ "$(dy_code 16203 "SELECT * FROM emp a LEFT JOIN emp b ON a.id = b.id;")" = "0A000" ]
     [ "$(dy_code 16203 "UPDATE emp SET nosuch = 1;")" = "42703" ]
     [ "$(dy_code 16203 "DELETE FROM nosuchtable;")" = "42P01" ]
-    [ "$(dy_code 16203 "DELETE FROM emp WHERE name LIKE 'r%';")" = "0A000" ]
+    [ "$(dy_code 16203 "DELETE FROM emp WHERE name ILIKE 'r%';")" = "0A000" ]
     echo "✓ Test 39a: dynamic tables - SELECT list / WHERE / ->> / COUNT / LIMIT applied, UPDATE and DELETE with tags, 27 unsupported or invalid statements refused (0A000 / 42703 / 42P01) and nothing changed by them!"
 
     # ---- B. roles and departments, transactions, the extended protocol; on a store grown past 512 rows

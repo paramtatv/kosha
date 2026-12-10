@@ -2,3 +2,7 @@
 data/
 build/query_buf.sas
 build/pg_src/
+build/t1_src/
+__pycache__/
+*.orig
+*.rej

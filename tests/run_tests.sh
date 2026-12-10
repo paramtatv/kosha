@@ -53,6 +53,7 @@ PG_LOG="$TEST_DIR/pg.log"
 PG_OUT="$TEST_DIR/pg.out"
 PG_ERR="$TEST_DIR/pg.err"
 
+: > "$PG_ERR"
 YANTRA_STEPS=60000000 yantra-run --files "$PG_LIVE" --record-events "$PG_LOG" --listen 127.0.0.1:15432 build/kosha_pg.elf > "$PG_OUT" 2> "$PG_ERR" &
 PG_PID=$!
 for _ in $(seq 1 80); do
@@ -220,6 +221,7 @@ if [ -n "$PG_BIN" ]; then
     VG_OUT="$TEST_DIR/vg.out"
     VG_ERR="$TEST_DIR/vg.err"
 
+    : > "$VG_ERR"
     YANTRA_STEPS=80000000 yantra-run --files "$VG_LIVE" --record-events "$VG_LOG" --listen 127.0.0.1:15433 build/kosha_pg.elf > "$VG_OUT" 2> "$VG_ERR" &
     VG_PID=$!
     for _ in $(seq 1 80); do
@@ -268,6 +270,7 @@ if [ -n "$PG_BIN" ]; then
     TY_OUT="$TEST_DIR/ty.out"
     TY_ERR="$TEST_DIR/ty.err"
 
+    : > "$TY_ERR"
     YANTRA_STEPS=100000000 yantra-run --files "$TY_LIVE" --record-events "$TY_LOG" --listen 127.0.0.1:15434 build/kosha_pg.elf > "$TY_OUT" 2> "$TY_ERR" &
     TY_PID=$!
     for _ in $(seq 1 80); do
@@ -320,6 +323,7 @@ UPDATE t SET val1 = $1 WHERE id = $2 \bind 29876 102 \g
 SELECT * FROM t WHERE id = $1 \bind 102 \g
 COMMIT;
 EXTEOF
+    : > "$EXT_ERR"
     YANTRA_STEPS=50000000 yantra-run --files "$EXT_LIVE" --record-events "$EXT_LOG" --listen 127.0.0.1:15447 build/kosha_pg.elf > "$EXT_OUT" 2> "$EXT_ERR" &
     EXT_PID=$!
     for _ in $(seq 1 80); do
@@ -366,6 +370,7 @@ EXTEOF
     SEC_STEPS=4000000000
     run_sec_pg() {
         local dir="$1" port="$2" logf="$3" errf="$4"
+        : > "$errf"   # an old "socket: listening" line would end the wait before this server listens
         YANTRA_STEPS=$SEC_STEPS yantra-run --files "$dir" --record-events "$logf" --listen "127.0.0.1:${port}" build/kosha_pg.elf > "$TEST_DIR/sec.out" 2> "$errf" &
         SEC_PID=$!
         for _ in $(seq 1 80); do grep -q "socket: listening" "$errf" 2>/dev/null && break; sleep 0.02; done
@@ -882,6 +887,7 @@ EXTEOF
     # Test 27: start policy enforced by the server itself, --strict, --anchor-cmd, and stopping on a signal
     lcli() { env YANTRA_STEPS=400000000 YANTRA_FILES="$LCH_DIR" YANTRA_INPUT="$LCH_OUT/master.pem" YANTRA_INPUT_NAME=kosha_master.pem sassembly-run build/kosha_t1.elf "$@" 2>/dev/null; }
     direct_pg() {   # <port>: the server started WITHOUT the launcher (no clock file)
+        : > "$TEST_DIR/pol.err"
         env YANTRA_STEPS=$SEC_STEPS YANTRA_INPUT="$LCH_OUT/master.pem" YANTRA_INPUT_NAME=kosha_master.pem yantra-run --files "$LCH_DIR" --record-events "$TEST_DIR/pol.log" --listen "127.0.0.1:$1" build/kosha_pg.elf > "$TEST_DIR/sec.out" 2> "$TEST_DIR/pol.err" &
         SEC_PID=$!
         for _ in $(seq 1 80); do grep -q "socket: listening" "$TEST_DIR/pol.err" 2>/dev/null && break; sleep 0.02; done
@@ -1062,6 +1068,7 @@ if [ -n "$PG_BIN" ]; then
         local dir="$1" port="$2"; shift 2
         local args=() s
         for s in "$@"; do args+=(-c "$s"); done
+        : > "$TEST_DIR/pool.err"
         YANTRA_STEPS=4000000000 yantra-run --files "$dir" --record-events "$TEST_DIR/pool.log" --listen "127.0.0.1:$port" build/kosha_pg.elf > "$TEST_DIR/pool.out" 2> "$TEST_DIR/pool.err" &
         local pid=$!
         for _ in $(seq 1 100); do
@@ -1135,6 +1142,7 @@ for i in $(seq 1 200); do YANTRA_STEPS=20000000 YANTRA_FILES="$TXN_DIR" sassembl
 pool_has "$TXN_DIR" "पङ्क्तिगणः $((TXN_BASE + 200)) " select 0
 [ "$(wc -c < "$TXN_DIR/कोषसूची" | tr -d ' ')" -gt 1280 ]
 if [ -n "$PG_BIN" ]; then
+    : > "$TEST_DIR/pool.err"
     YANTRA_STEPS=4000000000 yantra-run --files "$TXN_DIR" --record-events "$TEST_DIR/pool.log" --listen "127.0.0.1:15655" build/kosha_pg.elf > /dev/null 2> "$TEST_DIR/pool.err" &
     TXN_PID=$!
     for _ in $(seq 1 80); do grep -q "socket: listening" "$TEST_DIR/pool.err" 2>/dev/null && break; sleep 0.02; done
@@ -1161,12 +1169,19 @@ echo "✓ Test 30: 64-page row pool (6,000+ rows, overflow pages 8..63, manifest
 . tests/groups/merge.sh
 . tests/groups/proto.sh
 . tests/groups/tls2.sh
+. tests/groups/tls3.sh
 . tests/groups/dyn2.sh
+. tests/groups/dyn3.sh
 . tests/groups/image.sh
 . tests/groups/crash2.sh
 . tests/groups/lazy2.sh
 . tests/groups/lint.sh
 . tests/groups/sessions2.sh
+. tests/groups/sessions3.sh
+. tests/groups/durable3.sh
+. tests/groups/proto3.sh
+. tests/groups/perf3.sh
+. tests/groups/verify3.sh
 
 echo ""
-echo "ALL 53 KOSHADB v$(cat VERSION) SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"
+echo "ALL 59 KOSHADB v$(cat VERSION) SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"

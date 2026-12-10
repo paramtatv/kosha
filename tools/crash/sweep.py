@@ -85,8 +85,21 @@ def rows(elf, d):
 
 
 def journal_targets(journal):
-    """File names of the images in a plain journal (overflow pages: the page prefix plus one octet)."""
+    """File names of the images in a plain journal (overflow pages: the page prefix plus one octet).
+    v0.9.9: the journal of a commit of one row page or of the manifest is that file's image itself."""
     import struct
+    if journal[-16:-8] == b"KOSHAJ1S":
+        # v0.9.9, encrypted directory: the sealed image of the target, "KOSHAJ1S", the target (page + 1, 101)
+        target = struct.unpack_from("<Q", journal, len(journal) - 8)[0]
+        if target == 101:
+            return ["कोषसूची".encode()]
+        journal = b"EGAP\0\0\0\0" + struct.pack("<Q", target - 1)
+    if journal[:8] == b"EGAP\0\0\0\0":
+        page = struct.unpack_from("<Q", journal, 8)[0]
+        prefix = "कोषपृष्ठम्".encode()
+        return [prefix + ("०१२३४५६७"[page]).encode() if page < 8 else prefix + bytes([page])]
+    if journal[:8] in (b"HSOK\0\0\0\0", b"ISOK\0\0\0\0"):
+        return ["कोषसूची".encode()]
     names, at = [], 32
     for _ in range(struct.unpack_from("<Q", journal, 16)[0]):
         kind, nl, dl = struct.unpack_from("<QQQ", journal, at)
@@ -94,6 +107,26 @@ def journal_targets(journal):
         names.append(name + bytes([kind]) if kind else name)
         at += 24 + nl + dl
     return names
+
+
+NOT_TARGETS = {"कोषदैनिकी", "गुप्तक्रमाः", "कोषअग्रलेखः", "कोषपृष्ठसार", "pg.log", "कोषगुप्तिः"}
+
+
+def changed_targets(before, after):
+    """v0.9.9: the files of an encrypted journal (it cannot be parsed here): those the next start rewrote,
+    i.e. the files that differ between the directory with the whole journal and the same directory after a
+    start applied it (every write of an encrypted file gives other octets). The journal, the write-order
+    table, the WAL file, the page summary and the marker are not targets."""
+    out = []
+    for n in sorted(set(os.listdir(before)) | set(os.listdir(after))):   # files the start created count too
+        if n in NOT_TARGETS:
+            continue
+        a, b = os.path.join(before, n), os.path.join(after, n)
+        if not os.path.isfile(a) and not os.path.isfile(b):
+            continue
+        if not os.path.isfile(a) or not os.path.isfile(b) or open(a, "rb").read() != open(b, "rb").read():
+            out.append(n.encode())
+    return out
 
 
 def torn_cases(journal, plain):
@@ -195,6 +228,12 @@ def scenario(elf, work, name, setup, cmd, follow, nrandom, verbose, coarse=0):
     base = os.path.join(work, "base")
     shutil.rmtree(base, ignore_errors=True)
     os.makedirs(base)
+    # v0.9.9: a setup that edits the manifest (@state) runs on a plain directory, which is then encrypted
+    # with the master key (tde-encrypt), so that such a scenario can run with --key-file too
+    key = dict(ENV_KEY)
+    later = key and any(c[0] == "@state" for c in setup)
+    if later:
+        ENV_KEY.clear()
     for c in setup:
         if c[0] == "@txn-to":       # empty transactions until the next transaction id is c[1]
             rc, out = run(elf, base, ["txn"])
@@ -204,6 +243,10 @@ def scenario(elf, work, name, setup, cmd, follow, nrandom, verbose, coarse=0):
             set_state(os.path.join(base, "कोषसूची"), int(c[1]), int(c[2]))
         else:
             run(elf, base, c)
+    if later:
+        ENV_KEY.update(key)
+        rc, out = run(elf, base, ["tde-encrypt"])
+        assert "गुप्तानि" in out and os.path.exists(os.path.join(base, "कोषगुप्तिः")), out
     sw = Sweep(elf, work, base, cmd, follow)
     # the finished run: its instruction count and the "after" rows
     done = sw.fresh("done")
@@ -292,7 +335,8 @@ def scenario(elf, work, name, setup, cmd, follow, nrandom, verbose, coarse=0):
                 d = copy(jstop, os.path.join(work, tag))
                 open(os.path.join(d, JFILE), "wb").write(data)
                 return d
-            plain = journal[:8] == MAGIC
+            # v0.9.9: a plain journal is either a KOSHAJN2 journal or one row page / the manifest as it is
+            plain = not ENV_KEY and not os.path.exists(os.path.join(jstop, "कोषगुप्तिः"))
             empty_len = 8 if plain else 64
             want = rows(elf, with_journal("jnone", b""))
             if want not in (old_rows, new_rows):
@@ -311,9 +355,14 @@ def scenario(elf, work, name, setup, cmd, follow, nrandom, verbose, coarse=0):
                 bad.append((0, "journal", "whole journal: wrong state, or the journal file was not emptied"))
             # a file write that was cut short while the journal was being written out: with the whole journal
             # still there, each of its files in turn is cut in half, emptied, or missing - the start repairs it
+            # (v0.9.9: on an encrypted directory too, the files found by changed_targets)
             ntarget = 0
-            if plain:
-                for tname in journal_targets(journal):
+            sealed = journal[-16:-8] == b"KOSHAJ1S"
+            targets = journal_targets(journal) if plain or sealed else changed_targets(jstop, d)
+            if not targets:
+                bad.append((0, "journal", "no file of the journal found to cut short"))
+            if True:
+                for tname in targets:
                     for how in ("half", "empty", "missing"):
                         d = with_journal("jcase", journal)
                         tf = os.path.join(os.fsencode(d), tname)
@@ -410,10 +459,6 @@ def main():
     fails = 0
     for name in (a.scenario or [n for n in SCENARIOS if n != "freeze-full"]):   # that one takes minutes
         setup, cmd, follow = SCENARIOS[name]
-        if ENV_KEY and any(c[0] == "@state" for c in setup):
-            # the setup edits the manifest file, which this tool cannot do when it is encrypted
-            print("%-14s skipped: its setup edits the manifest, which is encrypted here" % name, flush=True)
-            continue
         fails += scenario(os.path.abspath(a.elf), os.path.join(work, name), name, setup, cmd, follow,
                           a.random, a.v, a.coarse)
     if not a.work:

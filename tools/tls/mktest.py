@@ -293,6 +293,22 @@ if mode == "all":
     ecv("ecdsa verify: hash above the group order", hf, ref.ecdsa_der(*ref.ecdsa_sign(ref.RFC6979_X, hf)), 1)
     g1 = b"\x04" + ref.G256[0].to_bytes(32, "big") + ref.G256[1].to_bytes(32, "big")
     ecv("ecdsa verify: private key 1 (the key is the base point)", hs_, ref.ecdsa_der(*ref.ecdsa_sign(1, hs_)), 1, g1)
+    # v0.9.9 (Jacobian coordinates, width-5 NAF): key G and hash = r make both multipliers equal, so the second
+    # addition of a step meets the point it adds to (a doubling inside the addition)
+    kk = 0x1234567 * 0x89abcdef
+    r_ = ref.p256_mul(kk, ref.G256)[0] % ref.N256
+    hr = r_.to_bytes(32, "big")
+    s_ = pow(kk, -1, ref.N256) * (r_ + r_ * 1) % ref.N256
+    assert ref.ecdsa_verify(ref.G256, hr, r_, s_)
+    ecv("ecdsa verify: key G and hash r (equal multipliers: doubling inside an addition)", hr, ref.ecdsa_der(r_, s_), 1, g1)
+    for i in range(4):
+        d_ = int.from_bytes(hashlib.sha256(b"kosha ecv key %d" % i).digest(), "big") % (ref.N256 - 1) + 1
+        q_ = ref.p256_mul(d_, ref.G256)
+        kq = b"\x04" + q_[0].to_bytes(32, "big") + q_[1].to_bytes(32, "big")
+        h_ = hashlib.sha256(b"kosha ecv msg %d" % i).digest()
+        r_, s_ = ref.ecdsa_sign(d_, h_)
+        ecv(f"ecdsa verify: random key {i}, valid signature", h_, ref.ecdsa_der(r_, s_), 1, kq)
+        ecv(f"ecdsa verify: random key {i}, s replaced by its inverse", h_, ref.ecdsa_der(r_, pow(s_, -1, ref.N256)), 0, kq)
 elif mode == "ecver":
     pubx = ref.p256_mul(ref.RFC6979_X, ref.G256)
     hs_ = ref.H(b"sample")

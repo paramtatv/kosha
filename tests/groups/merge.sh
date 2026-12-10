@@ -6,6 +6,7 @@
 if [ -n "$PG_BIN" ]; then
     MG_D="$TEST_DIR/mg_data"; mkdir -p "$MG_D"
     YANTRA_STEPS=20000000000 YANTRA_FILES="$MG_D" sassembly-run build/kosha_t1.elf bench-ops 6000 >/dev/null 2>&1
+    : > "$TEST_DIR/mg_front.err"
     ./scripts/kosha-front --listen 127.0.0.1:16691 --sessions 8 --data "$MG_D" > /dev/null 2> "$TEST_DIR/mg_front.err" &
     MG_F=$!
     for _ in $(seq 1 100); do grep -q "kosha-front: listening" "$TEST_DIR/mg_front.err" 2>/dev/null && break; sleep 0.05; done

@@ -8,6 +8,7 @@ if [ -n "$PG_BIN" ]; then
     # d2_sess <dir> <port> <sqlfile> [user password]: one server process, one psql session (-At -f)
     d2_sess() {
         local dir="$1" port="$2" sqlf="$3" user="${4:-x}" pw="${5:-}"
+        : > "$TEST_DIR/d2.err"
         YANTRA_STEPS=20000000000 yantra-run --files "$dir" --record-events "$TEST_DIR/d2.log" --listen "127.0.0.1:${port}" build/kosha_pg.elf > "$TEST_DIR/d2.srv" 2> "$TEST_DIR/d2.err" &
         local pid=$!
         for _ in $(seq 1 200); do grep -q "socket: listening" "$TEST_DIR/d2.err" 2>/dev/null && break; sleep 0.02; done
@@ -416,7 +417,7 @@ SELECT id FROM p WHERE id BETWEEN 1;
 SELECT id FROM p WHERE id = 1 OR nosuch = 2;
 SELECT id FROM p WHERE id + 1 = 2;
 SELECT id FROM p WHERE id = n;
-SELECT id FROM p WHERE grp LIKE 'r%';
+SELECT id FROM p WHERE grp ILIKE 'r%';
 SELECT id FROM p WHERE id IN (SELECT id FROM p);
 SELECT id FROM p WHERE NOT;
 SELECT id FROM p WHERE ts > 'yesterday';
@@ -431,40 +432,40 @@ SELECT id FROM p LIMIT 2 OFFSET;
 SELECT id FROM p LIMIT 1 LIMIT 2;
 SELECT id FROM p OFFSET 1 ORDER BY id;
 SELECT id FROM p LIMIT -1;
-SELECT DISTINCT grp FROM p;
+SELECT DISTINCT grp, COUNT(*) FROM p GROUP BY grp;
 SELECT id FROM p UNION SELECT id FROM p;
 SELECT id FROM p WHERE id = 1 extra;
 SELECT COUNT(*) FROM p;
 D2SQL
     cat > "$TEST_DIR/d2_b2.exp" <<'D2EXP'
-ERROR:  WHERE form not supported for a dynamic table (no LIKE, expressions or subqueries; at most 16 comparisons)
-ERROR:  WHERE form not supported for a dynamic table (no LIKE, expressions or subqueries; at most 16 comparisons)
+ERROR:  WHERE form not supported for a dynamic table (no expressions or subqueries; at most 16 comparisons)
+ERROR:  WHERE form not supported for a dynamic table (no expressions or subqueries; at most 16 comparisons)
 ERROR:  column does not exist in this dynamic table
 ERROR:  column does not exist in this dynamic table
 ERROR:  invalid value for the column type (numbers and true/false bare, other types quoted)
 ERROR:  invalid value for the column type (numbers and true/false bare, other types quoted)
-ERROR:  WHERE form not supported for a dynamic table (no LIKE, expressions or subqueries; at most 16 comparisons)
+ERROR:  WHERE form not supported for a dynamic table (no expressions or subqueries; at most 16 comparisons)
 ERROR:  column does not exist in this dynamic table
-ERROR:  WHERE form not supported for a dynamic table (no LIKE, expressions or subqueries; at most 16 comparisons)
+ERROR:  WHERE form not supported for a dynamic table (no expressions or subqueries; at most 16 comparisons)
 ERROR:  invalid value for the column type (numbers and true/false bare, other types quoted)
-ERROR:  WHERE form not supported for a dynamic table (no LIKE, expressions or subqueries; at most 16 comparisons)
+ERROR:  WHERE form not supported for a dynamic table (no expressions or subqueries; at most 16 comparisons)
 ERROR:  invalid value for the column type (numbers and true/false bare, other types quoted)
-ERROR:  WHERE form not supported for a dynamic table (no LIKE, expressions or subqueries; at most 16 comparisons)
+ERROR:  WHERE form not supported for a dynamic table (no expressions or subqueries; at most 16 comparisons)
 ERROR:  invalid TIMESTAMP (YYYY-MM-DD [HH:MM[:SS[.ffffff]]])
 ERROR:  column does not exist in this dynamic table
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
 7
 D2EXP
     d2_sess "$D2_B" 16354 "$TEST_DIR/d2_b2.sql" > "$TEST_DIR/d2_b2.out"
@@ -552,7 +553,7 @@ SELECT SUM(grp) FROM p;
 SELECT AVG(ts) FROM p;
 SELECT SUM(ok) FROM p;
 SELECT COUNT(DISTINCT grp) FROM p;
-SELECT COUNT(*) FROM p GROUP BY grp HAVING COUNT(*) > 1;
+SELECT COUNT(*) FROM p GROUP BY grp HAVING COUNT(*) > 1 + 1;
 SELECT SUM(n + 1) FROM p;
 SELECT SUM(n) + 1 FROM p;
 SELECT MAX(MIN(n)) FROM p;
@@ -563,7 +564,7 @@ SELECT COUNT(*) FROM p GROUP BY nosuch;
 SELECT COUNT(nosuch) FROM p;
 SELECT COUNT(*) FROM p GROUP BY;
 SELECT COUNT(*) FROM p WHERE COUNT(*) > 1;
-SELECT grp, COUNT(*) FROM p GROUP BY 1;
+SELECT grp, COUNT(*) FROM p GROUP BY 2;
 SELECT id AS ident, grp colour FROM p WHERE id = 8;
 SELECT id FROM p LIMIT 1 LIMIT 2;
 SELECT id FROM p OFFSET 1 OFFSET 2;
@@ -577,21 +578,21 @@ ERROR:  SUM and AVG need an INT or NUMERIC column, MIN and MAX not JSONB
 ERROR:  SUM and AVG need an INT or NUMERIC column, MIN and MAX not JSONB
 ERROR:  SUM and AVG need an INT or NUMERIC column, MIN and MAX not JSONB
 ERROR:  column does not exist in this dynamic table
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
 ERROR:  column does not exist in this dynamic table
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
 ERROR:  column does not exist in this dynamic table
 ERROR:  column does not exist in this dynamic table
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
 ERROR:  column does not exist in this dynamic table
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
 2
 D2EXP
     d2_sess "$D2_B" 16357 "$TEST_DIR/d2_c2.sql" > "$TEST_DIR/d2_c2.out"
@@ -783,12 +784,12 @@ café हि 😀|
 last|2
 asha|1
 |{"name": "nested"}
-ERROR:  WHERE form not supported for a dynamic table (no LIKE, expressions or subqueries; at most 16 comparisons)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
+ERROR:  WHERE form not supported for a dynamic table (no expressions or subqueries; at most 16 comparisons)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
 ERROR:  ->> needs a JSONB column
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
 D2EXP
     d2_sess "$D2_D" 16360 "$TEST_DIR/d2_d2.sql" > "$TEST_DIR/d2_d2.out"
     cmp -s "$TEST_DIR/d2_d2.out" "$TEST_DIR/d2_d2.exp"
@@ -928,32 +929,32 @@ D2SQL
     cat > "$TEST_DIR/d2_e2.exp" <<'D2EXP'
 ERROR:  column reference is ambiguous: write table.column
 ERROR:  the two join columns must have the same type, and not JSONB
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
 ERROR:  column does not exist in this dynamic table
 ERROR:  column does not exist in this dynamic table
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
 ERROR:  column does not exist in this dynamic table
 ERROR:  column does not exist in this dynamic table
 ERROR:  invalid value for the column type (numbers and true/false bare, other types quoted)
 ERROR:  column reference is ambiguous: write table.column
 ERROR:  column reference is ambiguous: write table.column
 ERROR:  column does not exist in this dynamic table
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
 ERROR:  column reference is ambiguous: write table.column
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries, expressions, DISTINCT, HAVING, RETURNING, column lists or multi-row INSERT)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
 ERROR:  column does not exist in this dynamic table
 4
 D2EXP

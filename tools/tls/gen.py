@@ -27,6 +27,8 @@ NAMES = {
     "tls_cert_sig": "पत्रमुद्राप्रकारः", "tls_cert_key": "पत्रकुञ्जीप्रकारः", "tls_retried": "पुनरभिवादनम्",
     "tls_cert_hash": "पत्रसारः", "tls_revoked": "निरस्तपत्राणि", "ecver_test": "वक्रमुद्रापरीक्षा",
     "gcm_test": "गणकमुद्रा", "tls_suite": "वाहकूटः",
+    # v0.9.9: clear records of type 251 between a server process and kosha-front --sessions
+    "tls_front": "अग्रवाहः", "tls_rcvd": "प्राप्तदैर्घ्यम्", "tls_plainrec": "स्पष्टखण्डः", "tls_fromfront": "अग्रखण्डः",
 }
 MODULE_NAMES = dict(NAMES)
 
@@ -113,7 +115,7 @@ GARR = [
     ("cvd", "b", 32), ("fl", "b", 12288), ("sg", "b", 64), ("cvm", "b", 130), ("mb", "b", 33), ("al", "b", 8),
     ("cfk", "b", 32), ("spk", "b", 32),
     # P-256 / ECDSA
-    ("ec", "w", EC_WORDS), ("exb", "b", 32), ("kb", "b", 32), ("ech", "b", 32), ("rv", "b", 32),
+    ("ec", "w", EC_WORDS), ("wg", "b", 262), ("wq", "b", 262), ("exb", "b", 32), ("kb", "b", 32), ("ech", "b", 32), ("rv", "b", 32),
     ("rkk", "b", 32), ("rm", "b", 97), ("nbb", "b", 32), ("sgr", "b", 33), ("sgs", "b", 33), ("cvh", "b", 32),
     # client certificates
     ("cca", "b", 4096), ("capk", "b", 300), ("rw", "w", 490), ("rem", "b", 256), ("casub", "b", 512), ("cpk", "b", 65), ("ccn", "b", 64),
@@ -128,7 +130,7 @@ for g in ["ready", "sbn", "stot", "adn", "certn", "trn", "hsn", "sidn", "st", "e
           "flen", "alno", "vok", "kok", "cok", "sokone", "soktwo", "gok", "hrr", "creq", "cst", "ccs", "ccnl", "casl",
           "tnow", "skind", "ssig", "ecrdy", "sgerr", "dtag", "dlen", "dval", "xtbs", "xtbl", "xsig", "xsgo", "xsgl",
           "xiso", "xisl", "xsuo", "xsul", "xnbf", "xnaf", "xkind", "xpko", "xpkl", "xcno", "xcnl",
-          "xca", "xpl", "xku", "xeku", "xcrit", "cakind", "capl", "ckind", "rvn", "suite", "gyh", "gyl", "capkl", "rn0"]:
+          "xca", "xpl", "xku", "xeku", "xcrit", "cakind", "capl", "ckind", "rvn", "suite", "gyh", "gyl", "capkl", "rn0", "fend", "rcvn", "lfr", "gtrdy", "cbrdy", "jinf"]:
     E(f"global {g} = 0")
 E()
 
@@ -1099,6 +1101,38 @@ fn tls_suite() pub
     return suite
 end
 
+# v0.9.9, kosha-front --sessions with TLS passed through: tls_front(1) lets records of type 251 in (see tls_record);
+# tls_rcvd() = octets of records taken so far; tls_fromfront() = 1 when the last one had type 251; tls_plainrec
+# writes s[sp .. sp+n) as one record of type 251 (in clear, for the front end only, which keeps it from the
+# client) into o[0 ..] and returns its length.
+fn tls_front(v) pub
+    fend = v
+    return 0
+end
+
+fn tls_rcvd() pub
+    return rcvn
+end
+
+# 1 when the last record taken was of type 251 (the front end's own).
+fn tls_fromfront() pub
+    return lfr
+end
+
+fn tls_plainrec(s[], sp, n, o[]) pub
+    var i = 0
+    o[0] = 251
+    o[1] = 3
+    o[2] = 3
+    o[3] = n >> 8
+    o[4] = n & 255
+    while i < n {
+        o[5 + i] = s[sp + i]
+        i = i + 1
+    }
+    return n + 5
+end
+
 # 1 when this handshake needed a HelloRetryRequest.
 fn tls_retried() pub
     return hrr
@@ -1115,7 +1149,13 @@ fn tls_need(b[], n) pub
         return 99999
     }
     if t > 23 {
-        return 99999
+        # 250 = keep-alive of a pass-through front end, 251 = its clear private record (see tls_record)
+        if t < 250 {
+            return 99999
+        }
+        if t > 251 {
+            return 99999
+        }
     }
     var ln = (b[3] << 8) + b[4]
     if ln > 16640 {
@@ -2409,6 +2449,34 @@ fn tls_record(r[], n, o[], pl[]) pub
     }
     if ln > 16640 {
         send_alert(o, 22)
+        return 0
+    }
+    rcvn = rcvn + n
+    lfr = 0
+    # v0.9.8: an EMPTY record of type 250 is dropped. kosha-front --tls-passthrough puts one between the
+    # client's records while the client is silent, so that the machine's 30 s limit on a silent socket does
+    # not end an idle session. It carries nothing and changes nothing here (no key, no sequence number).
+    if t == 250 {
+        if ln == 0 {
+            return 0
+        }
+    }
+    # v0.9.9: a record of type 251 comes from kosha-front --sessions --tls-passthrough (which refuses such records
+    # from clients) once the server process has seen the front end's number (tls_front): its content is the front
+    # end's private messages in clear, handed on like application data. Refused otherwise and before the handshake.
+    if t == 251 {
+        if fend == 1 {
+            if st == 2 {
+                lfr = 1
+                var i = 0
+                while i < ln {
+                    pl[i] = r[5 + i]
+                    i = i + 1
+                }
+                return ln
+            }
+        }
+        send_alert(o, 10)
         return 0
     }
     if t == 20 {
