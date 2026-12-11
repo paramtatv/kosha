@@ -1,4 +1,5 @@
-"""AES-128-GCM for src/tls13.t1 (TLS_AES_128_GCM_SHA256), in the notation of t1dsl.py.
+"""AES-128-GCM and AES-256-GCM for src/tls13.t1 (TLS_AES_128_GCM_SHA256, v0.9.10 also TLS_AES_256_GCM_SHA384), in
+the notation of t1dsl.py.
 
 emit(E, block) appends the routines. Nothing here reads a table at a secret index and no branch depends on
 key, plaintext or hash state:
@@ -387,13 +388,15 @@ fn a_ark(k)
     return 0
 end
 
-# AES-128 encryption of the four blocks in akb[0 .. 64) with the round keys of slot c, in place.
+# AES encryption of the four blocks in akb[0 .. 64) with the round keys of slot c, in place: 10 rounds for a
+# 16-octet key, 14 for a 32-octet key (akl).
 fn a_enc(c)
-    var k = c * 88
+    var k = c * 120
     var r = 1
+    var nr = (akl >> 2) + 6
     a_pack()
     a_ark(k)
-    while r < 10 {{
+    while r < nr {{
         a_sbox()
         a_sr()
         a_mc(k + (r << 3))
@@ -401,51 +404,64 @@ fn a_enc(c)
     }}
     a_sbox()
     a_sr()
-    a_ark(k + 80)
+    a_ark(k + (nr << 3))
     a_unpack()
     return 0
 end
 
-# Key expansion for the 16-octet key k[kp ..] into slot c, and the GHASH key H = E(0) of that slot.
+# Key expansion for the key k[kp .. kp+akl) (16 or 32 octets) into slot c, and the GHASH key H = E(0) of that
+# slot. A 32-octet key (AES-256) also passes word 4 of each 8 through the S-box, without rotation or constant.
 fn a_key(k[], kp, c)
+    var kl = akl
+    var tot = (kl + 28) << 2
     var i = 0
     var j = 0
+    var ro = 0
     var rc = 1
     var r = 0
-    while i < 16 {{
+    while i < kl {{
         ark[i] = k[kp + i]
-        gk[(c << 4) + i] = k[kp + i]
+        gk[(c << 5) + i] = k[kp + i]
         i = i + 1
     }}
-    while i < 176 {{
-        if (i & 15) == 0 {{
-            akb[0] = ark[i - 3]
-            akb[1] = ark[i - 2]
-            akb[2] = ark[i - 1]
-            akb[3] = ark[i - 4]
-            a_pack()
-            a_sbox()
-            a_unpack()
-            akb[0] = akb[0] ^ rc
-            rc = rc << 1
-            if rc > 255 {{
-                rc = rc ^ 283
+    while i < tot {{
+        r = i & (kl - 1)
+        if (r & 15) == 0 {{
+            ro = 0
+            if r == 0 {{
+                ro = 1
             }}
             j = 0
             while j < 4 {{
-                ark[i + j] = ark[(i - 16) + j] ^ akb[j]
+                akb[j] = ark[(i - 4) + ((j + ro) & 3)]
+                j = j + 1
+            }}
+            a_pack()
+            a_sbox()
+            a_unpack()
+            if ro == 1 {{
+                akb[0] = akb[0] ^ rc
+                rc = rc << 1
+                if rc > 255 {{
+                    rc = rc ^ 283
+                }}
+            }}
+            j = 0
+            while j < 4 {{
+                ark[i + j] = ark[(i - kl) + j] ^ akb[j]
                 j = j + 1
             }}
         }} else {{
             j = 0
             while j < 4 {{
-                ark[i + j] = ark[(i - 16) + j] ^ ark[(i - 4) + j]
+                ark[i + j] = ark[(i - kl) + j] ^ ark[(i - 4) + j]
                 j = j + 1
             }}
         }}
         i = i + 4
     }}
-    while r < 11 {{
+    r = 0
+    while r < (tot >> 4) {{
         i = 0
         while i < 64 {{
             akb[i] = ark[(r << 4) + (i & 15)]
@@ -454,7 +470,7 @@ fn a_key(k[], kp, c)
         a_pack()
         i = 0
         while i < 8 {{
-            rkp[(c * 88) + (r << 3) + i] = aw[i]
+            rkp[(c * 120) + (r << 3) + i] = aw[i]
             i = i + 1
         }}
         r = r + 1
@@ -482,7 +498,7 @@ fn a_key(k[], kp, c)
     gh[(c * 6) + 4] = r
     gh[(c * 6) + 5] = j ^ r
     i = 0
-    while i < 176 {{
+    while i < 240 {{
         ark[i] = 0
         i = i + 1
     }}
@@ -659,8 +675,8 @@ fn g_tag(n, c)
     return 0
 end
 
-# AES-128-GCM with the key k[kp .. kp+16), nonce nn[], associated data ad[0 .. adn): mode 1 seals b[p .. p+n)
-# in place and appends the tag; mode 0 checks the tag at b[p+n ..] and, only when it is right, decrypts.
+# AES-GCM with the key k[kp .. kp+akl) (akl = 16 or 32), nonce nn[], associated data ad[0 .. adn): mode 1 seals
+# b[p .. p+n) in place and appends the tag; mode 0 checks the tag at b[p+n ..] and, only when it is right, decrypts.
 fn gcm(k[], kp, b[], p, n, mode)
     var c = mode
     var i = 0
@@ -669,8 +685,8 @@ fn gcm(k[], kp, b[], p, n, mode)
     var kpos = 16
     var ctr = 5
     var q = p + n
-    while i < 16 {{
-        d = d + (gk[(c << 4) + i] ^ k[kp + i])
+    while i < akl {{
+        d = d + (gk[(c << 5) + i] ^ k[kp + i])
         i = i + 1
     }}
     if gkv[c] == 0 {{
@@ -723,7 +739,8 @@ fn gcm(k[], kp, b[], p, n, mode)
     return 1
 end
 
-# Test entry: AES-128-GCM with a 16-octet key, 12-octet nonce and an octets of associated data; as गुप्तमुद्रा.
+# Test entry: AES-GCM with a 12-octet nonce and an octets of associated data; as गुप्तमुद्रा. mode 0 / 1 open /
+# seal with a 16-octet key (AES-128), 2 / 3 with a 32-octet key (AES-256).
 fn gcm_test(key[], nonce[], aad[], an, b[], n, mode) pub
     setup()
     var i = 0
@@ -737,8 +754,9 @@ fn gcm_test(key[], nonce[], aad[], an, b[], n, mode) pub
         i = i + 1
     }}
     adn = an
-    gkv[mode] = 0
-    return gcm(key, 0, b, 0, n, mode)
+    akl = 16 << (mode >> 1)
+    gkv[mode & 1] = 0
+    return gcm(key, 0, b, 0, n, mode & 1)
 end
 """)
     E()

@@ -498,7 +498,7 @@
 चरः विभागपठितम् ॱॱ न६४ भवति ० ।
 
 ॰ v0.9.9: 1 when file नाम already holds exactly the octets of पात्रम् (whose last 8 octets are its CRC चक्र),
-॰ so the checkpoint need not write it again. Only without a key (the file is then read as it is); not on a
+॰ so the checkpoint need not write it again (v0.9.10: with a key too, see below); not on a
 ॰ fresh directory (nothing to find, and no refused read is added to its start). The CRC is compared first,
 ॰ every octet only when it matches. `tpcb 10000` rewrote a 24,096-octet कोषवृक्षः it had not changed, at
 ॰ 6,000 rows 144,024 octets (index build, CRC, journal copy and write: about 20M instructions per commit).
@@ -506,7 +506,12 @@
     यदि विभागपठितम् समम् ० आदि
         प्रत्यागमनम् ० ।
     इति
-    यदि सुरक्षाॱगुप्तदशापठनम् असमम् १ आदि
+    चरः गुदशा ॱॱ न६४ भवति सुरक्षाॱगुप्तदशापठनम् ।
+    ॰ v0.9.10: with a key, the image on disk is decrypted and compared (सुरक्षाॱगुप्तसमानम्)
+    यदि गुदशा समम् २ आदि
+        प्रत्यागमनम् सुरक्षाॱगुप्तसमानम् आरभ्य नाम ऽ पात्रम् समाप्तम् ।
+    इति
+    यदि गुदशा असमम् १ आदि
         प्रत्यागमनम् ० ।
     इति
     चरः दै ॱॱ न६४ भवति पात्रम् ॱ दैर्घ्य ।

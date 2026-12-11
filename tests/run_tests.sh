@@ -1182,6 +1182,12 @@ echo "✓ Test 30: 64-page row pool (6,000+ rows, overflow pages 8..63, manifest
 . tests/groups/proto3.sh
 . tests/groups/perf3.sh
 . tests/groups/verify3.sh
+. tests/groups/a10_sessions.sh
+. tests/groups/b10_correct.sh
+. tests/groups/c10_tls.sh
+. tests/groups/f10_proto.sh
+. tests/groups/p10_perf.sh
+. tests/groups/d10_dyn.sh
 
 echo ""
-echo "ALL 59 KOSHADB v$(cat VERSION) SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"
+echo "ALL 65 KOSHADB v$(cat VERSION) SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"

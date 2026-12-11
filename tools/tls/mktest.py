@@ -12,6 +12,7 @@ when imported) or, for inputs without a published answer, the output of that ref
 Entry point: module गुप्तवाहपरीक्षा, routine मुख्यम्.
 """
 import hashlib
+import hmac
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -111,6 +112,26 @@ if mode == "all":
     for msg in [b"abc", b"", b"a" * 55, b"a" * 56, b"a" * 64, bytes((7 * i + 3) & 255 for i in range(3000))]:
         test(f"sha256 len={len(msg)}", [fill("ia", msg), fill("exp", hashlib.sha256(msg).digest()),
              f"    {F('sha256')}(ia, 0, {len(msg)}, res, 0)"], "same(32)")
+    # SHA-384 (v0.9.10: the SHA-512 compression of src/ed25519.t1 with the SHA-384 start values)
+    for msg in [b"abc", b"", b"a" * 111, b"a" * 112, b"a" * 128, bytes((7 * i + 3) & 255 for i in range(3000))]:
+        test(f"sha384 len={len(msg)}", [fill("ia", msg), fill("exp", hashlib.sha384(msg).digest()),
+             f"    {F('sha384')}(ia, 0, {len(msg)}, res, 0)"], "same(48)")
+    # HMAC-SHA384 (RFC 4231 cases 1 and 2)
+    for key, msg, want in [(b"\x0b" * 20, b"Hi There", "afd03944d84895626b0825f4ab46907f15f9dadbe4101ec682aa034c7cebc59cfaea9ea9076ede7f4af152e8b2fa9cb6"),
+                           (b"Jefe", b"what do ya want for nothing?", "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649")]:
+        assert hmac.new(key, msg, "sha384").digest() == hx(want)
+        test(f"hmac-sha384 rfc4231 keylen={len(key)}", [fill("ia", key), fill("ib", msg), fill("exp", hx(want)),
+             f"    {F('hmacx')}(48, ia, 0, {len(key)}, ib, 0, {len(msg)}, res, 0)"], "same(48)")
+    # HKDF-Expand-Label with SHA-384 (TLS_AES_256_GCM_SHA384): 48-octet secret, transcript-hash context
+    def xl384(lab, ctx, n):
+        sec = hashlib.sha384(b"kosha 384 secret").digest()
+        info = n.to_bytes(2, "big") + bytes([6 + len(lab)]) + b"tls13 " + lab + bytes([len(ctx)]) + ctx
+        want = hmac.new(sec, info + b"\x01", "sha384").digest()[:n]
+        test(f"expand-label sha384 {lab.decode()!r} {n} octets (reference)", [fill("ia", sec), fill("ib", lab), fill("ic", ctx), fill("exp", want),
+             f"    {F('hash_test')}(48)", f"    {F('expand_label')}(ia, 0, ib, {len(lab)}, ic, 0, {len(ctx)}, {n}, res, 0)", f"    {F('hash_test')}(32)"], f"same({n})")
+    xl384(b"derived", hashlib.sha384(b"").digest(), 48)
+    xl384(b"key", b"", 32)
+    xl384(b"iv", b"", 12)
     # HMAC (RFC 4231 cases 1 and 2)
     for key, msg, want in [(b"\x0b" * 20, b"Hi There", "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"),
                            (b"Jefe", b"what do ya want for nothing?", "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")]:
@@ -250,6 +271,24 @@ if mode == "all":
     for n in (1, 15, 16, 17, 47, 48, 49, 63, 64, 65, 111, 112, 113, 255, 700):
         gcm(f"aes-128-gcm {n} octets, record header as associated data (reference)", gkey, gnon, gaad, bytes((7 * i + n) & 255 for i in range(n)))
     gcm("aes-128-gcm 200 octets of ff, key and nonce of ff (reference)", b"\xff" * 16, b"\xff" * 12, b"\xff" * 5, b"\xff" * 200)
+    # AES-256-GCM (v0.9.10, TLS_AES_256_GCM_SHA384): gcm_test modes 2 (open) and 3 (seal)
+    def gcm256(label, key, nonce, aad, pt):
+        sealed = ref.gcm_seal(key, nonce, aad, pt)
+        test(label + ": seal", [fill("ia", key), fill("ib", nonce), fill("ic", aad), fill("res", pt), fill("exp", sealed),
+             f"    {F('gcm_test')}(ia, ib, ic, {len(aad)}, res, {len(pt)}, 3)"], f"same({len(sealed)})")
+        test(label + ": open", [fill("ia", key), fill("ib", nonce), fill("ic", aad), fill("res", sealed), fill("exp", pt),
+             f"    var ok = {F('gcm_test')}(ia, ib, ic, {len(aad)}, res, {len(pt)}, 2)", "    if ok == 1 {", f"        ok = same({len(pt)})", "    }"], "ok")
+        return sealed
+    for no, (k_, n_, a_, p_, _) in enumerate(ref.GCM256_CASES):
+        gcm256(f"aes-256-gcm specification test case {no + 13}", hx(k_), hx(n_), hx(a_), hx(p_))
+    gkey2 = hashlib.sha256(b"gcm256 key").digest()
+    for n in (17, 64, 65, 113, 700):
+        gcm256(f"aes-256-gcm {n} octets, record header as associated data (reference)", gkey2, gnon, gaad, bytes((7 * i + n) & 255 for i in range(n)))
+    sealed2 = ref.gcm_seal(gkey2, gnon, gaad, b"forty-one octets that must stay sealed...")
+    bad = bytearray(sealed2)
+    bad[-1] ^= 1
+    test("aes-256-gcm forged (last tag octet): refused, buffer left as it was", [fill("ia", gkey2), fill("ib", gnon), fill("ic", gaad), fill("res", bad), fill("exp", bad),
+         f"    var ok = {F('gcm_test')}(ia, ib, ic, 5, res, {len(sealed2) - 16}, 2)", "    var r = 0", "    if ok == 0 {", f"        r = same({len(bad)})", "    }"], "r")
     sealed = ref.gcm_seal(gkey, gnon, gaad, b"sixty-one octets of text that must not come out when forged....")
     for where, what in ((0, "first ciphertext octet"), (len(sealed) - 17, "last ciphertext octet"), (len(sealed) - 16, "first tag octet"), (len(sealed) - 1, "last tag octet")):
         bad = bytearray(sealed)
@@ -372,15 +411,15 @@ elif mode.startswith("ct-"):
         test("", [fill("ia", d.to_bytes(32, "big")), fill("ib", h1), f"    {F('ecdsa_test')}(ia, ib, res)"])
         r_, s_ = ref.ecdsa_sign(d, h1)
         open(sys.argv[1] + ".shape", "w").write(f"{len(ref.der_int(r_))} {len(ref.der_int(s_))} {(32 - (r_.bit_length() + 7) // 8)} {(32 - (s_.bit_length() + 7) // 8)}\n")
-    elif prim in ("gcm", "gcmopen", "chacha", "chachaopen"):
+    elif prim in ("gcm", "gcmopen", "gcm256", "chacha", "chachaopen"):
         g = prim.startswith("gcm")
-        key = rnd("key", 16 if g else 32)
+        key = rnd("key", 16 if prim in ("gcm", "gcmopen") else 32)
         nonce = rnd("nonce", 12)
         aad = bytes([23, 3, 3, 4, 17])
         pt = rnd("pt", 1024)
         data = pt if not prim.endswith("open") else (ref.gcm_seal(key, nonce, aad, pt) if g else ref.aead_seal(key, nonce, aad, pt))
         test("", [fill("ia", key), fill("ib", nonce), fill("ic", aad), fill("res", data),
-                  f"    {F('gcm_test' if g else 'aead_test')}(ia, ib, ic, 5, res, 1024, {0 if prim.endswith('open') else 1})"])
+                  f"    {F('gcm_test' if g else 'aead_test')}(ia, ib, ic, 5, res, 1024, {3 if prim == 'gcm256' else 0 if prim.endswith('open') else 1})"])
     else:
         raise SystemExit(f"unknown primitive {prim}")
 elif mode == "sha1k":

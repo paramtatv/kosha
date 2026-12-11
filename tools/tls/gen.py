@@ -19,7 +19,7 @@ NAMES = {
     "tls_seal": "खण्डमुद्रणम्", "tls_close": "वाहसमापनम्", "tls_outlen": "निर्गमदैर्घ्यम्",
     "tls_state": "वाहावस्था", "tls_alpn": "वाहसन्धिः", "tls_alert": "वाहदोषः",
     # public primitives (also used by the vector tests)
-    "sha256": "सारः२५६", "hmac": "सारमुद्रा", "hkdf_expand": "कुञ्जीविस्तारः", "expand_label": "नामविस्तारः",
+    "sha256": "सारः२५६", "hmac": "सारमुद्रा", "sha384": "सारः३८४", "hmacx": "सारमुद्राविस्तृता", "hash_test": "सारपरीक्षा", "hkdf_expand": "कुञ्जीविस्तारः", "expand_label": "नामविस्तारः",
     "x25519": "वक्रविनिमयः", "poly_test": "बहुपदमुद्रा", "aead_test": "गुप्तमुद्रा", "chacha_test": "धारापरीक्षा",
     "hello_test": "अभिवादनपरीक्षा", "ecdsa_test": "वक्रहस्ताक्षरपरीक्षा", "ecmul_test": "वक्रगुणनपरीक्षा", "cert_test": "पत्रपरीक्षा",
     # client certificates and what the server certificate is
@@ -52,18 +52,22 @@ def block(text):
 # --------------------------------------------------------------------------- header
 E("module tls")
 E("import `वक्रमुद्रा`")
+E("import `गूढलेखः`")
 E()
 block("""
 # ============================================================================
 # गुप्तवाहः (tls13.t1) - KoshaDB pure Sassembly TLS 1.3 server (RFC 8446)
-#   TLS 1.3 only. Cipher suites TLS_CHACHA20_POLY1305_SHA256 (0x1303, taken whenever the client offers it)
-#   and TLS_AES_128_GCM_SHA256 (0x1301, bit-sliced AES and a table-free GHASH, see tools/tls/gen_aes.py);
+#   TLS 1.3 only. Cipher suites TLS_CHACHA20_POLY1305_SHA256 (0x1303, taken whenever the client offers it),
+#   TLS_AES_128_GCM_SHA256 (0x1301, bit-sliced AES and a table-free GHASH, see tools/tls/gen_aes.py) and
+#   (v0.9.10) TLS_AES_256_GCM_SHA384 (0x1302, taken only when the client offers neither of the others);
 #   key exchange x25519 (0x001d, with HelloRetryRequest); server certificate key Ed25519 (0x0807) or
 #   ECDSA P-256 (0x0403). Client certificates: Ed25519 or P-256 keys, up to two intermediate CAs, the
-#   extensions basicConstraints / keyUsage / extendedKeyUsage, a revocation list of fingerprints; CA
-#   certificates may have RSA-2048 keys (sha256WithRSAEncryption is verified, see tools/tls/gen_rsa.py).
-#   No PSK / session tickets / 0-RTT, no RSA server key and no RSA client key.
-#   - FIPS 180-4 SHA-256 (incremental, any length), RFC 2104 HMAC, RFC 5869 HKDF
+#   extensions basicConstraints / keyUsage / extendedKeyUsage / subjectAltName / nameConstraints, a
+#   revocation list of fingerprints; CA certificates may have RSA-2048 keys (sha256WithRSAEncryption is
+#   verified, see tools/tls/gen_rsa.py). No PSK / session tickets / 0-RTT, no RSA server key and no RSA
+#   client key.
+#   - FIPS 180-4 SHA-256 and SHA-384 (incremental, any length; the compression functions are those of
+#     src/crypto.t1 and src/ed25519.t1), RFC 2104 HMAC, RFC 5869 HKDF
 #   - RFC 7748 X25519: Montgomery ladder, arithmetic conditional swap, no branch or
 #     index depends on the scalar (same instruction count for every scalar); the field
 #     arithmetic is the Ed25519 module's (one copy of it in the image)
@@ -99,8 +103,8 @@ from gen_p256 import EC_WORDS
 
 GARR = [
     # SHA-256 / HMAC / HKDF
-    ("kk", "w", 64), ("sh", "w", 8), ("sw", "w", 64), ("sb", "b", 64),
-    ("hk", "b", 64), ("hp", "b", 64), ("hd", "b", 32), ("inf", "b", 160), ("xo", "b", 64), ("lab", "b", 16),
+    ("sb", "b", 128),
+    ("hk", "b", 128), ("hp", "b", 128), ("hd", "b", 48), ("inf", "b", 160), ("xo", "b", 64), ("lab", "b", 16),
     # ChaCha20 / Poly1305 / AEAD
     ("cs", "w", 16), ("cwa", "w", 16), ("ks", "b", 64), ("nn", "b", 12), ("ad", "b", 16), ("pw", "w", 16), ("pys", "b", 16),
     ("pyb", "b", 16), ("tg", "b", 16),
@@ -109,19 +113,20 @@ GARR = [
     # TLS connection state
     ("seed", "b", 32), ("cert", "b", 8192), ("ent", "b", 32),
     ("tr", "b", 32768), ("hs", "b", 16640), ("sid", "b", 32), ("cpub", "b", 32), ("spriv", "b", 32),
-    ("spub", "b", 32), ("shs", "b", 32), ("srnd", "b", 32), ("th", "b", 32), ("z32", "b", 32), ("eh", "b", 32),
-    ("der", "b", 32), ("hss", "b", 32), ("chs", "b", 32), ("shx", "b", 32), ("ms", "b", 32), ("cap", "b", 32),
-    ("sap", "b", 32), ("rk", "b", 32), ("riv", "b", 12), ("wk", "b", 32), ("wiv", "b", 12), ("fk", "b", 32),
-    ("cvd", "b", 32), ("fl", "b", 12288), ("sg", "b", 64), ("cvm", "b", 130), ("mb", "b", 33), ("al", "b", 8),
-    ("cfk", "b", 32), ("spk", "b", 32),
+    ("spub", "b", 32), ("shs", "b", 32), ("srnd", "b", 32), ("th", "b", 48), ("z32", "b", 48), ("eh", "b", 48),
+    ("der", "b", 48), ("hss", "b", 48), ("chs", "b", 48), ("shx", "b", 48), ("ms", "b", 48), ("cap", "b", 48),
+    ("sap", "b", 48), ("rk", "b", 32), ("riv", "b", 12), ("wk", "b", 32), ("wiv", "b", 12), ("fk", "b", 48),
+    ("cvd", "b", 48), ("fl", "b", 12288), ("sg", "b", 64), ("cvm", "b", 146), ("mb", "b", 33), ("al", "b", 8),
+    ("cfk", "b", 48), ("spk", "b", 32),
     # P-256 / ECDSA
     ("ec", "w", EC_WORDS), ("wg", "b", 262), ("wq", "b", 262), ("exb", "b", 32), ("kb", "b", 32), ("ech", "b", 32), ("rv", "b", 32),
     ("rkk", "b", 32), ("rm", "b", 97), ("nbb", "b", 32), ("sgr", "b", 33), ("sgs", "b", 33), ("cvh", "b", 32),
     # client certificates
     ("cca", "b", 4096), ("capk", "b", 300), ("rw", "w", 490), ("rem", "b", 256), ("casub", "b", 512), ("cpk", "b", 65), ("ccn", "b", 64),
     ("vm", "b", 1024), ("vs", "b", 64), ("vk", "b", 32), ("rvk", "b", 2048),
+    ("nso", "w", 4), ("nsl", "w", 4), ("nao", "w", 4), ("nae", "w", 4),
     # AES-128-GCM
-    ("aw", "w", 24), ("rkp", "w", 176), ("gh", "w", 12), ("akb", "b", 64), ("ark", "b", 176), ("gk", "b", 32),
+    ("aw", "w", 24), ("rkp", "w", 240), ("gh", "w", 12), ("akb", "b", 64), ("ark", "b", 240), ("gk", "b", 64),
     ("gkv", "b", 2), ("gtm", "b", 16),
 ]
 for n, t, sz in GARR:
@@ -130,20 +135,24 @@ for g in ["ready", "sbn", "stot", "adn", "certn", "trn", "hsn", "sidn", "st", "e
           "flen", "alno", "vok", "kok", "cok", "sokone", "soktwo", "gok", "hrr", "creq", "cst", "ccs", "ccnl", "casl",
           "tnow", "skind", "ssig", "ecrdy", "sgerr", "dtag", "dlen", "dval", "xtbs", "xtbl", "xsig", "xsgo", "xsgl",
           "xiso", "xisl", "xsuo", "xsul", "xnbf", "xnaf", "xkind", "xpko", "xpkl", "xcno", "xcnl",
-          "xca", "xpl", "xku", "xeku", "xcrit", "cakind", "capl", "ckind", "rvn", "suite", "gyh", "gyl", "capkl", "rn0", "fend", "rcvn", "lfr", "gtrdy", "cbrdy", "jinf"]:
+          "xca", "xpl", "xku", "xeku", "xcrit", "cakind", "capl", "ckind", "rvn", "suite", "gyh", "gyl", "capkl", "rn0", "fend", "rcvn", "lfr", "gtrdy", "cbrdy", "jinf", "hcur", "hl", "csb", "akl", "xsao", "xsae", "xnco", "xnce", "canco", "cance"]:
     E(f"global {g} = 0")
 E()
 
-# --------------------------------------------------------------------------- SHA-256
-K256 = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]
-IV256 = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
+# --------------------------------------------------------------------------- SHA-256 / SHA-384
+# v0.9.10: the compression functions are the other modules' (SHA-256: गूढलेखः, src/crypto.t1, also used for
+# SCRAM and the data-file tags; SHA-512: वक्रमुद्रा, src/ed25519.t1, used for Ed25519), so the image holds one
+# copy of each. This module keeps the incremental buffer, the padding and HMAC / HKDF over both hashes.
+SHA384_IV = [0xcbbb9d5dc1059ed8, 0x629a292a367cd507, 0x9159015a3070dd17, 0x152fecd8f70e5939,
+             0x67332667ffc00b31, 0x8eb44a8768581511, 0xdb0c2e0d64f98fa7, 0x47b5481dbefa4fa4]
+CST = "`गूढलेखःॱशास्थितिः`"
+
+
+def rotl(x, n):
+    return f"((({x} << {n}) & {M32}) + ({x} >> {32 - n}))"
+
+
+XST = "`वक्रमुद्राॱशास्थ`"
 
 E("# Little-endian octets of v, n of them (at most 7), into a[p ..].")
 block("""
@@ -159,270 +168,225 @@ fn pk(a[], p, v, n)
 end
 """)
 E()
-E("fn kset(p, v)")
-E("    kk[p] = v")
-E("    return 0")
-E("end")
-E()
-E("# Sizes every module array and loads the SHA-256 constants. Idempotent; every public routine calls it.")
+E("# Sizes every module array. Idempotent; every public routine calls it.")
 E("fn setup() pub")
 E("    if ready == 1 {")
 E("        return 0")
 E("    }")
 E("    sizes")
-E("    # the 64 round constants arrive two to a word and are spread out from the top down")
-for i in range(32):
-    E(f"    kset({i}, {K256[2 * i] + (K256[2 * i + 1] << 32)})")
-E("    var j = 32")
-E("    var v = 0")
-E("    while j > 0 {")
-E("        j = j - 1")
-E("        v = kk[j]")
-E(f"        kk[(j << 1) + 1] = (v >> 32) & {M32}")
-E(f"        kk[j << 1] = v & {M32}")
-E("    }")
+E("    `वक्रमुद्राॱवक्रसज्जा`()")
+E("    hl = 32")
 E("    nine[0] = 9")
 E("    ready = 1")
 E("    return 1")
 E("end")
 E()
-
-
-def rotr(x, n):
-    return f"(({x} >> {n}) + (({x} << {32 - n}) & {M32}))"
-
-
-def rotl(x, n):
-    return f"((({x} << {n}) & {M32}) + ({x} >> {32 - n}))"
-
-
-E("# One SHA-256 compression of the 64 octets at a[p ..]; the state sh[0..7] is updated in place.")
-E("fn sha_block(a[], p)")
+E("# One compression of the block a[p ..] (64 octets for SHA-256, 128 for SHA-384) into the state of hash hcur.")
 block(f"""
-    var t = 0
-    var q = 0
-    while t < 16 {{
-        q = p + (t << 2)
-        sw[t] = (a[q] << 24) + (a[q + 1] << 16) + (a[q + 2] << 8) + a[q + 3]
-        t = t + 1
+fn sha_block(a[], p)
+    if hcur == 32 {{
+        `गूढलेखःॱखण्डभारः`(a, p)
+        return 0
     }}
-    var x = 0
-    var y = 0
-    var g1 = 0
-    var g2 = 0
-    var g3 = 0
-    var s0 = 0
-    var s1 = 0
-    while t < 64 {{
-        x = sw[t - 15]
-        y = sw[t - 2]
-        g1 = {rotr('x', 7)}
-        g2 = {rotr('x', 18)}
-        g3 = x >> 3
-        s0 = g1 ^ g2
-        s0 = s0 ^ g3
-        g1 = {rotr('y', 17)}
-        g2 = {rotr('y', 19)}
-        g3 = y >> 10
-        s1 = g1 ^ g2
-        s1 = s1 ^ g3
-        sw[t] = (sw[t - 16] + s0 + sw[t - 7] + s1) & {M32}
-        t = t + 1
+    var i = 0
+    while i < 128 {{
+        `वक्रमुद्राॱशापात्र`[i] = a[p + i]
+        i = i + 1
     }}
-    var a0 = sh[0]
-    var a1 = sh[1]
-    var a2 = sh[2]
-    var a3 = sh[3]
-    var a4 = sh[4]
-    var a5 = sh[5]
-    var a6 = sh[6]
-    var a7 = sh[7]
-    var t1 = 0
-    var t2 = 0
-    var ch = 0
-    var mj = 0
-    t = 0
-    while t < 64 {{
-        g1 = {rotr('a4', 6)}
-        g2 = {rotr('a4', 11)}
-        g3 = {rotr('a4', 25)}
-        s1 = g1 ^ g2
-        s1 = s1 ^ g3
-        ch = (a4 & a5) + (({M32} - a4) & a6)
-        t1 = (a7 + s1 + ch + kk[t] + sw[t]) & {M32}
-        g1 = {rotr('a0', 2)}
-        g2 = {rotr('a0', 13)}
-        g3 = {rotr('a0', 22)}
-        s0 = g1 ^ g2
-        s0 = s0 ^ g3
-        x = a0 ^ a1
-        mj = (a0 & a1) + (a2 & x)
-        t2 = (s0 + mj) & {M32}
-        a7 = a6
-        a6 = a5
-        a5 = a4
-        a4 = (a3 + t1) & {M32}
-        a3 = a2
-        a2 = a1
-        a1 = a0
-        a0 = (t1 + t2) & {M32}
-        t = t + 1
+    `वक्रमुद्राॱशासंपीडनम्`(0)
+    return 0
+end
+
+# Start a hash: h = 32 SHA-256, 48 SHA-384.
+fn sha_init(h)
+    hcur = h
+    sbn = 0
+    stot = 0
+    if h == 32 {{
+        `गूढलेखःॱशाआरम्भः`()
+        return 0
     }}
 """)
-for i in range(8):
-    E(f"    sh[{i}] = (sh[{i}] + a{i}) & {M32}")
-E("    return 0")
-E("end")
-E()
-E("fn sha_init()")
-for i, v in enumerate(IV256):
-    E(f"    sh[{i}] = {v}")
-E("    sbn = 0")
-E("    stot = 0")
-E("    return 0")
-E("end")
-E()
-block("""
+for i, v in enumerate(SHA384_IV):
+    E(f"    {XST}[{i}] = {v}")
+block(f"""
+    return 0
+end
+
 # Absorb a[p .. p+n). Whole blocks are compressed straight from a[] when the buffer is empty.
 fn sha_upd(a[], p, n)
     var i = 0
     var left = 0
+    var bs = 64 + ((hcur - 32) << 2)
     stot = stot + n
-    while i < n {
+    while i < n {{
         left = n - i
-        if sbn == 0 {
-            while left > 63 {
+        if sbn == 0 {{
+            while left > (bs - 1) {{
                 sha_block(a, p + i)
-                i = i + 64
-                left = left - 64
-            }
-        }
-        if left > 0 {
+                i = i + bs
+                left = left - bs
+            }}
+        }}
+        if left > 0 {{
             sb[sbn] = a[p + i]
             sbn = sbn + 1
             i = i + 1
-            if sbn == 64 {
+            if sbn == bs {{
                 sha_block(sb, 0)
                 sbn = 0
-            }
-        }
-    }
+            }}
+        }}
+    }}
     return 0
 end
 
-# Pad, finish and write the 32-octet digest to o[op ..].
+# Pad, finish and write the digest (hcur octets) to o[op ..]. The length field is 8 octets for SHA-256 and 16
+# for SHA-384 (its upper half is zero here).
 fn sha_fin(o[], op)
     var bits = stot << 3
+    var bs = 64 + ((hcur - 32) << 2)
+    var lf = bs - (bs >> 3)
     sb[sbn] = 128
     sbn = sbn + 1
-    if sbn > 56 {
-        while sbn < 64 {
+    if sbn > lf {{
+        while sbn < bs {{
             sb[sbn] = 0
             sbn = sbn + 1
-        }
+        }}
         sha_block(sb, 0)
         sbn = 0
-    }
-    while sbn < 56 {
+    }}
+    while sbn < (bs - 8) {{
         sb[sbn] = 0
         sbn = sbn + 1
-    }
+    }}
     var j = 0
     var sf = 0
-    while j < 8 {
+    while j < 8 {{
         sf = (7 - j) << 3
-        sb[56 + j] = (bits >> sf) & 255
+        sb[sbn + j] = (bits >> sf) & 255
         j = j + 1
-    }
+    }}
     sha_block(sb, 0)
     sbn = 0
     j = 0
-    var wd = 0
     var v = 0
-    while j < 8 {
-        v = sh[j]
-        wd = op + (j << 2)
-        o[wd] = (v >> 24) & 255
-        o[wd + 1] = (v >> 16) & 255
-        o[wd + 2] = (v >> 8) & 255
-        o[wd + 3] = v & 255
+    while j < hcur {{
+        if hcur == 32 {{
+            v = {CST}[j >> 2]
+            sf = (3 - (j & 3)) << 3
+        }} else {{
+            v = {XST}[j >> 3]
+            sf = (7 - (j & 7)) << 3
+        }}
+        o[op + j] = (v >> sf) & 255
         j = j + 1
-    }
-    return 32
+    }}
+    return hcur
 end
 
 # SHA-256 of m[mp .. mp+n) into o[op .. op+32)
 fn sha256(m[], mp, n, o[], op) pub
     setup()
-    sha_init()
+    sha_init(32)
     sha_upd(m, mp, n)
     sha_fin(o, op)
     return 32
 end
 
-# HMAC-SHA256 with key k[kp .. kp+kn) (kn <= 64) over m[mp .. mp+mn) into o[op .. op+32)
-fn hmac(k[], kp, kn, m[], mp, mn, o[], op) pub
-    setup()
+# HMAC with hash h (32 SHA-256, 48 SHA-384) and key k[kp .. kp+kn) (kn <= 64) over m[mp .. mp+mn) into
+# o[op .. op+h)
+fn hmacx(h, k[], kp, kn, m[], mp, mn, o[], op) pub
+    var bs = 64 + ((h - 32) << 2)
     var i = 0
-    while i < 64 {
+    while i < bs {{
         hk[i] = 0
         i = i + 1
-    }
+    }}
     i = 0
-    while i < kn {
+    while i < kn {{
         hk[i] = k[kp + i]
         i = i + 1
-    }
+    }}
     i = 0
-    while i < 64 {
+    while i < bs {{
         hp[i] = hk[i] ^ 54
         i = i + 1
-    }
-    sha_init()
-    sha_upd(hp, 0, 64)
+    }}
+    sha_init(h)
+    sha_upd(hp, 0, bs)
     sha_upd(m, mp, mn)
     sha_fin(hd, 0)
     i = 0
-    while i < 64 {
+    while i < bs {{
         hp[i] = hk[i] ^ 92
         i = i + 1
-    }
-    sha_init()
-    sha_upd(hp, 0, 64)
-    sha_upd(hd, 0, 32)
+    }}
+    sha_init(h)
+    sha_upd(hp, 0, bs)
+    sha_upd(hd, 0, h)
     sha_fin(o, op)
-    return 32
+    return h
 end
 
-# RFC 5869 HKDF-Expand: prk[pp .. pp+32), info[0 .. n) (n <= 90), ln <= 64 octets into o[op ..]
+# SHA-384 of m[mp .. mp+n) into o[op .. op+48) (vector tests)
+fn sha384(m[], mp, n, o[], op) pub
+    setup()
+    sha_init(48)
+    sha_upd(m, mp, n)
+    sha_fin(o, op)
+    return 48
+end
+
+# The hash of expand_label (32 SHA-256, 48 SHA-384) for the vector tests; a connection sets it from its suite.
+fn hash_test(h) pub
+    setup()
+    hl = h
+    return h
+end
+
+# HMAC-SHA256 with key k[kp .. kp+kn) (kn <= 64) over m[mp .. mp+mn) into o[op .. op+32)
+fn hmac(k[], kp, kn, m[], mp, mn, o[], op) pub
+    setup()
+    return hmacx(32, k, kp, kn, m, mp, mn, o, op)
+end
+
+# HKDF-Extract with the hash of this connection (hl octets): HMAC(salt s[0 .. hl), ikm m[0 .. hl)) into o[0 ..]
+fn hext(s[], m[], o[])
+    return hmacx(hl, s, 0, hl, m, 0, hl, o, 0)
+end
+
+# RFC 5869 HKDF-Expand with SHA-256: prk[pp .. pp+32), info[0 .. n) (n <= 90), ln <= 64 octets into o[op ..]
 fn hkdf_expand(prk[], pp, info[], n, ln, o[], op) pub
     setup()
     var i = 0
-    while i < n {
+    while i < n {{
         inf[32 + i] = info[i]
         i = i + 1
-    }
+    }}
     inf[32 + n] = 1
     hmac(prk, pp, 32, inf, 32, n + 1, xo, 0)
-    if ln > 32 {
+    if ln > 32 {{
         i = 0
-        while i < 32 {
+        while i < 32 {{
             inf[i] = xo[i]
             i = i + 1
-        }
+        }}
         inf[32 + n] = 2
         hmac(prk, pp, 32, inf, 0, n + 33, xo, 32)
-    }
+    }}
     i = 0
-    while i < ln {
+    while i < ln {{
         o[op + i] = xo[i]
         i = i + 1
-    }
+    }}
     return ln
 end
 
-# RFC 8446 HKDF-Expand-Label(secret, label, context, length <= 32).
-# The label (without "tls13 ") is lb[0 .. ln); the context is cx[cp .. cp+cn).
+# RFC 8446 HKDF-Expand-Label(secret, label, context, length <= hl) with the hash of this connection (hl = 32
+# SHA-256, 48 SHA-384; the secret is hl octets). The label (without "tls13 ") is lb[0 .. ln); the context is
+# cx[cp .. cp+cn).
 fn expand_label(sec[], sp, lb[], ln, cx[], cp, cn, olen, o[], op) pub
     setup()
     var i = 0
@@ -435,25 +399,25 @@ fn expand_label(sec[], sp, lb[], ln, cx[], cp, cn, olen, o[], op) pub
     inf[38] = 49
     inf[39] = 51
     inf[40] = 32
-    while i < ln {
+    while i < ln {{
         inf[41 + i] = lb[i]
         i = i + 1
-    }
+    }}
     var q = 41 + ln
     inf[q] = cn
     i = 0
-    while i < cn {
+    while i < cn {{
         inf[q + 1 + i] = cx[cp + i]
         i = i + 1
-    }
+    }}
     var n = q + 1 + cn
     inf[n] = 1
-    hmac(sec, sp, 32, inf, 32, n - 31, xo, 0)
+    hmacx(hl, sec, sp, hl, inf, 32, n - 31, xo, 0)
     i = 0
-    while i < olen {
+    while i < olen {{
         o[op + i] = xo[i]
         i = i + 1
-    }
+    }}
     return olen
 end
 """)
@@ -709,7 +673,8 @@ end
 # mode 1: encrypt, then write the tag to b[p+n .. p+n+16); returns 1.
 # mode 0: check the tag at b[p+n ..] in constant time; decrypt and return 1 only when it is right, else 0.
 fn aead(k[], kp, b[], p, n, mode)
-    if suite == 1 {
+    if suite > 0 {
+        akl = 16 << (suite >> 1)
         return gcm(k, kp, b, p, n, mode)
     }
     cha_key(k, kp)
@@ -946,6 +911,7 @@ fn tls_init(sd[], ct[], cn, en[]) pub
     sgerr = 0
     rvn = 0
     suite = 0
+    hl = 32
     gkv[0] = 0
     gkv[1] = 0
     if cert_scan(cert, 0, certn) == 0 {
@@ -1035,6 +1001,8 @@ fn tls_client_ca(ca[], n, tm) pub
     capkl = xpkl
     cakind = xkind
     capl = xpl
+    canco = xnco
+    cance = xnce
     tnow = tm
     creq = 1
     return 1
@@ -1096,7 +1064,7 @@ fn tls_cert_key() pub
 end
 
 # The cipher suite of this connection: 0 = TLS_CHACHA20_POLY1305_SHA256, 1 = TLS_AES_128_GCM_SHA256 (taken only
-# when the client does not offer the first).
+# when the client does not offer the first), 2 = TLS_AES_256_GCM_SHA384 (only when it offers neither).
 fn tls_suite() pub
     return suite
 end
@@ -1244,14 +1212,14 @@ end
 # key and IV from a traffic secret
 fn traffic_keys(sec[], k[], iv[])
     var n = lab_key()
-    expand_label(sec, 0, lab, n, z32, 0, 0, 32 - (suite << 4), k, 0)
+    expand_label(sec, 0, lab, n, z32, 0, 0, 32 - ((suite & 1) << 4), k, 0)
     n = lab_iv()
     expand_label(sec, 0, lab, n, z32, 0, 0, 12, iv, 0)
     return 0
 end
 
 fn tr_hash()
-    sha_init()
+    sha_init(hl)
     sha_upd(tr, 0, trn)
     sha_fin(th, 0)
     return 0
@@ -1406,19 +1374,41 @@ fn hello_parse()
         return 50
     }
     i = 0
-    suite = 1
+    var cv = 0
+    var ca = 0
+    var cb = 0
+    var cc = 0
     while (i + 1) < cl {
         if hs[p + i] == 19 {
-            if hs[p + i + 1] == 3 {
-                cok = 1
-                suite = 0
+            cv = hs[p + i + 1]
+            if cv == 3 {
+                cc = 1
             }
-            if hs[p + i + 1] == 1 {
-                cok = 1
+            if cv == 1 {
+                ca = 1
+            }
+            if cv == 2 {
+                cb = 1
             }
         }
         i = i + 2
     }
+    # v0.9.10: TLS_CHACHA20_POLY1305_SHA256 before TLS_AES_128_GCM_SHA256 before TLS_AES_256_GCM_SHA384
+    # (suite 0, 1, 2; csb is the second octet of the suite's number, hl the length of its hash)
+    suite = 2
+    csb = 2
+    hl = 48
+    if ca == 1 {
+        suite = 1
+        csb = 1
+        hl = 32
+    }
+    if cc == 1 {
+        suite = 0
+        csb = 3
+        hl = 32
+    }
+    cok = (ca + cb) + cc
     p = p + cl
     var ml = hs[p]
     p = p + 1 + ml
@@ -1498,7 +1488,7 @@ end
 # Ephemeral key and server random from the entropy and the ClientHello, then both X25519 operations.
 # Returns 1, or 0 when the shared secret is all zero.
 fn hello_keys()
-    sha_init()
+    sha_init(32)
     sha_upd(hs, 0, hsn)
     sha_fin(mb, 1)
     mb[0] = 1
@@ -1531,7 +1521,7 @@ fn build_server_hello()
     }
     var q = 39 + sidn
     fl[q] = 19
-    fl[q + 1] = 3 - (suite << 1)
+    fl[q + 1] = csb
     fl[q + 2] = 0
     fl[q + 3] = 0
     fl[q + 4] = 46
@@ -1560,20 +1550,20 @@ end
 # Early secret, handshake secret, handshake traffic secrets and keys, master secret.
 fn schedule_handshake()
     var n = 0
-    hmac(z32, 0, 32, z32, 0, 32, der, 0)
-    sha_init()
+    hext(z32, z32, der)
+    sha_init(hl)
     sha_fin(eh, 0)
     n = lab_derived()
-    expand_label(der, 0, lab, n, eh, 0, 32, 32, der, 0)
-    hmac(der, 0, 32, shs, 0, 32, hss, 0)
+    expand_label(der, 0, lab, n, eh, 0, hl, hl, der, 0)
+    hmacx(hl, der, 0, hl, shs, 0, 32, hss, 0)
     tr_hash()
     n = lab_chs()
-    expand_label(hss, 0, lab, n, th, 0, 32, 32, chs, 0)
+    expand_label(hss, 0, lab, n, th, 0, hl, hl, chs, 0)
     n = lab_shs()
-    expand_label(hss, 0, lab, n, th, 0, 32, 32, shx, 0)
+    expand_label(hss, 0, lab, n, th, 0, hl, hl, shx, 0)
     n = lab_derived()
-    expand_label(hss, 0, lab, n, eh, 0, 32, 32, der, 0)
-    hmac(der, 0, 32, z32, 0, 32, ms, 0)
+    expand_label(hss, 0, lab, n, eh, 0, hl, hl, der, 0)
+    hext(der, z32, ms)
     traffic_keys(shx, wk, wiv)
     traffic_keys(chs, rk, riv)
     wseq = 0
@@ -1600,8 +1590,8 @@ def lit(arr, pos, data, ind="    "):
     return out
 
 
-E("# The octets a CertificateVerify signature covers into cvm[0 .. 130): 64 spaces, the context string of the")
-E("# server (c = 115) or the client (c = 99), a zero octet and the transcript hash th[].")
+E("# The octets a CertificateVerify signature covers into cvm[0 .. 98 + hl): 64 spaces, the context string of the")
+E("# server (c = 115) or the client (c = 99), a zero octet and the transcript hash th[] (hl octets).")
 E("fn cv_text(c)")
 E("    var i = 0")
 E("    while i < 64 {")
@@ -1615,7 +1605,7 @@ for ln in lit("cvm", 73, b"client", "        "):
     E(ln)
 E("    }")
 E("    i = 0")
-E("    while i < 32 {")
+E("    while i < hl {")
 E("        cvm[98 + i] = th[i]")
 E("        i = i + 1")
 E("    }")
@@ -1716,9 +1706,7 @@ block("""
     fl[q + 2] = 0
     fl[q + 6] = 0
     if skind == 2 {
-        sha_init()
-        sha_upd(cvm, 0, 130)
-        sha_fin(cvh, 0)
+        sha256(cvm, 0, 98 + hl, cvh, 0)
         n = ec_sign(cvh, 0, fl, q + 8)
         if n == 0 {
             sgerr = 1
@@ -1728,7 +1716,7 @@ block("""
         fl[q + 5] = 3
         fl[q + 7] = n
     } else {
-        `वक्रमुद्राॱज्ञातमुद्रा`(seed, spk, cvm, 130, sg)
+        `वक्रमुद्राॱज्ञातमुद्रा`(seed, spk, cvm, 98 + hl, sg)
         n = 64
         fl[q + 3] = 68
         fl[q + 4] = 8
@@ -1744,22 +1732,22 @@ block("""
     q = q + n + 8
     tr_hash()
     n = lab_fin()
-    expand_label(shx, 0, lab, n, z32, 0, 0, 32, fk, 0)
+    expand_label(shx, 0, lab, n, z32, 0, 0, hl, fk, 0)
     fl[q] = 20
     fl[q + 1] = 0
     fl[q + 2] = 0
-    fl[q + 3] = 32
-    hmac(fk, 0, 32, th, 0, 32, fl, q + 4)
-    tr_add(fl, q, 36)
-    q = q + 36
+    fl[q + 3] = hl
+    hmacx(hl, fk, 0, hl, th, 0, hl, fl, q + 4)
+    tr_add(fl, q, hl + 4)
+    q = q + hl + 4
     flen = q
     tr_hash()
     n = lab_cap()
-    expand_label(ms, 0, lab, n, th, 0, 32, 32, cap, 0)
+    expand_label(ms, 0, lab, n, th, 0, hl, hl, cap, 0)
     n = lab_sap()
-    expand_label(ms, 0, lab, n, th, 0, 32, 32, sap, 0)
+    expand_label(ms, 0, lab, n, th, 0, hl, hl, sap, 0)
     n = lab_fin()
-    expand_label(chs, 0, lab, n, z32, 0, 0, 32, cfk, 0)
+    expand_label(chs, 0, lab, n, z32, 0, 0, hl, cfk, 0)
     return 0
 end
 
@@ -1769,14 +1757,14 @@ fn hello_retry(o[])
     var n = 52 + sidn
     var i = 0
     var q = 0
-    sha_init()
+    sha_init(hl)
     sha_upd(hs, 0, hsn)
     sha_fin(tr, 4)
     tr[0] = 254
     tr[1] = 0
     tr[2] = 0
-    tr[3] = 32
-    trn = 36
+    tr[3] = hl
+    trn = 4 + hl
     fl[0] = 2
     fl[1] = 0
     fl[2] = 0
@@ -1797,7 +1785,7 @@ block("""
     }
     q = 39 + sidn
     fl[q] = 19
-    fl[q + 1] = 3 - (suite << 1)
+    fl[q + 1] = csb
     fl[q + 2] = 0
     fl[q + 3] = 0
     fl[q + 4] = 12
@@ -2009,7 +1997,8 @@ end
 # certificates, each signing the one before it; the last one sent must be signed by the anchor. Every
 # certificate must be inside its validity period (when the time is known), must not be on the revocation list,
 # must not carry an unknown critical extension, and must allow client authentication when it restricts its
-# use. Returns 0 when the chain is accepted (the client's key is then in cpk[], its kind in ckind, its common
+# use. v0.9.10: the names of every certificate below an intermediate CA or the anchor that carries
+# nameConstraints must satisfy them (nc_all; alert 42 otherwise). Returns 0 when the chain is accepted (the client's key is then in cpk[], its kind in ckind, its common
 # name in ccn[]), else the alert number.
 fn chain_check(p0, e)
     var p = p0
@@ -2033,6 +2022,9 @@ fn chain_check(p0, e)
                 }
                 if sig_ok(psa, ptp, ptl, psp, psl, cakind, capk, 0, capkl) != 1 {
                     return 48
+                }
+                if nc_all(cca, canco, cance, idx) == 0 {
+                    return 42
                 }
                 return 0
             }
@@ -2072,6 +2064,16 @@ fn chain_check(p0, e)
                 return 43
             }
             if xpkl > 300 {
+                return 42
+            }
+        }
+        q = der_hdr(hs, xsuo, xsuo + xsul)
+        nso[idx] = dval
+        nsl[idx] = dlen
+        nao[idx] = xsao
+        nae[idx] = xsae
+        if idx > 0 {
+            if nc_all(hs, xnco, xnce, idx) == 0 {
                 return 42
             }
         }
@@ -2201,7 +2203,7 @@ fn client_cv(n, o[])
     tr_hash()
     cv_text(99)
     if ckind == 2 {
-        sha256(cvm, 0, 130, cvh, 0)
+        sha256(cvm, 0, 98 + hl, cvh, 0)
         i = ec_verify(cvh, 0, hs, 8, sl, cpk, 0)
     } else {
         if sl != 64 {
@@ -2212,7 +2214,7 @@ fn client_cv(n, o[])
             vs[i] = hs[8 + i]
             i = i + 1
         }
-        i = `वक्रमुद्राॱहस्ताक्षरपरीक्षा`(cpk, cvm, 130, vs)
+        i = `वक्रमुद्राॱहस्ताक्षरपरीक्षा`(cpk, cvm, 98 + hl, vs)
     }
     if i != 1 {
         send_alert(o, 51)
@@ -2250,13 +2252,13 @@ fn client_msg(n, o[])
         send_alert(o, 10)
         return 0
     }
-    if n != 36 {
+    if n != (hl + 4) {
         send_alert(o, 50)
         return 0
     }
     tr_hash()
-    hmac(cfk, 0, 32, th, 0, 32, cvd, 0)
-    while i < 32 {
+    hmacx(hl, cfk, 0, hl, th, 0, hl, cvd, 0)
+    while i < hl {
         diff = diff + (hs[4 + i] ^ cvd[i])
         i = i + 1
     }
@@ -2343,7 +2345,7 @@ fn hs_enc(pl[], m, o[])
         return 0
     }
     n = lab_upd()
-    expand_label(cap, 0, lab, n, z32, 0, 0, 32, cap, 0)
+    expand_label(cap, 0, lab, n, z32, 0, 0, hl, cap, 0)
     traffic_keys(cap, rk, riv)
     rseq = 0
     if pl[4] == 1 {
@@ -2354,7 +2356,7 @@ fn hs_enc(pl[], m, o[])
         al[4] = 0
         seal_rec(o, 22, al, 0, 5)
         n = lab_upd()
-        expand_label(sap, 0, lab, n, z32, 0, 0, 32, sap, 0)
+        expand_label(sap, 0, lab, n, z32, 0, 0, hl, sap, 0)
         traffic_keys(sap, wk, wiv)
         wseq = 0
     }

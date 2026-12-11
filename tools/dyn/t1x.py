@@ -10,6 +10,12 @@ dynamic-table code (tools/dyn/*.src):
     len(x)               number of elements of array x
     K'WORD'              the word (at most 8 letters) packed into one number, first letter highest
 
+v0.9.10: compile_x makes a read of a 64-bit array named in the source's `cold` lines
+(`cold w name ...`; `cold b name ...` for byte arrays) a call of the routine gw(array, index) (gb) in every
+routine not named in a `hot` line: an inline read costs about 133 octets of image (67 for a byte array), the
+call about 37, and a few instructions more at run time. A line `pack7` makes `msg` send 9 characters of 7 bits
+per call of the routine msg7 instead of 8 per call of msg8.
+
 Everything that runs is the generated .t1; this file only saves typing."""
 import os
 import re
@@ -54,13 +60,43 @@ def pack8(text):
     return out
 
 
+class XExpr(Expr):
+    """Expr whose reads of the arrays in `wset` become calls of the routine `gw`."""
+    wset = {}
+
+    def primary(self):
+        t = self.peek()
+        if t[0] == "id" and t[1] in self.wset and self.i + 1 < len(self.toks) and self.toks[self.i + 1] == ("op", "["):
+            self.take()
+            self.take()
+            idx = self.level(0)
+            self.take("op", "]")
+            return (f"{self.wset[t[1]]} आरभ्य {self.names(t[1])} ऽ {self.wrap(idx)} समाप्तम्", False)
+        return super().primary()
+
+
 def compile_x(src, table, say="say8", msg="msg8"):
     names = Names(table)
     out = []
     ind = 0
     infn = False
+    hot = set()
+    warr = {}
+    for line in src.split("\n"):
+        if line.startswith("hot "):
+            hot.update(line.split()[1:])
+        elif line.startswith("cold "):
+            ws = line.split()
+            for a in ws[2:]:
+                warr[a] = names("gw" if ws[1] == "w" else "gb")
+    cur = [None]
+    pack7 = "\npack7\n" in "\n" + src
 
     def ex(t):
+        if cur[0] is not None and warr and cur[0] not in hot:
+            e = XExpr(t, names)
+            e.wset = warr
+            return e.full()
         return Expr(t, names).full()
 
     def emit(s):
@@ -98,6 +134,8 @@ def compile_x(src, table, say="say8", msg="msg8"):
                 emit("॰ " + s[1:].strip())
                 continue
             w = s.split()
+            if w[0] in ("hot", "cold", "pack7"):
+                continue
             if w[0] == "module":
                 out.append(f"मण्डलम् {names(w[1])} ॥")
             elif w[0] == "import":
@@ -113,6 +151,7 @@ def compile_x(src, table, say="say8", msg="msg8"):
                 emit(f"चरः {names(w[1])} ॱॱ अङ्कः अन्तः {ty} भवति ० ।")
             elif w[0] == "fn":
                 m = re.match(r"fn (\w+)\((.*)\)\s*(pub)?$", s)
+                cur[0] = m.group(1)
                 ps = []
                 for p in [x.strip() for x in m.group(2).split(",") if x.strip()]:
                     if p.endswith("[]w"):
@@ -130,6 +169,7 @@ def compile_x(src, table, say="say8", msg="msg8"):
                 opened = []
                 emit("चरः अव ॱॱ न६४ भवति ० ।")
             elif s == "end":
+                cur[0] = None
                 assert not opened, "unclosed block"
                 out.append("इति")
                 ind = 0
@@ -158,6 +198,16 @@ def compile_x(src, table, say="say8", msg="msg8"):
                 opened.append(0)
             elif w[0] in ("say", "msg"):
                 text = s[s.index('"') + 1:s.rindex('"')].replace("\\n", "\n")
+                if w[0] == "msg" and pack7:
+                    # v0.9.10: 9 characters of 7 bits per call of msg7
+                    fn = names("msg7")
+                    data = text.encode("ascii")
+                    for i in range(0, len(data), 9):
+                        v = 0
+                        for k in range(9):
+                            v = v * 128 + (data[i + k] if i + k < len(data) else 0)
+                        emit(f"अव भवति {fn} {N(v)} ।")
+                    continue
                 fn = names(say if w[0] == "say" else msg)
                 for v in pack8(text):
                     emit(f"अव भवति {fn} {N(v)} ।")

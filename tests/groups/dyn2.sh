@@ -404,7 +404,8 @@ DELETE 1
 D2EXP
     d2_sess "$D2_B" 16353 "$TEST_DIR/d2_b1.sql" > "$TEST_DIR/d2_b1.out"
     cmp -s "$TEST_DIR/d2_b1.out" "$TEST_DIR/d2_b1.exp"
-    # forms that stay refused: 29 errors, and nothing but the count at the end is answered
+    # forms that stay refused: 25 errors; v0.9.10 answers four of the v0.9.9 refusals (id + 1 = 2, id = n, ILIKE,
+    # DISTINCT with GROUP BY - tests/groups/d10_dyn.sh), the rest stay refused
     cat > "$TEST_DIR/d2_b2.sql" <<'D2SQL'
 SELECT id FROM p WHERE (id = 1;
 SELECT id FROM p WHERE id = 1);
@@ -446,10 +447,11 @@ ERROR:  invalid value for the column type (numbers and true/false bare, other ty
 ERROR:  invalid value for the column type (numbers and true/false bare, other types quoted)
 ERROR:  WHERE form not supported for a dynamic table (no expressions or subqueries; at most 16 comparisons)
 ERROR:  column does not exist in this dynamic table
+1
+5
+1
+2
 ERROR:  WHERE form not supported for a dynamic table (no expressions or subqueries; at most 16 comparisons)
-ERROR:  invalid value for the column type (numbers and true/false bare, other types quoted)
-ERROR:  WHERE form not supported for a dynamic table (no expressions or subqueries; at most 16 comparisons)
-ERROR:  invalid value for the column type (numbers and true/false bare, other types quoted)
 ERROR:  WHERE form not supported for a dynamic table (no expressions or subqueries; at most 16 comparisons)
 ERROR:  invalid TIMESTAMP (YYYY-MM-DD [HH:MM[:SS[.ffffff]]])
 ERROR:  column does not exist in this dynamic table
@@ -463,7 +465,11 @@ ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a
 ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
 ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
 ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+blue|2
+green|1
+it's|1
+red|2
+|1
 ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
 ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
 7
@@ -473,7 +479,7 @@ D2EXP
     [ "$(d2_code "$D2_B" 16355 "SELECT id FROM p WHERE (id = 1;")" = "0A000" ]
     [ "$(d2_code "$D2_B" 16355 "SELECT id FROM p ORDER BY id NULLS FIRST;")" = "0A000" ]
     [ "$(d2_code "$D2_B" 16355 "SELECT id FROM p ORDER BY nosuch;")" = "42703" ]
-    echo "✓ Test 44b: dynamic tables - WHERE with OR / AND / NOT / parentheses / IN / BETWEEN and NULL logic, ORDER BY on several columns ASC and DESC with NULLs placed as PostgreSQL does, LIMIT and OFFSET, UPDATE and DELETE with the same WHERE; 29 malformed or unsupported forms refused!"
+    echo "✓ Test 44b: dynamic tables - WHERE with OR / AND / NOT / parentheses / IN / BETWEEN and NULL logic, ORDER BY on several columns ASC and DESC with NULLs placed as PostgreSQL does, LIMIT and OFFSET, UPDATE and DELETE with the same WHERE; 25 malformed or unsupported forms refused!"
 
     # ---- C. GROUP BY and COUNT / SUM / MIN / MAX / AVG, with and without groups, on an empty set, bound
     cat > "$TEST_DIR/d2_c1.sql" <<'D2SQL'
@@ -588,8 +594,8 @@ ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a
 ERROR:  column does not exist in this dynamic table
 ERROR:  column does not exist in this dynamic table
 ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
-ERROR:  column does not exist in this dynamic table
-ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  aggregate functions are not allowed here
+ERROR:  aggregate functions are not allowed here
 ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
 ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
 ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
@@ -784,7 +790,7 @@ café हि 😀|
 last|2
 asha|1
 |{"name": "nested"}
-ERROR:  WHERE form not supported for a dynamic table (no expressions or subqueries; at most 16 comparisons)
+1
 ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
 ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
 ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
@@ -947,7 +953,6 @@ ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a
 ERROR:  statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
 ERROR:  column does not exist in this dynamic table
 ERROR:  column does not exist in this dynamic table
-ERROR:  invalid value for the column type (numbers and true/false bare, other types quoted)
 ERROR:  column reference is ambiguous: write table.column
 ERROR:  column reference is ambiguous: write table.column
 ERROR:  column does not exist in this dynamic table

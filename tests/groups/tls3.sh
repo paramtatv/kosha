@@ -94,15 +94,15 @@ PY
     [ "$(tr '\n' ' ' < "$TEST_DIR/tls3_251.out")" = "S closed " ]
     [ "$(t3_q 18381 "" "SELECT 306;")" = "306" ]
     t3_down
-    # 7. name constraints are not evaluated: a CA that carries them (critical, as RFC 5280 requires) is refused
+    # 7. v0.9.10: name constraints are evaluated (v0.9.9 refused the CA as an unknown critical extension): a
+    #    permitted dNSName subtree does not restrict a client certificate that has no dNSName
     t3_up 18382 18383 --tls-client-ca "$T3_C/root.pem"
     T3_OUT=$(t3_q 18383 "sslcert=$T3_C/ncclient.chain.pem sslkey=$T3_C/ncclient.key" "SELECT 307;")
-    [ "$T3_OUT" != "307" ]
-    grep -qi "unsupported certificate" <<< "$T3_OUT"
+    [ "$T3_OUT" = "307" ]
     [ "$(t3_q 18383 "sslcert=$T3_C/client.pem sslkey=$T3_C/client.key" "SELECT 308;")" = "308" ]
     t3_down
     [ -z "$(ls -a "$T3_D" | grep '^\.tls' || true)" ]
-    echo "✓ Test 50 (tls3): TLS passed through to server processes that take turns (kosha-serve --engine-tls --sessions: channel binding, client certificates, rows seen across sessions, a reader waiting for a transaction, pgbench in three modes, a 35 s idle session, private record type refused) & a name-constrained CA refused verified!"
+    echo "✓ Test 50 (tls3): TLS passed through to server processes that take turns (kosha-serve --engine-tls --sessions: channel binding, client certificates, rows seen across sessions, a reader waiting for a transaction, pgbench in three modes, a 35 s idle session, private record type refused) & a name-constrained CA applied (v0.9.10) verified!"
 else
     echo "✓ Test 50 (tls3): TLS passed through with --sessions skipped (needs psql and openssl)"
 fi

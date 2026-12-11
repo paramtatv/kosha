@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds and runs every test of the TLS 1.3 module in a work directory (nothing is written into the repo).
 #   usage: tools/tls/run_tests.sh WORKDIR [BASE_PORT] [openssl-binary]
-# Steps: generator reproduces src/tls13.t1; published vectors (12 programs, a single one is too large for
+# Steps: generator reproduces src/tls13.t1; published vectors (16 programs, a single one is too large for
 # Stage 1); the 1,000-iteration X25519 vector (native run); equal instruction count of X25519 for different
 # scalars and of the P-256 fixed-base multiplication for k = 1 and k = n - 1; live handshakes against
 # Python ssl and openssl s_client (HelloRetryRequest, ECDSA P-256 certificate, client certificates).
@@ -11,11 +11,11 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 W=${1:?usage: run_tests.sh WORKDIR [BASE_PORT] [openssl-binary]}
 PORT=${2:-16500}
-NP=12
+NP=16
 OPENSSL=${3:-openssl}
 export PYTHONDONTWRITEBYTECODE=1
 mkdir -p "$W/files"
-SRCS="$ROOT/src/ed25519.t1 $ROOT/src/tls13.t1"
+SRCS="$ROOT/src/crypto.t1 $ROOT/src/ed25519.t1 $ROOT/src/tls13.t1"
 fail=0
 build() { sassembly-build --entry "$1" मुख्यम् -o "$2" $SRCS "$3" > "$W/build.log" 2>&1 || { echo "FAIL build of $3"; tail -3 "$W/build.log"; exit 1; }; }
 steps() { YANTRA_STEPS=4000000000 yantra-run --files "$W/files" "$1" 2>&1 | awk '/^steps:/{print $2}'; }

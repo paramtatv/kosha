@@ -236,7 +236,8 @@
 
 ॰ One SHA-512 compression of the 128-byte block at शापात्र[आर ..]; शास्थ[0..7] is updated in place.
 ॰ न६४ arithmetic wraps mod 2^64 and दक्षिणसृ is a logical shift; xor is a + b - 2(a AND b).
-वृत्तिः शासंपीडनम् आदाय आर ॱॱ न६४ ददाति न६४ आदि
+॰ v0.9.10: public, for the SHA-384 of the TLS module (src/tls13.t1), which loads the block into शापात्र[0 ..].
+सार्वजनिक वृत्तिः शासंपीडनम् आदाय आर ॱॱ न६४ ददाति न६४ आदि
     चरः त ॱॱ न६४ भवति ० ।
     यावत् त न्यूनम् १६ आदि
     चरः स्था ॱॱ न६४ भवति आर योगः आरभ्य त वामसृ ३ समाप्तम् ।

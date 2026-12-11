@@ -396,16 +396,16 @@ case("client sends close_notify first", t_client_close)
 case("client-side verification is real (wrong host name / unknown CA refused)", t_verify)
 case("openssl s_client -tls1_3 with -verify_return_error and -alpn postgresql", t_openssl)
 case("KeyUpdate from the client, not requested and requested (s_client k / K)", t_keyupdate)
-def t_aes(extra, big):
+def t_aes(extra, big, suite="TLS_AES_128_GCM_SHA256", key="aes", want="S3 A000"):
     def go():
         srv = Server()
         lines = [b"hello over aes-gcm\n"] + ([b"x" * 3000 + b"\n"] if big else []) + [b"k\n", b"after the key update\n", b"quit\n"]
-        out = s_client(srv.port, ["-tls1_3", "-ciphersuites", "TLS_AES_128_GCM_SHA256"] + extra, lines)
+        out = s_client(srv.port, ["-tls1_3", "-ciphersuites", suite] + extra, lines)
         st = srv.finish()
-        steps_seen["aes"] = getattr(srv, "steps", None)
-        need = ["Verification: OK", "TLS_AES_128_GCM_SHA256", "echo: hello over aes-gcm", "echo: after the key update", "echo: quit"] + (["x" * 3000] if big else [])
+        steps_seen[key] = getattr(srv, "steps", None)
+        need = ["Verification: OK", suite, "echo: hello over aes-gcm", "echo: after the key update", "echo: quit"] + (["x" * 3000] if big else [])
         missing = [n[:40] for n in need if n not in out]
-        return not missing and st.startswith("S3 A000"), f"server '{st}', {steps_seen['aes']} instructions" + (f", missing in client output: {missing}" if missing else "")
+        return not missing and st.startswith(want), f"server '{st}', {steps_seen[key]} instructions" + (f", missing in client output: {missing}" if missing else "")
     return go
 
 
@@ -448,7 +448,23 @@ def t_prefers_chacha():
 
 
 case("a client offering both suites (AES first) gets TLS_CHACHA20_POLY1305_SHA256", t_prefers_chacha)
-refused("client offering only AES-256-GCM gets handshake_failure", ["-tls1_3", "-ciphersuites", "TLS_AES_256_GCM_SHA384"], 40, "handshake failure")
+# v0.9.10: TLS_AES_256_GCM_SHA384 (SHA-384 key schedule, AES-256)
+case("AES-256-GCM: openssl s_client offering only TLS_AES_256_GCM_SHA384 (echo, KeyUpdate)",
+     t_aes(["-alpn", "postgresql"], False, "TLS_AES_256_GCM_SHA384", "aes256"))
+case("AES-256-GCM: a 3,000-octet line each way", t_aes([], True, "TLS_AES_256_GCM_SHA384", "aes256big"))
+case("AES-256-GCM after a HelloRetryRequest (message_hash with SHA-384)",
+     t_aes(["-groups", "P-256:X25519"], False, "TLS_AES_256_GCM_SHA384", "aes256hrr", "S3 A000 L0 H1"))
+
+
+def t_prefers_aes128():
+    srv = Server()
+    out = s_client(srv.port, ["-tls1_3", "-ciphersuites", "TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256"], [b"quit\n"])
+    st = srv.finish()
+    return "TLS_AES_128_GCM_SHA256" in out and st.startswith("S3"), f"server '{st}'"
+
+
+case("a client offering AES-256-GCM first and AES-128-GCM second gets TLS_AES_128_GCM_SHA256", t_prefers_aes128)
+refused("client offering only TLS_AES_128_CCM_SHA256 gets handshake_failure", ["-tls1_3", "-ciphersuites", "TLS_AES_128_CCM_SHA256"], 40, "handshake failure")
 refused("client that supports P-256 only (no x25519 at all) gets handshake_failure", ["-tls1_3", "-groups", "P-256"], 40, "handshake failure")
 refused("client that only accepts RSA-PSS signatures gets handshake_failure", ["-tls1_3", "-sigalgs", "rsa_pss_rsae_sha256"], 40, "handshake failure")
 refused("Ed25519 certificate, client that only accepts ECDSA signatures gets handshake_failure", ["-tls1_3", "-sigalgs", "ecdsa_secp256r1_sha256"], 40, "handshake failure")
@@ -694,10 +710,12 @@ KEYARGS = {"ed25519": ["-newkey", "ed25519"], "ecdsa": ["-newkey", "ec", "-pkeyo
 
 
 def make_cert(d, name, cn, issuer=None, kind="ed25519", exts=(), dates=None):
-    """A certificate with the given extension lines, self-signed or signed by issuer = (cert.pem, key.pem)."""
+    """A certificate with the given extension lines, self-signed or signed by issuer = (cert.pem, key.pem).
+    cn is the common name, or a whole subject when it starts with '/'."""
     crt, key, csr, ext = (os.path.join(d, name + x) for x in (".pem", ".key", ".csr", ".ext"))
     open(ext, "w").write("\n".join(exts) + "\n")
-    run([OPENSSL, "req", "-new"] + KEYARGS[kind] + ["-nodes", "-subj", f"/CN={cn}", "-keyout", key, "-out", csr])
+    subj = cn if cn.startswith("/") else f"/CN={cn}"
+    run([OPENSSL, "req", "-new"] + KEYARGS[kind] + ["-nodes", "-subj", subj, "-keyout", key, "-out", csr])
     when = ["-days", "30"] if dates is None else ["-not_before", dates[0], "-not_after", dates[1]]
     sign = ["-signkey", key] if issuer is None else ["-CA", issuer[0], "-CAkey", issuer[1], "-CAcreateserial"]
     run([OPENSSL, "x509", "-req", "-sha256", "-in", csr] + sign + ["-out", crt, "-extfile", ext] + when)
@@ -766,6 +784,33 @@ MT_RSA = mtls_dir("mtls_rsa", RSA_CA[0], now=time.time())
 MT_RSA3 = mtls_dir("mtls_rsa3", RSA3[0], now=time.time())
 MT_REV_LEAF = revoke(mtls_dir("mtls_rev_leaf", ROOT[0], now=time.time()), L0B, L1)
 MT_REV_INTER = revoke(mtls_dir("mtls_rev_inter", ROOT[0], now=time.time()), I1)
+# v0.9.10: name constraints (RFC 5280 4.2.1.10) on an intermediate CA and on the anchor
+NCX = CAX + ["nameConstraints=critical,permitted;dirName:nc_dir,permitted;DNS:example.org,permitted;email:.example.org,"
+             "excluded;DNS:bad.example.org,excluded;email:eve@mail.example.org,excluded;IP:0.0.0.0/0.0.0.0", "[nc_dir]", "O=Kosha Test"]
+NC_I = make_cert(PKI, "nci", "/O=Kosha Test/CN=Constrained intermediate", ROOT, exts=NCX)
+NC_OK = make_cert(PKI, "ncok", "/O=Kosha Test/CN=nora", NC_I, kind="ecdsa",
+                  exts=["subjectAltName=DNS:db.example.org,DNS:EXAMPLE.ORG,email:nora@mail.example.org"])
+NC_DIR = make_cert(PKI, "ncdir", "/O=Elsewhere/CN=nora", NC_I)
+NC_NOO = make_cert(PKI, "ncnoo", "nora", NC_I)
+NC_DNS = make_cert(PKI, "ncdns", "/O=Kosha Test/CN=nora", NC_I, exts=["subjectAltName=DNS:db.example.net"])
+NC_LOOK = make_cert(PKI, "nclook", "/O=Kosha Test/CN=nora", NC_I, exts=["subjectAltName=DNS:badexample.org"])
+NC_EXD = make_cert(PKI, "ncexd", "/O=Kosha Test/CN=nora", NC_I, exts=["subjectAltName=DNS:x.Bad.Example.org"])
+NC_EXM = make_cert(PKI, "ncexm", "/O=Kosha Test/CN=nora", NC_I, exts=["subjectAltName=email:eve@MAIL.example.org"])
+NC_MAIL = make_cert(PKI, "ncmail", "/O=Kosha Test/CN=nora", NC_I, exts=["subjectAltName=email:nora@example.org"])
+NC_IP = make_cert(PKI, "ncip", "/O=Kosha Test/CN=nora", NC_I, exts=["subjectAltName=IP:127.0.0.1"])
+NC_URI = make_cert(PKI, "ncuri", "/O=Kosha Test/CN=nora", NC_I, exts=["subjectAltName=URI:https://example.org/"])
+NC_I2 = make_cert(PKI, "nci2", "/O=Kosha Test/OU=Ops/CN=Second level", NC_I, kind="ecdsa", exts=CAX)
+NC_I2B = make_cert(PKI, "nci2b", "/O=Other/CN=Second level outside", NC_I, exts=CAX)
+NC_L2 = make_cert(PKI, "ncl2", "/O=Kosha Test/OU=Ops/CN=olaf", NC_I2)
+NC_L2B = make_cert(PKI, "ncl2b", "/O=Kosha Test/CN=olaf", NC_I2B)
+NC_ROOT = make_cert(PKI, "ncroot", "/O=Kosha Anchor/CN=Constrained root",
+                    exts=CAX + ["nameConstraints=critical,permitted;dirName:nc_dir", "[nc_dir]", "O=Kosha Anchor"])
+NC_RIN = make_cert(PKI, "ncrin", "/O=Kosha Anchor/CN=pete", NC_ROOT)
+NC_ROUT = make_cert(PKI, "ncrout", "/O=Kosha Outside/CN=pete", NC_ROOT)
+NC_MIN = make_cert(PKI, "ncmin", "/O=Kosha Test/CN=Intermediate with a maximum", ROOT,
+                   exts=CAX + ["nameConstraints=critical,DER:3014a0123010820b6578616d706c652e6f7267810105"])
+NC_LMIN = make_cert(PKI, "nclmin", "/O=Kosha Test/CN=quinn", NC_MIN, exts=["subjectAltName=DNS:example.org"])
+MT_NCROOT = mtls_dir("mtls_ncroot", NC_ROOT[0], now=time.time())
 
 
 def t_mtls_asks_both():
@@ -834,11 +879,57 @@ mtls_bad("revoked client certificate gets certificate_revoked", MT_REV_LEAF, bun
 mtls_ok("another certificate under the same CA is still accepted with that revocation list", MT_REV_LEAF, bundle(PKI, "rv2", L2, I2, I1), "S3 A000 L0 C2 Nfrank")
 mtls_bad("revoked intermediate CA: the client certificate below it gets certificate_revoked", MT_REV_INTER, bundle(PKI, "rv3", L1, I1), 44)
 
+mtls_ok("name constraints: subject, dNSName and rfc822Name inside the permitted subtrees (ASCII case ignored)", MT_CHAIN,
+        bundle(PKI, "nc1", NC_OK, NC_I), "S3 A000 L0 C2 Nnora")
+steps_seen["mtls_nc"] = steps_seen.get("mtls")
+mtls_bad("name constraints: subject outside the permitted directoryName gets bad_certificate", MT_CHAIN, bundle(PKI, "nc2", NC_DIR, NC_I), 42)
+mtls_bad("name constraints: subject without the permitted RDN (CN only) gets bad_certificate", MT_CHAIN, bundle(PKI, "nc3", NC_NOO, NC_I), 42)
+mtls_bad("name constraints: dNSName outside the permitted subtree gets bad_certificate", MT_CHAIN, bundle(PKI, "nc4", NC_DNS, NC_I), 42)
+mtls_bad("name constraints: badexample.org is not below example.org", MT_CHAIN, bundle(PKI, "nc5", NC_LOOK, NC_I), 42)
+mtls_bad("name constraints: dNSName in an excluded subtree (other case) gets bad_certificate", MT_CHAIN, bundle(PKI, "nc6", NC_EXD, NC_I), 42)
+mtls_bad("name constraints: excluded mailbox (other case in the host) gets bad_certificate", MT_CHAIN, bundle(PKI, "nc7", NC_EXM, NC_I), 42)
+mtls_bad("name constraints: mailbox at example.org itself is not below .example.org", MT_CHAIN, bundle(PKI, "nc8", NC_MAIL, NC_I), 42)
+mtls_bad("name constraints: iPAddress entry against an iPAddress constraint (not checked) is refused", MT_CHAIN, bundle(PKI, "nc9", NC_IP, NC_I), 42)
+mtls_ok("name constraints: a URI entry, a form the constraints do not name, is accepted", MT_CHAIN, bundle(PKI, "nc10", NC_URI, NC_I), "S3 A000 L0 C2 Nnora")
+mtls_ok("name constraints: second intermediate inside the subtree, client certificate below it", MT_CHAIN,
+        bundle(PKI, "nc11", NC_L2, NC_I2, NC_I), "S3 A000 L0 C2 Nolaf")
+mtls_bad("name constraints: second intermediate outside the subtree gets bad_certificate", MT_CHAIN, bundle(PKI, "nc12", NC_L2B, NC_I2B, NC_I), 42)
+mtls_ok("name constraints of the anchor: client certificate inside", MT_NCROOT, NC_RIN, "S3 A000 L0 C2 Npete")
+mtls_bad("name constraints of the anchor: client certificate outside gets bad_certificate", MT_NCROOT, NC_ROUT, 42)
+mtls_bad("name constraints: a subtree with a maximum is refused", MT_CHAIN, bundle(PKI, "nc13", NC_LMIN, NC_MIN), 42)
+# v0.9.10: client certificates over TLS_AES_256_GCM_SHA384 (CertificateVerify over a 48-octet transcript hash)
+
+
+def t_mtls_aes256(data, pair, want):
+    def go():
+        srv = Server(data)
+        out = s_client(srv.port, ["-tls1_3", "-ciphersuites", "TLS_AES_256_GCM_SHA384", "-cert", pair[0], "-key", pair[1]], [b"k\n", b"quit\n"])
+        st = srv.finish()
+        ok = "TLS_AES_256_GCM_SHA384" in out and "echo: quit" in out and st == want
+        return ok, f"server '{st}'"
+    return go
+
+
+case("AES-256-GCM with an Ed25519 client certificate (openssl s_client)", t_mtls_aes256(MT, ALICE, "S3 A000 L0 C2 Nalice"))
+case("AES-256-GCM with a P-256 client certificate (openssl s_client)", t_mtls_aes256(MT_EC, EC_ALICE, "S3 A000 L0 C2 Nalice"))
+
+
+def t_ec_aes256():
+    srv = Server(EC)
+    out = s_client(srv.port, ["-tls1_3", "-ciphersuites", "TLS_AES_256_GCM_SHA384"], [b"quit\n"], cafile=EC_CERT)
+    st = srv.finish()
+    return "TLS_AES_256_GCM_SHA384" in out and "Verification: OK" in out and "echo: quit" in out and st.startswith("S3 A000"), f"server '{st}'"
+
+
+case("AES-256-GCM with an ECDSA P-256 server certificate (signature over SHA-256 of the 146-octet text)", t_ec_aes256)
+
 print(f"LIVE {sum(results)}/{len(results)}")
 if steps_seen.get("handshake"):
     print(f"instructions for handshake + one 4-octet record each way + close: {steps_seen['handshake']}")
 for key, what in [("ecdsa", "one session with an ECDSA P-256 certificate (2 records each way)"),
                   ("aes", "one session over AES-128-GCM (3,000-octet line each way, KeyUpdate)"),
+                  ("aes256big", "one session over AES-256-GCM (3,000-octet line each way, KeyUpdate)"),
+                  ("mtls_nc", "one session with a P-256 client certificate under a name-constrained intermediate"),
                   ("mtls_ec", "one session with a P-256 client certificate under a P-256 CA"),
                   ("mtls_chain", "one session with a client certificate and two intermediate CAs"),
                   ("mtls_rsa", "one session with a P-256 client certificate under an RSA-2048 CA")]:

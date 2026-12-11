@@ -289,7 +289,9 @@ end
 #   xca    1 when basicConstraints says cA          xpl   its pathLenConstraint (99 = none)
 #   xku    first octet of keyUsage (65536 = absent; 128 digitalSignature, 4 keyCertSign)
 #   xeku   0 = no extendedKeyUsage, 1 = it names clientAuth or anyExtendedKeyUsage, 2 = it names neither
-#   xcrit  1 when an extension other than these three is marked critical
+#   xcrit  1 when an extension other than these three and the two below is marked critical
+#   v0.9.10: xsao / xsae  content of subjectAltName (GeneralNames), 0 / 0 when absent
+#            xnco / xnce  content of nameConstraints, 0 / 0 when absent (checked by nc_all)
 fn x_exts(a[], p0, e)
     var q = der_hdr(a, p0, e)
     if q != e {
@@ -390,6 +392,22 @@ fn x_exts(a[], p0, e)
                     xpl = a[dval]
                 }
             }
+        }
+        if id == 17 {
+            crit = 0
+            if dtag != 48 {
+                return 0
+            }
+            xsao = dval
+            xsae = ve
+        }
+        if id == 30 {
+            crit = 0
+            if dtag != 48 {
+                return 0
+            }
+            xnco = dval
+            xnce = ve
         }
         if id == 15 {
             crit = 0
@@ -585,6 +603,10 @@ fn cert_scan(a[], p0, n)
     xku = 65536
     xeku = 0
     xcrit = 0
+    xsao = 0
+    xsae = 0
+    xnco = 0
+    xnce = 0
     p = se
     while p < te {
         q = der_hdr(a, p, te)
@@ -597,6 +619,210 @@ fn cert_scan(a[], p0, n)
             }
         }
         p = q
+    }
+    return 1
+end
+
+# ---- Name constraints (RFC 5280 4.2.1.10), v0.9.10 ----
+# Forms checked: directoryName (the subject, and directoryName entries of subjectAltName; the base must be a
+# leading run of whole RDNs, compared octet for octet), dNSName (the base and any labels added on the left; a
+# base ".x" only below x) and rfc822Name (a mailbox, every mailbox at a host, or ".x": at any host below x);
+# dNSName and rfc822Name ignore ASCII case. A subjectAltName entry of any other form is refused when the
+# constraints name that form. A subtree with minimum or maximum, or a constraint that cannot be read, is refused.
+
+# 1 when the base c[bp .. bp+bl) of form t covers the name hs[ap .. ae); 2 when the base cannot be read.
+fn nc_match(c[], t, bp, bl, ap, ae)
+    var nl = ae - ap
+    var i = 0
+    var d = 0
+    var x = 0
+    var y = 0
+    var b = bp
+    var n = bl
+    if t == 164 {
+        if der_hdr(c, b, b + n) != (b + n) {
+            return 2
+        }
+        if dtag != 48 {
+            return 2
+        }
+        b = dval
+        n = dlen
+        if n > nl {
+            return 0
+        }
+        while i < n {
+            d = d + (c[b + i] ^ hs[ap + i])
+            i = i + 1
+        }
+        if d == 0 {
+            return 1
+        }
+        return 0
+    }
+    if n == 0 {
+        return 1
+    }
+    if n > nl {
+        return 0
+    }
+    while i < n {
+        x = c[b + i]
+        y = hs[(ae - n) + i]
+        if x > 64 {
+            if x < 91 {
+                x = x + 32
+            }
+        }
+        if y > 64 {
+            if y < 91 {
+                y = y + 32
+            }
+        }
+        d = d + (x ^ y)
+        i = i + 1
+    }
+    if d != 0 {
+        return 0
+    }
+    if c[b] == 46 {
+        if nl > n {
+            return 1
+        }
+        return 0
+    }
+    if nl == n {
+        return 1
+    }
+    i = 0
+    while i < n {
+        if c[b + i] == 64 {
+            return 0
+        }
+        i = i + 1
+    }
+    x = hs[(ae - n) - 1]
+    if t == 130 {
+        if x == 46 {
+            return 1
+        }
+        return 0
+    }
+    if x == 64 {
+        return 1
+    }
+    return 0
+end
+
+# 1 when the name hs[ap .. ae) of form t (a GeneralName tag; 164 = a Name's content) satisfies the
+# NameConstraints content c[np .. ne): inside a permitted subtree of its form when there is one, inside no
+# excluded subtree. 0 otherwise or when the constraints cannot be read.
+fn nc_name(c[], np, ne, t, ap, ae)
+    var p = np
+    var q = 0
+    var sp = 0
+    var se = 0
+    var md = 0
+    var hasp = 0
+    var okp = 0
+    var m = 0
+    var sup = 0
+    if t == 164 {
+        sup = 1
+    }
+    if t == 130 {
+        sup = 1
+    }
+    if t == 129 {
+        sup = 1
+    }
+    while p < ne {
+        q = der_hdr(c, p, ne)
+        if q == 0 {
+            return 0
+        }
+        md = dtag
+        if md < 160 {
+            return 0
+        }
+        if md > 161 {
+            return 0
+        }
+        sp = dval
+        se = q
+        p = q
+        while sp < se {
+            q = der_hdr(c, sp, se)
+            if q == 0 {
+                return 0
+            }
+            if dtag != 48 {
+                return 0
+            }
+            if der_hdr(c, dval, q) != q {
+                return 0
+            }
+            sp = q
+            if dtag == t {
+                if sup == 0 {
+                    return 0
+                }
+                m = nc_match(c, t, dval, dlen, ap, ae)
+                if m == 2 {
+                    return 0
+                }
+                if md == 160 {
+                    hasp = 1
+                    if m == 1 {
+                        okp = 1
+                    }
+                } else {
+                    if m == 1 {
+                        return 0
+                    }
+                }
+            }
+        }
+    }
+    if hasp == okp {
+        return 1
+    }
+    return 0
+end
+
+# 1 when every name of the certificates 0 .. n-1 of the chain (subjects in nso / nsl, subjectAltName in
+# nao / nae, positions in hs[]) satisfies the NameConstraints content c[np .. ne).
+fn nc_all(c[], np, ne, n)
+    var j = 0
+    var p = 0
+    var e = 0
+    var q = 0
+    var t = 0
+    while j < n {
+        if nsl[j] > 0 {
+            if nc_name(c, np, ne, 164, nso[j], nso[j] + nsl[j]) == 0 {
+                return 0
+            }
+        }
+        p = nao[j]
+        e = nae[j]
+        while p < e {
+            q = der_hdr(hs, p, e)
+            if q == 0 {
+                return 0
+            }
+            t = dtag
+            if t == 164 {
+                if der_hdr(hs, dval, q) != q {
+                    return 0
+                }
+            }
+            if nc_name(c, np, ne, t, dval, dval + dlen) == 0 {
+                return 0
+            }
+            p = q
+        }
+        j = j + 1
     }
     return 1
 end

@@ -14,6 +14,7 @@ everything that runs is the generated .t1. The notation:
         if x == 3 { ... } else { ... }
         while x < 9 { ... }
         f(x, b)                      call, result discarded
+        `Mॱa`[i] = x                 element of another module's array (backticks: copied verbatim)
         return x
     end
 
@@ -249,7 +250,7 @@ def compile_dsl(src, table):
                 emit(f"चरः {names(m.group(1))} ॱॱ न६४ भवति {ex(m.group(2))[0]} ।")
             else:
                 lhs = None
-                m = re.match(r"([A-Za-z_]\w*)\s*", s)
+                m = re.match(r"([A-Za-z_]\w*|`[^`]+`)\s*", s)
                 if m:
                     j = m.end()
                     idx = None
@@ -267,10 +268,11 @@ def compile_dsl(src, table):
                         lhs = (m.group(1), idx, rest[1:])
                 if lhs:
                     rhs = ex(lhs[2])[0]
+                    nm = lhs[0][1:-1] if lhs[0].startswith("`") else names(lhs[0])
                     if lhs[1] is not None:
-                        emit(f"{names(lhs[0])} अङ्कः {ex(lhs[1])[0]} अन्तः भवति {rhs} ।")
+                        emit(f"{nm} अङ्कः {ex(lhs[1])[0]} अन्तः भवति {rhs} ।")
                     else:
-                        emit(f"{names(lhs[0])} भवति {rhs} ।")
+                        emit(f"{nm} भवति {rhs} ।")
                 else:
                     emit(f"अव भवति {ex(s)[0]} ।")
         except SystemExit:

@@ -21,6 +21,7 @@ SCRIPT is a text file, one step per line (blank lines and lines starting with # 
   DESC S|P <name>    Describe of a statement or portal (name may be empty)
   EXEC <name>        Execute of a portal (name may be empty)
   SHOWALL            as SHOWDESC, and also print NoData as  nodata  and ParameterDescription as  params n
+                     (then the type OIDs: params 2 25,23)
 The answers are printed one per line:  row a|b   tag INSERT 0 1   err 23505 text   ready I   empty
 `closed` = the server closed the connection (the answers of the start-up are printed only then).
 ParseComplete, BindComplete, NoData, ParameterStatus and the like are not printed.
@@ -94,7 +95,9 @@ class Conn:
             elif kind == b"n" and self.show_all:
                 out.append("nodata")
             elif kind == b"t" and self.show_all:
-                out.append("params %d" % struct.unpack("!H", body[:2])[0])
+                n = struct.unpack("!H", body[:2])[0]
+                oids = struct.unpack("!%dI" % n, body[2:2 + 4 * n])
+                out.append("params %d" % n + ("" if n == 0 else " " + ",".join(str(o) for o in oids)))
             elif kind == b"C":
                 out.append("tag " + body[:-1].decode())
             elif kind == b"I":

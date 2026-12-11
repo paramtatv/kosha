@@ -6,7 +6,8 @@
 #     longer than 2,048 octets (512 up to v0.9.8) are errors
 #  2. the Executes between two Syncs are one transaction: after an error the rest is skipped and everything
 #     before it is taken back
-#  3. CREATE | ALTER | DROP ROLE and CREATE RINGFENCE RULE are refused with 25001 inside a transaction block
+#  3. CREATE | ALTER | DROP ROLE and CREATE RINGFENCE RULE inside a transaction block (v0.9.10; refused with
+#     25001 up to v0.9.9): written by its COMMIT, taken back with it
 #  4. a manifest that fails its checksum (or is cut short) ends the session with FATAL XX001 and is not
 #     written over
 #  5. the same through kosha-front --sessions
@@ -245,8 +246,8 @@ Q BEGIN;
 Q CREATE ROLE r3 READER PASSWORD 'Pw-three-3';
 Q ROLLBACK;
 Q CREATE ROLE r4 READER PASSWORD 'Pw-four-4'; SELECT * FROM nosuchtable;
-Q ALTER ROLE r1 PASSWORD 'Pw-new-11'; SELECT 1;
-Q DROP ROLE r1; SELECT 1;
+Q ALTER ROLE r1 PASSWORD 'Pw-new-11'; SELECT * FROM nosuchtable;
+Q DROP ROLE r1; SELECT * FROM nosuchtable;
 Q BEGIN;
 Q CREATE RINGFENCE RULE 10 all 127.0.0.1/32 TRUST;
 Q ROLLBACK;
@@ -312,27 +313,30 @@ ready I
 tag CREATE ROLE
 ready I
 tag INSERT 0 1
-err 25001 role and ringfence statements cannot run inside a transaction block
+tag CREATE ROLE
 ready I
-row 0
+row 1
 tag SELECT 1
 ready I
 tag BEGIN
 ready T
-err 25001 role and ringfence statements cannot run inside a transaction block
-ready E
+tag CREATE ROLE
+ready T
 tag ROLLBACK
 ready I
-err 25001 role and ringfence statements cannot run inside a transaction block
+tag CREATE ROLE
+err 42P01 relation does not exist
 ready I
-err 25001 role and ringfence statements cannot run inside a transaction block
+tag ALTER ROLE
+err 42P01 relation does not exist
 ready I
-err 25001 role and ringfence statements cannot run inside a transaction block
+tag DROP TABLE
+err 42P01 relation does not exist
 ready I
 tag BEGIN
 ready T
-err 25001 role and ringfence statements cannot run inside a transaction block
-ready E
+tag CREATE RULE
+ready T
 tag ROLLBACK
 ready I
 tag CREATE ROLE
@@ -340,7 +344,8 @@ ready I
 PR_EOF
 pr_one "$PR_SEC" "$TEST_DIR/pr_batch.txt" "$TEST_DIR/pr_batch.out"
 diff "$TEST_DIR/pr_batch.exp" "$TEST_DIR/pr_batch.out" > "$TEST_DIR/pr_batch.diff"
-# the roles that exist afterwards are r1 (its password holds a quote) and r5; r2, r3 and r4 do not
+# the roles that exist afterwards are r1 (its password holds a quote; the ALTER and the DROP were taken back
+# with the failed string), r2 (v0.9.10: its batch committed) and r5; r3 and r4 do not
 if [ -n "$PG_BIN" ]; then
     pr_login() {  # $1 role, $2 password: prints current_user or the error
         : > "$TEST_DIR/pr.err"
@@ -352,7 +357,7 @@ if [ -n "$PG_BIN" ]; then
     }
     [ "$(pr_login r1 "Pw'one-1")" = "r1" ]
     [ "$(pr_login r5 "Pw-five-5")" = "r5" ]
-    [ "$(pr_login r2 "Pw-two-2" | grep -c "access denied")" -eq 1 ]
+    [ "$(pr_login r2 "Pw-two-2")" = "r2" ]
     [ "$(pr_login r3 "Pw-three-3" | grep -c "access denied")" -eq 1 ]
     [ "$(pr_login r4 "Pw-four-4" | grep -c "access denied")" -eq 1 ]
 fi
@@ -412,4 +417,4 @@ kill "$PR_F" 2>/dev/null || true; wait "$PR_F" 2>/dev/null || true
 [ "$(grep -c '^tag INSERT 0 1$' "$TEST_DIR/pr_fr.out")" -eq 4 ]
 printf "row 1\ntag SELECT 1\nready I\nrow 2|x'); DELETE FROM fl; --\ntag SELECT 1\nready I\n" > "$TEST_DIR/pr_fr2.exp"
 diff "$TEST_DIR/pr_fr2.exp" "$TEST_DIR/pr_fr2.out" > "$TEST_DIR/pr_fr2.diff"
-echo "✓ Test 42: extended protocol - bound parameters are values (quotes, ';', comment markers, keywords, \$n, NULL, 2,048 octets and 16 values; binary and unbound refused), one transaction per batch of Executes (error skips the rest and takes the batch back), role statements refused in a transaction block (25001), damaged manifest refused with XX001 and left untouched, the same through kosha-front --sessions 2"
+echo "✓ Test 42: extended protocol - bound parameters are values (quotes, ';', comment markers, keywords, \$n, NULL, 2,048 octets and 16 values; binary and unbound refused), one transaction per batch of Executes (error skips the rest and takes the batch back), role statements inside a transaction block written by its COMMIT and taken back by ROLLBACK or an error (v0.9.10), damaged manifest refused with XX001 and left untouched, the same through kosha-front --sessions 2"

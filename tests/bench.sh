@@ -223,8 +223,8 @@ EOF
       done
     ' 2>&1 | grep -E "^(real|user|sys)"
 
-    PG_ALL_RSS_KB=$(ps -eo rss=,args= | awk -v d="$BENCH_DIR/pgdata" 'index($0, d) > 0 || /postgres:/ {sum+=$1} END {print sum+0}')
-    echo "PostgreSQL 17 total cluster RSS (all active postgres processes): ${PG_ALL_RSS_KB} KB"
+    PG_ALL_RSS_KB=$(PGM=$(head -1 "$BENCH_DIR/pgdata/postmaster.pid" 2>/dev/null); ps -eo pid=,ppid=,rss= | awk -v m="${PGM:-0}" '$1==m||$2==m{s+=$3} END{print s+0}')
+    echo "PostgreSQL 17 total cluster RSS (benchmark postmaster and its children): ${PG_ALL_RSS_KB} KB"
 else
     echo "PostgreSQL not installed locally (install with: brew install postgresql@17)"
 fi

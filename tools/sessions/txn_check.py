@@ -24,6 +24,11 @@ Usage: txn_check.py HOST PORT THREADS SECONDS [ACCOUNTS] [BASE_KEY] [extended] [
                  BEGIN; UPDATE t SET val1 = val1 - x WHERE id = a; UPDATE t SET val1 = val1 + x WHERE id = b;
                  SELECT a; SELECT a; COMMIT
              (each UPDATE takes its row's lock at once, so nothing is upgraded; the two SELECTs of a must agree)
+  insert     v0.9.10 (with increment): each transfer also inserts two new rows (val1 0, so the sum stays),
+             one after each of its UPDATEs; keys come from one counter, so they never collide.
+             Inserts of open transactions meet in the same page once the pages fill up. Checked as well:
+             every row of an acknowledged COMMIT is there, no row of a rollback or a refused transaction
+             is, and the row count is the start count plus two per commit
 Prints one summary line; exit status 1 when a check failed. Standard library only.
 """
 import os
@@ -47,7 +52,8 @@ def main():
     use_extended = "extended" in flags
     for_update = " FOR UPDATE" if "forupdate" in flags else ""
     ordered = "ordered" in flags
-    increment = "increment" in flags
+    increment = "increment" in flags or "insert" in flags
+    inserting = "insert" in flags
     start_value = 100000
     keys = [base + i for i in range(accounts)]
 
@@ -57,13 +63,15 @@ def main():
         if errors:
             print("setup failed: %s" % errors)
             return 1
-    total = int(setup.query("SELECT COUNT(*), SUM(val1) FROM t;")[0][0][1])
+    first_count, total = [int(v) for v in setup.query("SELECT COUNT(*), SUM(val1) FROM t;")[0][0][:2]]
     setup.close()
+    inserted = []                                  # keys of committed inserts
+    dropped = []                                   # keys of inserts that were rolled back or refused
 
     lock = threading.Lock()
     applied = dict((key, 0) for key in keys)       # sum of acknowledged amounts per account
     counts = {"commits": 0, "rollbacks": 0, "deadlocks": 0, "serialization": 0, "lock_timeouts": 0,
-              "sums": 0, "scans": 0, "retried": 0}
+              "sums": 0, "scans": 0, "retried": 0, "next_key": base + 100000}
     failures = []
     stop_at = time.time() + seconds
 
@@ -89,11 +97,15 @@ def main():
                 return True
         return False
 
-    def transfer_increment(conn, a, b, amount, undo):
+    def transfer_increment(conn, a, b, amount, undo, new_keys=()):
         steps = [("BEGIN", ()), ("UPDATE t SET val1 = val1 - $1 WHERE id = $2", (amount, a)),
                  ("UPDATE t SET val1 = val1 + $1 WHERE id = $2", (amount, b)),
                  ("SELECT id, val1 FROM t WHERE id = $1", (a,)), ("SELECT id, val1 FROM t WHERE id = $1", (a,)),
                  ("ROLLBACK" if undo else "COMMIT", ())]
+        if new_keys:
+            steps.insert(1, ("INSERT INTO t VALUES ($1, 0, 1)", (new_keys[0],)))
+            steps.insert(4, ("INSERT INTO t VALUES ($1, 0, 1)", (new_keys[1],)))
+            steps.insert(1, steps.pop(2))            # BEGIN, UPDATE a, INSERT, UPDATE b, INSERT, SELECT ..
         first = None
         for index, (sql, params) in enumerate(steps):
             # a negative amount gives `val1 - -5` (simple protocol) or a bound -5: both are taken
@@ -102,7 +114,15 @@ def main():
                 if not refused(errors):
                     fail("unexpected error in a transfer at %r %r: %s" % (sql, params, errors))
                 conn.query("ROLLBACK;")
+                with lock:
+                    dropped.extend(new_keys)
                 return
+            if sql.startswith("INSERT"):
+                if tags != ["INSERT 0 1"]:
+                    fail("INSERT answered %s" % tags)
+                continue
+            if new_keys and index > 1:
+                index -= 1 if index < 4 else 2         # the checks below count the steps without the INSERTs
             if index in (1, 2) and tags != ["UPDATE 1"]:
                 fail("UPDATE answered %s" % tags)
             if index == 3:
@@ -115,10 +135,12 @@ def main():
         with lock:
             if undo:
                 counts["rollbacks"] += 1
+                dropped.extend(new_keys)
             else:
                 counts["commits"] += 1
                 applied[a] -= amount
                 applied[b] += amount
+                inserted.extend(new_keys)
 
     def transfer(conn, rng):
         a, b = rng.sample(keys, 2)
@@ -127,7 +149,12 @@ def main():
         amount = rng.randint(1, 50) * rng.choice((1, -1))   # either way, so that no account runs dry
         undo = rng.random() < 0.1
         if increment:
-            return transfer_increment(conn, a, b, amount, undo)
+            new_keys = ()
+            if inserting:
+                with lock:
+                    counts["next_key"] += 2
+                    new_keys = (counts["next_key"] - 1, counts["next_key"])
+            return transfer_increment(conn, a, b, amount, undo, new_keys)
         seen = {}
         steps = [("BEGIN", ()), ("SELECT id, val1 FROM t WHERE id = $1" + for_update, (a,)),
                  ("SELECT id, val1 FROM t WHERE id = $1" + for_update, (b,)),
@@ -215,12 +242,25 @@ def main():
     rows, tags, errors = final.query("SELECT COUNT(*), SUM(val1) FROM t;")
     if errors or int(rows[0][1]) != total:
         fail("final sum %s, expected %d" % (rows, total))
+    if inserting:
+        if not errors and int(rows[0][0]) != first_count + len(inserted):
+            fail("final count %s, expected %d + %d inserted" % (rows[0][0], first_count, len(inserted)))
+        for key in inserted:
+            got = final.query("SELECT id, val1 FROM t WHERE id = %d;" % key)[0]
+            if len(got) != 1:
+                fail("committed insert of %d: %d rows" % (key, len(got)))
+        for key in dropped:
+            got = final.query("SELECT id FROM t WHERE id = %d;" % key)[0]
+            if got:
+                fail("insert of %d was rolled back or refused, but the row is there" % key)
     final.close()
     print("transfers committed %d | rolled back %d | deadlocks %d | serialization failures %d | lock timeouts %d | "
           "sums read %d | scans in a transaction %d | %.1f commits/s | failures %d | %.1f s" % (
               counts["commits"], counts["rollbacks"], counts["deadlocks"], counts["serialization"],
               counts["lock_timeouts"], counts["sums"], counts["scans"], counts["commits"] / max(took, 0.001),
               len(failures), took))
+    if inserting:
+        print("rows inserted %d | not kept (rolled back or refused) %d" % (len(inserted), len(dropped)))
     for text in failures:
         print("FAILED: " + text)
     return 1 if failures else 0

@@ -131,7 +131,7 @@ echo "Initializing pgbench Scale 10 (1,000,000 accounts, ~150 MB)..."
 run_pgbench_case 10 1 1 10 "PG17 pgbench -s 10 -c 1 -j 1 -M prep"
 run_pgbench_case 10 16 8 10 "PG17 pgbench -s 10 -c 16 -j 8 -M prep"
 
-PG_RSS_KB=$(ps -eo rss=,args= | awk -v d="$BENCH_DIR/pgdata" 'index($0, d) > 0 || /postgres:/ {sum+=$1} END {print sum+0}')
+PG_RSS_KB=$(PGM=$(head -1 "$BENCH_DIR/pgdata/postmaster.pid" 2>/dev/null); ps -eo pid=,ppid=,rss= | awk -v m="${PGM:-0}" '$1==m||$2==m{s+=$3} END{print s+0}')
 printf "  PostgreSQL 17.12 Active Cluster RSS    : %.2f MB (%d KB)\n" "$(awk -v k="$PG_RSS_KB" 'BEGIN{print k/1024.0}')" "$PG_RSS_KB"
 
 echo ""

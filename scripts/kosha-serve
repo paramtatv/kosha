@@ -39,9 +39,9 @@ set -euo pipefail
 #   6. front end       --front HOST:PORT starts scripts/kosha-front: TLS (--tls-cert/--tls-key, --require-tls),
 #                      queueing of simultaneous clients, and signed client addresses (--sign-address).
 #   8. TLS             --tls-cert FILE --tls-key FILE without --front: the server process itself answers an
-#                      SSLRequest and speaks TLS 1.3 (TLS_CHACHA20_POLY1305_SHA256, or TLS_AES_128_GCM_SHA256
-#                      for a client that does not offer the first; x25519; the certificate key is Ed25519 or
-#                      ECDSA P-256). The private key and the certificate reach the server
+#                      SSLRequest and speaks TLS 1.3 (TLS_CHACHA20_POLY1305_SHA256, else TLS_AES_128_GCM_SHA256,
+#                      else TLS_AES_256_GCM_SHA384, in that order of preference; x25519; the certificate key is
+#                      Ed25519 or ECDSA P-256). The private key and the certificate reach the server
 #                      through its input window, together with the master key; nothing is written into the
 #                      data directory. When the certificate is SIGNED with ECDSA or RSA and SHA-256 (whatever
 #                      its own key is) password logins are bound to the TLS session (SCRAM-SHA-256-PLUS;
@@ -55,7 +55,10 @@ set -euo pipefail
 #                      (or be the anchor itself). RSA keys of other sizes and RSA client keys are not taken. Intermediates
 #                      need basicConstraints CA:TRUE (and keyCertSign if they carry keyUsage; pathlen is
 #                      honoured); a client certificate that carries keyUsage needs digitalSignature, one that
-#                      carries extendedKeyUsage needs clientAuth; an unknown critical extension is refused. A
+#                      carries extendedKeyUsage needs clientAuth; an unknown critical extension is refused.
+#                      nameConstraints of an intermediate or of the anchor are applied to the certificates below
+#                      it (directoryName, dNSName and rfc822Name; an iPAddress, URI or other entry of a form the
+#                      constraints name is refused). A
 #                      verified certificate may only log in as the role named by its common name; the role's
 #                      own login method (password, ...) still applies.
 #                      --tls-client-crl FILE: certificates to refuse, client or intermediate. FILE holds PEM

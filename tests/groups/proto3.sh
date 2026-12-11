@@ -3,7 +3,8 @@
 #  1. the parameter types sent in Parse are honoured: a value that is not an integer, a number or a boolean
 #     for a parameter typed int2/int4/int8, float4/float8/numeric or bool is refused with 22P02; a parameter
 #     typed text/varchar/bpchar/name is text even when it looks like a number, so table t's name column
-#     takes '12345'; named statements keep their types (the batch with the refused Execute is taken back)
+#     takes '12345'; named statements keep their types (the batch with the refused Execute is taken back);
+#     v0.9.10: an untyped parameter is typed from `name = $n` too, and 22P02 names bigint for int8
 #  2. casts ::text ::varchar ::int ::integer ::int4 ::int8 ::bigint ::float8 ::numeric ::boolean on parameters
 #     and on literals, in the extended and in the simple protocol
 #  3. 16 parameters (a 17th is 54000, $10 without a tenth value is 08P01)
@@ -84,7 +85,7 @@ tag UPDATE 1
 ready I
 tag UPDATE 1
 ready I
-err 0A000 statement not supported
+tag UPDATE 1
 ready I
 desc id|name
 row 101|12345
@@ -111,7 +112,7 @@ desc id
 row 102
 tag SELECT 1
 ready I
-err 22P02 invalid input syntax for type integer
+err 22P02 invalid input syntax for type bigint
 ready I
 tag UPDATE 1
 ready I

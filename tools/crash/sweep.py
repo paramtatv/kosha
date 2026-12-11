@@ -136,7 +136,7 @@ def torn_cases(journal, plain):
     offs = {"empty file": 0, "cut inside the magic": 4, "cut after the magic": 8, "cut inside the header": 20,
             "cut at the end of the header": 32, "cut in the middle": n // 2, "cut 17 octets short": n - 17,
             "cut inside the sums": n - 9, "cut one octet short": n - 1}
-    if plain and journal[:8] == MAGIC:
+    if journal[:8] == b"KOSHAJS2" or (plain and journal[:8] == MAGIC):   # v0.9.10: KOSHAJS2, same layout
         cnt = struct.unpack_from("<Q", journal, 16)[0]
         at, starts = 32, []
         for _ in range(cnt):
@@ -357,7 +357,8 @@ def scenario(elf, work, name, setup, cmd, follow, nrandom, verbose, coarse=0):
             # still there, each of its files in turn is cut in half, emptied, or missing - the start repairs it
             # (v0.9.9: on an encrypted directory too, the files found by changed_targets)
             ntarget = 0
-            sealed = journal[-16:-8] == b"KOSHAJ1S"
+            # v0.9.10: a sealed journal of several files (KOSHAJS2) is parsed like a plain one
+            sealed = journal[-16:-8] == b"KOSHAJ1S" or journal[:8] == b"KOSHAJS2"
             targets = journal_targets(journal) if plain or sealed else changed_targets(jstop, d)
             if not targets:
                 bad.append((0, "journal", "no file of the journal found to cut short"))

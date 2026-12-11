@@ -161,7 +161,7 @@ INSERT 0 1
 INSERT 0 1
 INSERT 0 1
 INSERT 0 1
-ERROR:  invalid JSON
+ERROR:  unsupported Unicode escape sequence
 ERROR:  invalid JSON
 1|{"b": 1, "a" : [1, 2.50, 1e2, 1.0e1, -0, 0.0, 1E-2, -1.5e+3], "a":3, "aa":{"y":true,"x":null}}
 2|  "xA\/\n" 
@@ -273,7 +273,7 @@ SELECT DISTINCT g FROM s ORDER BY n;
 SELECT g FROM s GROUP BY g HAVING n > 1;
 SELECT id FROM s WHERE n LIKE '5';
 SELECT g, COUNT(*) FROM s GROUP BY 2;
-SELECT DISTINCT g, COUNT(*) FROM s GROUP BY g;
+SELECT DISTINCT g, COUNT(*) FROM s GROUP BY g ORDER BY g;
 SELECT g FROM s GROUP BY g HAVING SUM(g) > 1;
 INSERT INTO s VALUES (8, 'x', 1, 1, true, 99);
 INSERT INTO s (id, g) VALUES (8);
@@ -286,14 +286,17 @@ D3SQL
 ERROR:  42P10: for SELECT DISTINCT, ORDER BY expressions must appear in select list
 ERROR:  42803: column must appear in the GROUP BY clause or be used in an aggregate function
 ERROR:  42883: LIKE needs a TEXT column
-ERROR:  0A000: statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
-ERROR:  0A000: statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  42803: aggregate functions are not allowed here
+a|2
+b|3
+c|1
+|1
 ERROR:  42883: SUM and AVG need an INT or NUMERIC column, MIN and MAX not JSONB
 ERROR:  42601: INSERT needs exactly one value per column, in column order
 ERROR:  42601: INSERT needs exactly one value per column, in column order
 ERROR:  42703: column does not exist in this dynamic table
 ERROR:  42703: column does not exist in this dynamic table
-ERROR:  0A000: statement form not supported for a dynamic table (one inner JOIN .. ON a = b; no subqueries or expressions)
+ERROR:  42803: aggregate functions are not allowed here
 7
 D3EXP
     d3_sess "$D3_I" 18427 "$TEST_DIR/d3_i2.sql" > "$TEST_DIR/d3_i2.out"

@@ -148,6 +148,14 @@ SCENARIOS = {
              ["CREATE ROLE rtwo READER DEPT 2 PASSWORD 'rtwopw';"],
              ["SELECT * FROM pg_roles;"],
              {"auth": ("x", "xpw"), "journal_of": "कोषअधिकारः"}),
+    # v0.9.10: role statements inside a transaction block: the role catalog is written by the COMMIT, in the
+    # same commit as the rows - the role and the row change are both there, or neither
+    "role-txn": ([],
+                 ["BEGIN;", "UPDATE t SET val1 = 1 WHERE id = 101;",
+                  "CREATE ROLE rone WRITER DEPT 1 PASSWORD 'ronepw';", "COMMIT;"],
+                 ["CREATE ROLE rtwo READER DEPT 2 PASSWORD 'rtwopw';"],
+                 ["SELECT * FROM pg_roles;"],
+                 {"auth": ("x", "xpw"), "journal_of": "कोषअधिकारः"}),
     "grown-table": (["CREATE TABLE big (id INT, amt INT);", "BEGIN;"]
                     + ["INSERT INTO big VALUES (%d, %d);" % (i, 7 * i) for i in range(1, 531)] + ["COMMIT;"],
                     ["BEGIN;", "INSERT INTO big VALUES (531, 3717);", "INSERT INTO big VALUES (532, 3724);",
@@ -230,7 +238,7 @@ def torn_cases(journal, plain):
     offs = {"empty file": 0, "cut inside the magic": 4, "cut after the magic": 8, "cut inside the header": 20,
             "cut at the end of the header": 32, "cut in the middle": n // 2, "cut 17 octets short": n - 17,
             "cut inside the sums": n - 9, "cut one octet short": n - 1}
-    if plain and journal[:8] == b"KOSHAJN2":
+    if journal[:8] == b"KOSHAJS2" or (plain and journal[:8] == b"KOSHAJN2"):   # v0.9.10: KOSHAJS2 too
         cnt = struct.unpack_from("<Q", journal, 16)[0]
         at, starts = 32, []
         for _ in range(cnt):
@@ -397,9 +405,17 @@ def scenario(rig, name, npoints, verbose):
                             if rig.rows(copy(d, os.path.join(work, "jprobe2"))) != new_rows:
                                 continue
                     elif before is not None:
-                        p = copy(base, os.path.join(work, "jprobe2"))
-                        rig.serve(p, txn, before)
-                        if rig.rows(p) != old_rows:
+                        # v0.9.10: the stop before can itself fall just after the journal write when the nonce
+                        # makes this run a few instructions shorter (the keyed role sweep then found no stop at
+                        # all); the stop before that one is far enough from it
+                        ok = False
+                        for b in [x for x in bounds if x < steps][-2:][::-1]:
+                            p = copy(base, os.path.join(work, "jprobe2"))
+                            rig.serve(p, txn, b)
+                            if rig.rows(p) == old_rows:
+                                ok = True
+                                break
+                        if not ok:
                             continue
                 jstop = copy(d, os.path.join(work, "jstop"))
                 break
@@ -431,7 +447,8 @@ def scenario(rig, name, npoints, verbose):
             # still there, each of its files in turn is cut in half, emptied, or missing - the start repairs it
             # (v0.9.9: with a master key too, the files found by changed_targets)
             ntarget = 0
-            sealed = journal[-16:-8] == b"KOSHAJ1S"
+            # v0.9.10: a sealed journal of several files (KOSHAJS2) is parsed like a plain one
+            sealed = journal[-16:-8] == b"KOSHAJ1S" or journal[:8] == b"KOSHAJS2"
             targets = changed_targets(jstop, d) if ENV_KEY and not sealed else journal_targets(journal)
             if not targets:
                 bad.append((0, 0, "no file of the journal found to cut short"))

@@ -60,7 +60,8 @@ front end (Python standard library only) sits in front of it and adds what the m
                   inside overlapping transactions. It tells this process (private message 'l') whether
                   it holds every page; a statement runs without a turn only in a process that does, so
                   such a statement never reads a page file; the others take a shared turn for it.
-                  UPDATE t SET val1 = val1 + n | val1 - n WHERE id = k is a single-row statement too,
+                  UPDATE t SET val1 = val1 + n | val1 - n WHERE id = k is a single-row statement too
+                  (v0.9.10: val2 = val2 + n | val2 - n as well),
                   so a transfer needs no SELECT first (a SELECT .. without FOR UPDATE followed by an
                   UPDATE of the same row has to upgrade its lock, which draws 40P01 when two sessions
                   do it at once).
@@ -370,7 +371,7 @@ END_SQL = re.compile(r"^\s*(?:COMMIT|END|ROLLBACK|ABORT)(?:\s+(?:WORK|TRANSACTIO
 KEY = r"(\$?\d+)"
 ROW_SQL = re.compile(
     r"^\s*(?:INSERT\s+INTO\s+t\s+VALUES\s*\(\s*" + KEY + r"\s*,[^();]*\)"
-    r"|UPDATE\s+t\s+SET\s+val1\s*=(?:(?!\bWHERE\b)[^;])*?\bWHERE\s+id\s*=\s*" + KEY +
+    r"|UPDATE\s+t\s+SET\s+val[12]\s*=(?:(?!\bWHERE\b)[^;])*?\bWHERE\s+id\s*=\s*" + KEY +
     r"|DELETE\s+FROM\s+t\s+WHERE\s+id\s*=\s*" + KEY + r")\s*;?\s*$", re.I)
 GET_SQL = re.compile(r"^\s*SELECT\s(?:(?!\b(?:FROM|SELECT)\b)[^;])*\bFROM\s+t\s+WHERE\s+id\s*=\s*" + KEY +
                      r"\s*(FOR\s+UPDATE)?\s*;?\s*$", re.I)
@@ -587,8 +588,8 @@ class Stores:
         self.looks = 0
         self.scan()
 
-    LOG_KEEP = 48                 # page epochs kept per page
-    CHANGES_PER_PAGE = 96         # more row changes than this for one page: the page file is read instead
+    LOG_KEEP = 160                # page epochs kept per page (v0.9.10: 48 → 160, 16 sessions fell behind 48)
+    CHANGES_PER_PAGE = 240        # more row changes than this for one page: the page file is read instead
     CHANGES_PER_TURN = 480
 
     def note(self, pages, written):

@@ -8,6 +8,7 @@ run under yantra-run; the number of executed instructions must be the same for e
     ecmul        P-256 fixed-base multiplication, secret scalar (the nonce of a signature)
     gcm          AES-128-GCM sealing 1,024 octets: key, nonce and plaintext vary
     gcmopen      AES-128-GCM opening 1,024 octets
+    gcm256       AES-256-GCM sealing 1,024 octets (v0.9.10)
     chacha       ChaCha20-Poly1305 sealing 1,024 octets
     chachaopen   ChaCha20-Poly1305 opening 1,024 octets
     ecdsa        a whole ECDSA signature (private key and hash vary). The count may differ only with the shape
@@ -28,7 +29,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 W = sys.argv[1]
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 16
 os.makedirs(os.path.join(W, "files"), exist_ok=True)
-SRCS = [os.path.join(ROOT, "src", "ed25519.t1"), os.path.join(ROOT, "src", "tls13.t1")]
+SRCS = [os.path.join(ROOT, "src", f) for f in ("crypto.t1", "ed25519.t1", "tls13.t1")]
 
 
 def steps(prim, i):
@@ -49,7 +50,7 @@ def steps(prim, i):
 
 
 fail = 0
-for prim in ("x25519", "ecmul", "gcm", "gcmopen", "chacha", "chachaopen"):
+for prim in ("x25519", "ecmul", "gcm", "gcmopen", "gcm256", "chacha", "chachaopen"):
     counts = sorted({steps(prim, i)[0] for i in range(N)})
     ok = len(counts) == 1
     fail |= not ok

@@ -82,7 +82,7 @@ if [ -n "$PG_BIN" ]; then
         "SELECT val2 FROM t GROUP BY val2 HAVING val1 > 3;" "SELECT val2 FROM t GROUP BY val2 HAVING COUNT(*) <> 1;"
         "SELECT val2 FROM t GROUP BY val2 HAVING SUM(val2) > 1;" "SELECT val2 FROM t GROUP BY val2 HAVING COUNT(*) > 1 AND SUM(val1) > 1;"
         "SELECT COUNT(*) FROM t HAVING COUNT(*) > 1;" "SELECT SUM(val2) FROM t;" "SELECT COUNT(id) FROM t;" "SELECT d.id FROM t;"
-        "SELECT t.id FROM t JOIN depts d ON t.id = d.id;" "SELECT COUNT(*) FROM t JOIN depts d ON t.val2 = d.id;"
+        "SELECT t.id FROM t JOIN depts d ON t.id = d.id;"
         "SELECT val2, COUNT(*) FROM t GROUP BY val2 ORDER BY val1 DESC;" "SELECT COUNT(*) FROM t LIMIT 1;"
         "SELECT id FROM t WHERE id = \$1;" "SELECT id val1 FROM t;" "SELECT id, FROM t;"
     )
@@ -96,6 +96,9 @@ if [ -n "$PG_BIN" ]; then
     [ "$(grep -v "^ERROR:" <<< "$TF_OUT")" = "101|25000|1
 102|26500|1
 103|24000|2" ]
+    # v0.9.10: an aggregate over the JOIN is answered (it was refused up to v0.9.9)
+    tf_one "$TF_DIR" -c "SELECT COUNT(*) FROM t JOIN depts d ON t.val2 = d.id;"
+    [ "$TF_OUT" = "3" ]
 
     # --- 2. unique keys (simple and extended protocol), delete and reinsert, inside a transaction, after ROLLBACK
     # (the duplicate inside BEGIN..COMMIT fails that whole transaction, as in PostgreSQL, so 901 is first stored by

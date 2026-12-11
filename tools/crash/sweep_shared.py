@@ -134,12 +134,26 @@ def main():
         out = direct(d, TXN, steps)
         return jsize(d) > max(empty, 64), out
 
+    def begun(d):
+        # v0.9.10: a commit has begun writing (its journal is on disk, or a data file already changed). Unlike
+        # "a journal is left" this stays true once true, so the bisection cannot miss the short window
+        # between the journal write and its emptying (shorter now that the images are not encrypted again).
+        if jsize(d) > max(empty, 64):
+            return True
+        for n in os.listdir(d):
+            if n in (JN, "कोषअग्रलेखः", "गुप्तक्रमाः", "कोषगुप्तिः") or n.startswith("pg."):
+                continue
+            a, b = os.path.join(base, n), os.path.join(d, n)
+            if os.path.isfile(b) and (not os.path.isfile(a) or open(a, "rb").read() != open(b, "rb").read()):
+                return True
+        return False
+
     # the smallest budget after which a journal is left: just after it the process ends past its journal write
     lo, hi = 1000000, 400000000
     while hi - lo > 200:
         mid = (lo + hi) // 2
         ok, out = left_at(mid)
-        if ok or "COMMIT" in out:
+        if ok or "COMMIT" in out or begun(os.path.join(A.work, "d")):
             hi = mid
         else:
             lo = mid

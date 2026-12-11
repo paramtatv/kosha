@@ -289,20 +289,25 @@ AES_SBOX = _sbox()
 
 
 def aes128_block(key: bytes, blk: bytes) -> bytes:
-    w = [list(key[4 * i:4 * i + 4]) for i in range(4)]
+    """AES-128 or (32-octet key) AES-256 of one block."""
+    nk = len(key) // 4
+    nr = nk + 6
+    w = [list(key[4 * i:4 * i + 4]) for i in range(nk)]
     rc = 1
-    for i in range(4, 44):
+    for i in range(nk, 4 * (nr + 1)):
         t = list(w[i - 1])
-        if i % 4 == 0:
+        if i % nk == 0:
             t = [AES_SBOX[t[1]] ^ rc, AES_SBOX[t[2]], AES_SBOX[t[3]], AES_SBOX[t[0]]]
             rc = _g8(rc, 2)
-        w.append([a ^ b for a, b in zip(w[i - 4], t)])
-    rk = [sum(w[4 * r:4 * r + 4], []) for r in range(11)]
+        elif nk == 8 and i % nk == 4:
+            t = [AES_SBOX[x] for x in t]
+        w.append([a ^ b for a, b in zip(w[i - nk], t)])
+    rk = [sum(w[4 * r:4 * r + 4], []) for r in range(nr + 1)]
     s = [a ^ b for a, b in zip(blk, rk[0])]
-    for r in range(1, 11):
+    for r in range(1, nr + 1):
         s = [AES_SBOX[x] for x in s]
         s = [s[(i + 4 * (i % 4)) % 16] for i in range(16)]
-        if r < 10:
+        if r < nr:
             m = []
             for c in range(4):
                 a = s[4 * c:4 * c + 4]
@@ -348,8 +353,23 @@ GCM_CASES = [
      "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091"
      "5bc94fbc3221a5db94fae95ae7121a47"),
 ]
+# FIPS 197 appendix C.3 (AES-256) and the GCM specification's test cases 13 - 16 (AES-256)
+AES_C3 = ("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "00112233445566778899aabbccddeeff", "8ea2b7ca516745bfeafc49904b496089")
+GCM256_CASES = [
+    ("00" * 32, "00" * 12, "", "", "530f8afbc74536b9a963b4f1c4cb738b"),
+    ("00" * 32, "00" * 12, "", "00" * 16, "cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919"),
+    ("feffe9928665731c6d6a8f9467308308" * 2, "cafebabefacedbaddecaf888", "",
+     "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b391aafd255",
+     "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662898015ad"
+     "b094dac5d93471bdec1a502270e3cc6c"),
+    ("feffe9928665731c6d6a8f9467308308" * 2, "cafebabefacedbaddecaf888", "feedfacedeadbeeffeedfacedeadbeefabaddad2",
+     "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+     "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662"
+     "76fc6ece0f4e1768cddf8853bb2d551b"),
+]
 assert aes128_block(bytes.fromhex(AES_C1[0]), bytes.fromhex(AES_C1[1])).hex() == AES_C1[2]
-for _k, _n, _a, _p, _c in GCM_CASES:
+assert aes128_block(bytes.fromhex(AES_C3[0]), bytes.fromhex(AES_C3[1])).hex() == AES_C3[2]
+for _k, _n, _a, _p, _c in GCM_CASES + GCM256_CASES:
     assert gcm_seal(bytes.fromhex(_k), bytes.fromhex(_n), bytes.fromhex(_a), bytes.fromhex(_p)).hex() == _c, "GCM reference disagrees with a published case"
 
 def selfcheck():

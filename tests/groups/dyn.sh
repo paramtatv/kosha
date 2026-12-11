@@ -102,6 +102,8 @@ DYEXP
     # forms that are not implemented are answered with an error and change nothing (before v0.9.7 a WHERE
     # after ->> was ignored, any select list returned every column, and UPDATE / DELETE were refused whole).
     # v0.9.8 runs ORDER BY, OR, IN, GROUP BY and the aggregates (tests/groups/dyn2.sh); what is left is here.
+    # v0.9.10 runs DEFAULT VALUES, RETURNING id + 1 and ILIKE (tests/groups/d10_dyn.sh): forms still refused
+    # (RETURNING id IS NULL, SIMILAR TO) stand in for them.
     cat > "$TEST_DIR/dy_a3.sql" <<'DYSQL'
 SELECT nosuch FROM emp;
 SELECT * FROM emp WHERE nosuch = 1;
@@ -112,11 +114,11 @@ SELECT * FROM emp a LEFT JOIN emp b ON a.id = b.id;
 SELECT DISTINCT ON (id) id FROM emp;
 SELECT id FROM emp GROUP BY id HAVING id + 1 > 1;
 SELECT id FROM emp ORDER BY id NULLS FIRST;
-INSERT INTO emp DEFAULT VALUES;
+INSERT INTO emp DEFAULT VALUES RETURNING id IS NULL;
 INSERT INTO emp SELECT * FROM emp;
 UPDATE emp SET sal = sal + 1 WHERE id = 2;
-UPDATE emp SET sal = 5 WHERE id = 2 RETURNING id + 1;
-DELETE FROM emp WHERE name ILIKE 'r%';
+UPDATE emp SET sal = 5 WHERE id = 2 RETURNING id IS NULL;
+DELETE FROM emp WHERE name SIMILAR TO 'r%';
 DELETE FROM emp WHERE id = 2 OR;
 SELECT id FROM emp WHERE doc < '{}';
 SELECT id FROM emp ORDER BY doc;
@@ -155,7 +157,7 @@ DYSQL
     [ "$(dy_code 16203 "SELECT * FROM emp a LEFT JOIN emp b ON a.id = b.id;")" = "0A000" ]
     [ "$(dy_code 16203 "UPDATE emp SET nosuch = 1;")" = "42703" ]
     [ "$(dy_code 16203 "DELETE FROM nosuchtable;")" = "42P01" ]
-    [ "$(dy_code 16203 "DELETE FROM emp WHERE name ILIKE 'r%';")" = "0A000" ]
+    [ "$(dy_code 16203 "DELETE FROM emp WHERE name SIMILAR TO 'r%';")" = "0A000" ]
     echo "✓ Test 39a: dynamic tables - SELECT list / WHERE / ->> / COUNT / LIMIT applied, UPDATE and DELETE with tags, 27 unsupported or invalid statements refused (0A000 / 42703 / 42P01) and nothing changed by them!"
 
     # ---- B. roles and departments, transactions, the extended protocol; on a store grown past 512 rows
