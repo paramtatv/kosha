@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KoshaDB · KoshaDB</title>
+<meta name="description" content="KoshaDB: tables, vectors, a property graph and UTF-8 text in one engine written in Sassembly, over the PostgreSQL wire protocol.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,300;0,400;0,600;0,700;1,400&family=Tiro+Devanagari+Sanskrit&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="assets/site.css">
+<link rel="stylesheet" href="assets/docs.css">
+<script src="assets/theme.js"></script>
+
+</head>
+<body>
+<header class="masthead">
+  <div class="wrap masthead__in">
+    <a class="brand" href="index.html"><span class="brand__deva">कोषDB</span><span class="brand__latin">KoshaDB</span></a>
+    <span class="mark" aria-hidden="true">॥</span>
+    <nav class="docnav"><a class="docnav__a is-on" href="index.html">Overview</a><a class="docnav__a" href="docs/index.html">Guides</a><a class="docnav__a" href="benchmarks.html">Benchmarks</a><a class="docnav__a" href="docs/reference.html">Reference</a></nav>
+    <span class="foot__spacer"></span>
+    <button class="themetoggle" type="button" aria-pressed="false" aria-label="Switch to dark theme">
+      <svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      <svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    </button>
+    <a class="btn btn--sm" href="https://github.com/paramtatv/kosha" rel="noopener">GitHub</a>
+  </div>
+</header>
+<main class="wrap md">
+<p align="center" dir="auto">
+  <a target="_blank" rel="noopener noreferrer" href="assets/readme/hero.png"><img src="assets/readme/hero.png" alt="कोषDB (KoshaDB): one engine for SQL, vectors, a property graph and GraphRAG, written in Sanskrit Sassembly" width="100%" style="max-width: 100%;"></a>
+</p>
+<p align="center" dir="auto">
+  <b>KoshaDB v0.9.11</b> · MIT licence · written in <a href="https://github.com/paramtatv/sassembly">Sassembly v1.2.1</a> ·
+  <a href="docs/index.html">Docs</a> · <a href="benchmarks.html">Benchmarks</a> · <a href="https://github.com/paramtatv/kosha/blob/main/CHANGELOG.md">Changelog</a> ·
+  <a href="https://youtu.be/Y5tyoY4Mj2U" rel="nofollow">Demo video</a> · <a href="https://discord.gg/XvYvXR8HAh" rel="nofollow">Study group</a>
+</p>
+<hr>
+<p dir="auto"><strong>कोषDB (KoshaDB)</strong> is a multi-model database written entirely in <strong>Sassembly</strong>, a systems language with Sanskrit keywords. It keeps <strong>relational tables</strong>, <strong>pgvector-style vectors</strong>, an <strong>Apache AGE-style property graph</strong> and <strong>UTF-8 text</strong> in one engine, commits all of them through <strong>one journal</strong>, and speaks the <strong>PostgreSQL wire protocol</strong>, so <code class="notranslate">psql</code> and Postgres drivers connect as they are.</p>
+<p align="center" dir="auto"><a target="_blank" rel="noopener noreferrer" href="assets/readme/features.png"><img src="assets/readme/features.png" alt="Why KoshaDB: one commit for every store, speaks PostgreSQL, GraphRAG in one call, refuse don't guess, security built in, replay any session" width="100%" style="max-width: 100%;"></a></p>
+<h2 id="quickstart" dir="auto"><a class="hanchor" href="#quickstart" aria-hidden="true">#</a>Quickstart</h2>
+<p dir="auto">You need the <a href="https://github.com/paramtatv/sassembly#install">Sassembly v1.2.1 native package</a> for your platform and <code class="notranslate">python3</code> for the build step.</p>
+<div class="highlight highlight-source-shell" dir="auto"><pre class="notranslate">make build                                   <span class="pl-c"><span class="pl-c">#</span> compile the CLI and the pgwire server</span>
+make run                                     <span class="pl-c"><span class="pl-c">#</span> create a CRC-32C database in ./data</span>
+make serve-pg PGPORT=5432                    <span class="pl-c"><span class="pl-c">#</span> terminal 1: start the server</span>
+psql <span class="pl-s"><span class="pl-pds">"</span>host=127.0.0.1 port=5432 user=paramtatv dbname=kosha sslmode=disable<span class="pl-pds">"</span></span>   <span class="pl-c"><span class="pl-c">#</span> terminal 2</span></pre></div>
+<p dir="auto"><code class="notranslate">make serve-pg</code> serves one session. For a server that keeps accepting sessions, use <code class="notranslate">scripts/kosha-serve --port 5432 --loop</code>; see <code class="notranslate">scripts/kosha-serve --help</code> and the <a href="docs/db-ops.html">DB Ops guide</a>.</p>
+<p dir="auto">Then, in <code class="notranslate">psql</code>:</p>
+<div class="highlight highlight-source-sql" dir="auto"><pre class="notranslate"><span class="pl-k">CREATE</span> <span class="pl-k">TABLE</span> <span class="pl-en">accounts</span> (id <span class="pl-k">BIGINT</span> <span class="pl-k">PRIMARY KEY</span>, owner <span class="pl-k">TEXT</span>, meta JSONB);
+<span class="pl-k">INSERT INTO</span> accounts <span class="pl-k">VALUES</span> (<span class="pl-c1">1</span>, <span class="pl-s"><span class="pl-pds">'</span>पाणिनिः<span class="pl-pds">'</span></span>, <span class="pl-s"><span class="pl-pds">'</span>{"role":"architect"}<span class="pl-pds">'</span></span>);
+<span class="pl-k">SELECT</span> id, meta<span class="pl-k">-</span><span class="pl-k">&gt;&gt;</span><span class="pl-s"><span class="pl-pds">'</span>role<span class="pl-pds">'</span></span> <span class="pl-k">FROM</span> accounts;
+
+<span class="pl-k">INSERT INTO</span> vecs <span class="pl-k">VALUES</span> (<span class="pl-c1">101</span>, <span class="pl-s"><span class="pl-pds">'</span>[10, 20, 30, 40]<span class="pl-pds">'</span></span>);
+<span class="pl-k">SELECT</span> id, dist <span class="pl-k">FROM</span> vecs <span class="pl-k">ORDER BY</span> emb <span class="pl-k">&lt;=&gt;</span> <span class="pl-s"><span class="pl-pds">'</span>[11, 20, 30, 39]<span class="pl-pds">'</span></span> <span class="pl-k">LIMIT</span> <span class="pl-c1">3</span>;
+
+<span class="pl-k">SELECT</span> <span class="pl-k">*</span> <span class="pl-k">FROM</span> cypher(<span class="pl-s"><span class="pl-pds">'</span>g<span class="pl-pds">'</span></span>, $$ CREATE (<span class="pl-c1">101</span>)<span class="pl-k">-</span>[:KNOWS {w: <span class="pl-c1">3</span>}]<span class="pl-k">-</span><span class="pl-k">&gt;</span>(<span class="pl-c1">102</span>) $$) <span class="pl-k">AS</span> (e agtype);
+<span class="pl-k">SELECT</span> <span class="pl-k">*</span> <span class="pl-k">FROM</span> graphrag(<span class="pl-s"><span class="pl-pds">'</span>[10, 20, 30, 40]<span class="pl-pds">'</span></span>, <span class="pl-c1">1</span>, <span class="pl-c1">2</span>);</pre></div>
+<h2 id="graphrag-in-one-query" dir="auto"><a class="hanchor" href="#graphrag-in-one-query" aria-hidden="true">#</a>GraphRAG in one query</h2>
+<p align="center" dir="auto"><a target="_blank" rel="noopener noreferrer" href="assets/readme/graphrag.png"><img src="assets/readme/graphrag.png" alt="Hybrid GraphRAG: question, vector seed, two-hop graph walk, context for the LLM" width="100%" style="max-width: 100%;"></a></p>
+<p dir="auto"><code class="notranslate">graphrag(q, k, hops)</code> finds the nearest vector by cosine distance, walks the graph from it over a native CSR index, and returns the text of every vertex it reaches. Vectors, graph and text are read inside one engine, so there is no glue code and no second database to keep in sync. More in <a href="docs/ai-and-agents.html">AI apps and agents</a>.</p>
+<h2 id="measured-not-claimed" dir="auto"><a class="hanchor" href="#measured-not-claimed" aria-hidden="true">#</a>Measured, not claimed</h2>
+<p align="center" dir="auto"><a target="_blank" rel="noopener noreferrer" href="assets/readme/benchmarks.png"><img src="assets/readme/benchmarks.png" alt="KoshaDB v0.9.10 against PostgreSQL 17.12: 136x graph compute, 3.20x vector compute, 3.22x mixed OLTP+OLAP, 2.39x OLTP, 2.28x analytical SQL, 11.6x less RAM" width="100%" style="max-width: 100%;"></a></p>
+<p dir="auto">All figures: KoshaDB v0.9.10 against PostgreSQL 17.12 on the same host (Apple M5 Max), median of 3 runs, identical results on both sides. Reproduce with <code class="notranslate">make test</code>, <code class="notranslate">make postgresbench</code>, <code class="notranslate">make bench</code>, <code class="notranslate">make bench-complex</code> and <code class="notranslate">make bench-vec-graph</code>. Methods, the full tables and where PostgreSQL leads (live TCP throughput, large datasets) are in <a href="benchmarks.html">BENCHMARKS.md</a>.</p>
+<h2 id="architecture" dir="auto"><a class="hanchor" href="#architecture" aria-hidden="true">#</a>Architecture</h2>
+<p align="center" dir="auto"><a target="_blank" rel="noopener noreferrer" href="assets/readme/architecture.png"><img src="assets/readme/architecture.png" alt="Architecture: clients, pgwire v3 server with SCRAM and TLS 1.3, engine core with MVCC and ARIES, tables, vectors, graph and text stores, one commit journal with CRC-32C" width="100%" style="max-width: 100%;"></a></p>
+<p dir="auto">The whole engine is <strong>45,224 lines</strong> of Sassembly: 16 engine modules, a TLS 1.3 module, a dynamic-table SQL module and the <code class="notranslate">pgwire</code> v3 server. The CLI image is <strong>547 KB</strong>; peak memory in the benchmarks is <strong>5.31–5.62 MB</strong>.</p>
+<h2 id="guides" dir="auto"><a class="hanchor" href="#guides" aria-hidden="true">#</a>Guides</h2>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Guide</th>
+<th>What it covers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="docs/ai-and-agents.html">AI apps and agents</a></td>
+<td>Vectors, Cypher graphs, GraphRAG, agent memory, consistent state and replayable runs</td>
+</tr>
+<tr>
+<td><a href="docs/security-ops.html">Security Ops</a></td>
+<td>SCRAM-SHA-256, Ed25519 keys, TLS 1.3, ChaCha20 at rest, key rotation, roles, ring-fence rules, tenant RLS, hash-chained audit</td>
+</tr>
+<tr>
+<td><a href="docs/db-ops.html">DB Ops</a></td>
+<td>Running the server, sessions and the front end, MVCC and locks, error codes, checks, tests and benchmarks</td>
+</tr>
+<tr>
+<td><a href="docs/disaster-recovery.html">Disaster recovery</a></td>
+<td>The commit journal, CRC-32C, crash sweeps, damaged-page refusal, rollback anchors, replay, Raft failover and PITR</td>
+</tr>
+<tr>
+<td><a href="docs/fastmemory.html">FastMemory graphs</a></td>
+<td>Load FastMemory topology graphs and query them with SQL and Cypher, with three measured examples</td>
+</tr>
+<tr>
+<td><a href="docs/reference.html">Full reference</a></td>
+<td>The complete technical reference: every feature, release notes summary, mapping to Postgres, pgvector and AGE</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<h2 id="the-sanskrit-stack" dir="auto"><a class="hanchor" href="#the-sanskrit-stack" aria-hidden="true">#</a>The Sanskrit stack</h2>
+<p dir="auto">KoshaDB is part of an ecosystem written in Sassembly:</p>
+<ul dir="auto">
+<li><strong><a href="https://github.com/paramtatv/sassembly">Sassembly</a></strong>: the language and its self-hosting compiler (Stage 2 == Stage 1, byte for byte), with a <a href="https://paramtatv.github.io/sassembly/playground.html" rel="nofollow">browser playground</a>.</li>
+<li><strong><a href="https://github.com/paramtatv/pravah">Pravaha</a></strong>: an HTTP/1.1 server and application framework, with a zero-copy bridge to KoshaDB.</li>
+<li><strong>KoshaDB</strong>: this repository.</li>
+</ul>
+<p dir="auto">Questions, ideas and builds are welcome in the <a href="https://discord.gg/XvYvXR8HAh" rel="nofollow">study group</a>.</p>
+<h2 id="licence" dir="auto"><a class="hanchor" href="#licence" aria-hidden="true">#</a>Licence</h2>
+<p dir="auto">MIT. See <a href="https://github.com/paramtatv/kosha/blob/main/LICENSE">LICENSE</a>.</p>
+</main>
+<footer class="foot">
+  <div class="wrap foot__in">
+    <span class="foot__deva">कोषDB</span>
+    <span class="foot__spacer">Part of <a href="https://paramtatv.github.io/">Paramtatv</a> · written in <a href="https://paramtatv.github.io/sassembly/">Sassembly</a> · MIT licence</span>
+    <a href="https://github.com/paramtatv/kosha" rel="noopener">GitHub</a>
+    <a href="https://discord.gg/XvYvXR8HAh" rel="noopener">Study group</a>
+  </div>
+</footer>
+</body>
+</html>

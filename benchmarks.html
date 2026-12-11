@@ -1,0 +1,778 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Benchmarks · KoshaDB</title>
+<meta name="description" content="KoshaDB: tables, vectors, a property graph and UTF-8 text in one engine written in Sassembly, over the PostgreSQL wire protocol.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,300;0,400;0,600;0,700;1,400&family=Tiro+Devanagari+Sanskrit&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="assets/site.css">
+<link rel="stylesheet" href="assets/docs.css">
+<script src="assets/theme.js"></script>
+<script type="module">import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";mermaid.initialize({startOnLoad:true, theme: document.documentElement.dataset.theme==="dark"?"dark":"neutral"});</script>
+</head>
+<body>
+<header class="masthead">
+  <div class="wrap masthead__in">
+    <a class="brand" href="index.html"><span class="brand__deva">कोषDB</span><span class="brand__latin">KoshaDB</span></a>
+    <span class="mark" aria-hidden="true">॥</span>
+    <nav class="docnav"><a class="docnav__a" href="index.html">Overview</a><a class="docnav__a" href="docs/index.html">Guides</a><a class="docnav__a is-on" href="benchmarks.html">Benchmarks</a><a class="docnav__a" href="docs/reference.html">Reference</a></nav>
+    <span class="foot__spacer"></span>
+    <button class="themetoggle" type="button" aria-pressed="false" aria-label="Switch to dark theme">
+      <svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      <svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    </button>
+    <a class="btn btn--sm" href="https://github.com/paramtatv/kosha" rel="noopener">GitHub</a>
+  </div>
+</header>
+<main class="wrap md">
+<h1 id="कषdb-koshadb-v0910-vs-postgresql-1712--postgresbench-style-performance-report" dir="auto"><a class="hanchor" href="#कषdb-koshadb-v0910-vs-postgresql-1712--postgresbench-style-performance-report" aria-hidden="true">#</a>कोषDB (KoshaDB) <code class="notranslate">v0.9.10</code> vs. PostgreSQL <code class="notranslate">17.12</code> — PostgresBench-Style Performance Report</h1>
+<blockquote>
+<p dir="auto"><strong>Methodology Reference:</strong> Modeled after ClickHouse's open-source <a href="https://clickhouse.com/blog/postgresbench" rel="nofollow"><strong>PostgresBench</strong></a> philosophy — <strong>100% reproducible scripts, real local PostgreSQL <code class="notranslate">17.12</code> + <code class="notranslate">pgbench</code> on matched hardware, exact result cross-verification, tail latencies (<code class="notranslate">P50</code>/<code class="notranslate">P95</code>/<code class="notranslate">P99</code>), and full disclosure of every architectural boundary and trade-off.</strong></p>
+</blockquote>
+<hr>
+<h2 id="1-benchmark-architecture--executive-summary" dir="auto"><a class="hanchor" href="#1-benchmark-architecture--executive-summary" aria-hidden="true">#</a>1. Benchmark Architecture &amp; Executive Summary</h2>
+<p dir="auto"><strong>कोषDB (<code class="notranslate">KoshaDB</code>) <code class="notranslate">v0.9.10</code></strong> is a unified multi-model database (<strong>MVCC Relational + 256-Entry Inline-XOR Castagnoli CRC-32C + 8 Native PG Types + Dynamic <code class="notranslate">CREATE TABLE</code> + <code class="notranslate">JSONB -&gt;&gt;</code> + <code class="notranslate">pgvector</code> Vectors + Apache AGE Property Graphs + Hybrid GraphRAG + Extended Query <code class="notranslate">pgwire</code> v3.0 + <code class="notranslate">SCRAM-SHA-256</code> / <code class="notranslate">.pem</code> / <code class="notranslate">Ed25519</code> Auth, Tenant RLS &amp; Hash-Chained Audit</strong>) written <strong>100% in pure Sanskrit Sassembly <code class="notranslate">v1.2.1</code> (<code class="notranslate">.t1</code>)</strong> — <strong>zero Python, zero C, zero Rust, zero OpenSSL, zero FPU/float dependencies</strong> — compiled natively to Apple Silicon Mach-O <code class="notranslate">arm64</code>.</p>
+<pre class="mermaid">flowchart LR
+    HOST["Apple M5 Max (18 Cores, Darwin arm64, Local SSD)"] --&gt; T1["Tier 1: PostgresBench TPC-B (make postgresbench)"]
+    HOST --&gt; T2["Tier 2: Relational Scale 1K &amp; 4K (make bench)"]
+    HOST --&gt; T3["Tier 3: Complex SQL Q1-Q6 (make bench-complex)"]
+    HOST --&gt; T4["Tier 4: Vector 500x16d &amp; Graph 500V/2000E (make bench-vec-graph)"]
+    T1 --&gt; V["Bit-Exact Result Cross-Check &amp; P50/P95/P99 Audit"]
+    T2 --&gt; V
+    T3 --&gt; V
+    T4 --&gt; V
+</pre>
+
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Benchmark Tier (All Outputs Cross-Verified Identical)</th>
+<th align="right">कोषDB (<code class="notranslate">KoshaDB</code> <code class="notranslate">v0.9.10</code>)</th>
+<th align="right">PostgreSQL <code class="notranslate">17.12</code> (Same Host)</th>
+<th>Winner &amp; Factor</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Native Embedded TPC-B (<code class="notranslate">100K</code> 5-stmt txns, batch CRC-32C)</strong></td>
+<td align="right"><strong><code class="notranslate">5,000,000 TPS</code></strong> (<code class="notranslate">0.20 µs/txn</code>, timer-quantised, all 3 runs; <code class="notranslate">10K</code> cold=<code class="notranslate">909K–1,000K TPS</code>, median <code class="notranslate">1,000K</code>)</td>
+<td align="right"><code class="notranslate">6,399 TPS</code> (<code class="notranslate">-c 1</code>) / <code class="notranslate">21,465 TPS</code> (<code class="notranslate">-c 16</code>, per-tx <code class="notranslate">fdatasync</code>)</td>
+<td><strong>KoshaDB</strong> (embedded in-process); <strong>PG17</strong> (multi-client ACID <code class="notranslate">fdatasync</code>)</td>
+</tr>
+<tr>
+<td><strong>Live TCP Wire TPC-B (<code class="notranslate">50</code> txns, Simple Query via <code class="notranslate">psql 17.12</code>)</strong></td>
+<td align="right"><strong><code class="notranslate">263–556 TPS</code></strong> (<code class="notranslate">0.09–0.19 s</code> over 3 runs, median <code class="notranslate">294</code>; <strong><code class="notranslate">1.67M</code> insns</strong>; <code class="notranslate">1.64M</code> in <code class="notranslate">v0.9.8</code>, <code class="notranslate">+1.95%</code>; <code class="notranslate">+0.07%</code> against <code class="notranslate">v0.9.9</code>)</td>
+<td align="right"><strong><code class="notranslate">1,667 TPS</code></strong> (<code class="notranslate">0.03 s</code> in all 3 runs, native C TCP + WAL)</td>
+<td><strong>PostgreSQL <code class="notranslate">17.12</code></strong> (KoshaDB wall time is <code class="notranslate">yantra-run</code> host I/O, and noisy)</td>
+</tr>
+<tr>
+<td><strong>Live TCP Wire TPC-B (<code class="notranslate">500</code> txns sustained via <code class="notranslate">psql 17.12</code>)</strong></td>
+<td align="right"><strong><code class="notranslate">714–820 TPS</code></strong> (<code class="notranslate">0.61–0.70 s</code> over 3 runs, median <code class="notranslate">725</code>; <strong><code class="notranslate">14.76M</code> insns = <code class="notranslate">29.1K</code>/txn</strong>; <code class="notranslate">28.4K</code> in <code class="notranslate">v0.9.8</code>, <code class="notranslate">+2.3%</code> per session)</td>
+<td align="right"><strong><code class="notranslate">5,556 TPS</code></strong> (<code class="notranslate">0.09 s</code> in all 3 runs, native C TCP + WAL)</td>
+<td><strong>PostgreSQL <code class="notranslate">17.12</code></strong> (awaits native Mach-O TCP in Sassembly)</td>
+</tr>
+<tr>
+<td><strong>Live TCP Wire TPC-B (<code class="notranslate">50</code> txns, Extended <code class="notranslate">\bind</code> <code class="notranslate">PQexecParams</code>)</strong></td>
+<td align="right"><strong><code class="notranslate">250–278 TPS</code></strong> (<code class="notranslate">0.18–0.20 s</code> over 3 runs, median <code class="notranslate">263</code>; <strong><code class="notranslate">2.75M</code> insns</strong>; <code class="notranslate">2.77M</code> in <code class="notranslate">v0.9.9</code>, <code class="notranslate">−0.8%</code>; <code class="notranslate">2.67M</code> in <code class="notranslate">v0.9.8</code>, <code class="notranslate">+2.7%</code>; <code class="notranslate">2.39M</code> in <code class="notranslate">v0.9.6</code>, <code class="notranslate">+14.8%</code>)</td>
+<td align="right"><strong><code class="notranslate">2,500 TPS</code></strong> (<code class="notranslate">0.02 s</code> in all 3 runs, native C TCP + WAL)</td>
+<td><strong>PostgreSQL <code class="notranslate">17.12</code></strong> (full Extended Query parity)</td>
+</tr>
+<tr>
+<td><strong>Relational OLTP Workload A (<code class="notranslate">20</code> runs: MVCC + <code class="notranslate">JOIN</code> + <code class="notranslate">GROUP BY</code> + <code class="notranslate">ORDER BY</code>)</strong></td>
+<td align="right"><strong><code class="notranslate">11.5 ms</code></strong> avg (cold OS + 256-table CRC-32C SSD; <code class="notranslate">11.0–11.5 ms</code> over 3 runs)</td>
+<td align="right"><code class="notranslate">27.5 ms</code> avg (warm server; <code class="notranslate">27.0–28.5 ms</code>)</td>
+<td><strong>KoshaDB (<code class="notranslate">2.39×</code> faster)</strong></td>
+</tr>
+<tr>
+<td><strong>Relational Scale B (<code class="notranslate">1,000</code> inserts + index + <code class="notranslate">10,000</code> PK lookups + <code class="notranslate">CHECKPOINT</code>)</strong></td>
+<td align="right"><strong><code class="notranslate">16.0 ms</code></strong> avg (<code class="notranslate">175,075,000</code> sum; <code class="notranslate">16.0 ms</code> in all 3 runs)</td>
+<td align="right"><code class="notranslate">46.0 ms</code> avg (<code class="notranslate">45.0–46.0 ms</code>)</td>
+<td><strong>KoshaDB (<code class="notranslate">2.88×</code> faster)</strong></td>
+</tr>
+<tr>
+<td><strong>Relational Scale C (<code class="notranslate">4,000</code> inserts + index + <code class="notranslate">20,000</code> PK lookups + <code class="notranslate">CHECKPOINT</code>)</strong></td>
+<td align="right"><strong><code class="notranslate">26.0 ms</code></strong> avg (<code class="notranslate">800,150,000</code> sum; <code class="notranslate">25.0–26.0 ms</code> over 3 runs)</td>
+<td align="right"><code class="notranslate">51.0 ms</code> avg (<code class="notranslate">51.0–52.0 ms</code>)</td>
+<td><strong>KoshaDB (<code class="notranslate">1.96×</code> faster)</strong></td>
+</tr>
+<tr>
+<td><strong>Complex Analytical SQL <code class="notranslate">Q1–Q5</code> (<code class="notranslate">400</code> complex queries/run)</strong></td>
+<td align="right"><strong><code class="notranslate">18.0 ms</code></strong> E2E (<strong><code class="notranslate">9.0 ms</code></strong> compute)</td>
+<td align="right"><code class="notranslate">41.0 ms</code> E2E (<code class="notranslate">18.10 ms</code> compute)</td>
+<td><strong>KoshaDB (<code class="notranslate">2.28×</code> E2E / <code class="notranslate">2.01×</code> compute)</strong></td>
+</tr>
+<tr>
+<td><strong>Mixed OLTP+OLAP <code class="notranslate">Q6</code> (<code class="notranslate">200</code> <code class="notranslate">UPDATE</code> + <code class="notranslate">100</code> <code class="notranslate">DELETE</code> + <code class="notranslate">VACUUM</code> + <code class="notranslate">JOIN</code>)</strong></td>
+<td align="right"><strong><code class="notranslate">9.0 ms</code></strong></td>
+<td align="right"><code class="notranslate">29.0 ms</code></td>
+<td><strong>KoshaDB (<code class="notranslate">3.22×</code> faster)</strong></td>
+</tr>
+<tr>
+<td><strong>Vector Similarity &amp; ANN (<code class="notranslate">500×16d</code>: <code class="notranslate">50×</code> L2 + <code class="notranslate">50×</code> Cos + Index + <code class="notranslate">50×</code> KNN)</strong></td>
+<td align="right"><strong><code class="notranslate">24.0 ms</code></strong> E2E (<strong><code class="notranslate">19.0 ms</code></strong> compute; L2²=<code class="notranslate">20,799,129</code>)</td>
+<td align="right"><code class="notranslate">60.75 ms</code> compute (C <code class="notranslate">cube</code> + SQL Cos + GiST; L2²=<code class="notranslate">20,799,129</code>)</td>
+<td><strong>KoshaDB (<code class="notranslate">3.20×</code> faster compute)</strong></td>
+</tr>
+<tr>
+<td><strong>Property Graph (<code class="notranslate">500V/2,000E</code>: CSR + <code class="notranslate">100×</code> 2-hop + <code class="notranslate">50×</code> BFS + <code class="notranslate">50×</code> Dijk + PR)</strong></td>
+<td align="right"><strong><code class="notranslate">30.0 ms</code></strong> E2E (<strong><code class="notranslate">25.0 ms</code></strong> compute; <code class="notranslate">1,691</code> / <code class="notranslate">249</code>)</td>
+<td align="right"><code class="notranslate">3,396.00 ms</code> (<code class="notranslate">WITH RECURSIVE</code> 2-hop + BFS alone; <code class="notranslate">1,691</code> / <code class="notranslate">249</code>)</td>
+<td><strong>KoshaDB (<code class="notranslate">136×</code> faster compute)</strong></td>
+</tr>
+<tr>
+<td><strong>Active Memory Footprint (RSS)</strong></td>
+<td align="right"><strong><code class="notranslate">5.31–5.62 MB</code></strong> peak RSS (<code class="notranslate">1.67 MB</code> footprint)</td>
+<td align="right"><code class="notranslate">61.81 MB</code> (<code class="notranslate">make postgresbench</code>) / <code class="notranslate">65.53 MB</code> (<code class="notranslate">make bench</code>) benchmark cluster RSS: postmaster and its children, counted this way since <code class="notranslate">v0.9.10</code></td>
+<td><strong>KoshaDB (<code class="notranslate">11.0–12.3×</code> less RAM)</strong></td>
+</tr>
+<tr>
+<td><strong>Deterministic TCP Replay (<code class="notranslate">--events</code>)</strong></td>
+<td align="right"><strong>Built-in (bit-exact retired steps &amp; SHA-256)</strong></td>
+<td align="right">Not supported</td>
+<td><strong>KoshaDB (Native)</strong></td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<div class="markdown-alert markdown-alert-note" dir="auto"><p class="markdown-alert-title" dir="auto"><svg data-component="Octicon" class="octicon octicon-info mr-2" viewBox="0 0 16 16" version="1.1" width="16" height="16" aria-hidden="true"><path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.5 7.75A.75.75 0 0 1 7.25 7h1a.75.75 0 0 1 .75.75v2.75h.25a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5h.25v-2h-.25a.75.75 0 0 1-.75-.75ZM8 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"></path></svg>Note</p><p dir="auto"><strong>How the <code class="notranslate">v0.9.10</code> numbers were taken (measured <code class="notranslate">2026-12-11</code>):</strong> every tier was run <code class="notranslate">3</code> times on the merged <code class="notranslate">v0.9.10</code> build, one tier at a time, and the tables report the median, with the observed range where it matters. <strong>The host was on AC power with <code class="notranslate">powermode 0</code> (Low Power Mode off)</strong> before and after the runs; the load average was <code class="notranslate">2.8</code> before and <code class="notranslate">3.9</code> after. <strong>KoshaDB's wall-clock figures are <code class="notranslate">1.0–2.0 ms</code> above the <code class="notranslate">v0.9.9</code> report</strong> (Workload A <code class="notranslate">10.0</code> → <code class="notranslate">11.5 ms</code>, B <code class="notranslate">14.0</code> → <code class="notranslate">16.0</code>, C <code class="notranslate">25.0</code> → <code class="notranslate">26.0</code>, the complex tier's spawn-and-reload baseline <code class="notranslate">8.0</code> → <code class="notranslate">9.0</code>, graph <code class="notranslate">28.0</code> → <code class="notranslate">30.0</code>) <strong>while the native instruction counts did not move</strong> (table below, all three images measured the same day). PostgreSQL's own figures moved in the same direction (A <code class="notranslate">25.0</code> → <code class="notranslate">27.5 ms</code>, B <code class="notranslate">45.0</code> → <code class="notranslate">46.0</code>, C <code class="notranslate">50.0</code> → <code class="notranslate">51.0</code>, <code class="notranslate">Q1–Q5</code> <code class="notranslate">39.0</code> → <code class="notranslate">41.0</code>, <code class="notranslate">Q6</code> <code class="notranslate">25.0</code> → <code class="notranslate">29.0</code>; <code class="notranslate">pgbench</code> <code class="notranslate">-s 10 -c 16</code> <code class="notranslate">22,724</code> → <code class="notranslate">21,465 TPS</code>), so the ratios moved less than the KoshaDB times: A <code class="notranslate">2.50×</code> → <code class="notranslate">2.39×</code>, B <code class="notranslate">3.21×</code> → <code class="notranslate">2.88×</code>, C <code class="notranslate">2.00×</code> → <code class="notranslate">1.96×</code>. The cause of the KoshaDB step was not measured; the native Mach-O is printed as <code class="notranslate">12M</code> by the scripts (<code class="notranslate">11,822,720</code> octets in <code class="notranslate">v0.9.9</code>; the exact <code class="notranslate">v0.9.10</code> size was not recorded). <strong>The live <code class="notranslate">pgwire</code> sessions cost about what they cost in <code class="notranslate">v0.9.9</code>, and still more than in <code class="notranslate">v0.9.8</code></strong>: replaying the same recorded sessions on the three images the same day (identical output md5), 50 Simple Query transactions <code class="notranslate">1,641,853</code> / <code class="notranslate">1,672,759</code> / <code class="notranslate">1,673,881</code> (<code class="notranslate">+1.95%</code> against <code class="notranslate">v0.9.8</code>, <code class="notranslate">+0.07%</code> against <code class="notranslate">v0.9.9</code>), Extended Query <code class="notranslate">2,673,054</code> / <code class="notranslate">2,761,426</code> / <code class="notranslate">2,738,132</code> (<code class="notranslate">+2.4%</code>, <code class="notranslate">−0.8%</code>), a mixed 20-statement session <code class="notranslate">1,911,735</code> / <code class="notranslate">1,929,947</code> / <code class="notranslate">1,931,482</code> (<code class="notranslate">+1.0%</code>, <code class="notranslate">+0.08%</code>); see section 3.2. <strong>PostgreSQL RSS is now counted for the benchmark's own cluster only</strong> (the postmaster in <code class="notranslate">pgdata/postmaster.pid</code> and its children). Earlier reports summed every process whose command line contained <code class="notranslate">postgres:</code>, which also takes in any other PostgreSQL on the machine. The new figures (<code class="notranslate">61.81 MB</code> in <code class="notranslate">make postgresbench</code>, <code class="notranslate">65.53 MB</code> in <code class="notranslate">make bench</code>) are higher than the <code class="notranslate">44.62–44.70 MB</code> of the <code class="notranslate">v0.9.9</code> report, but not because of the new count: with no other PostgreSQL running, both counts cover the same processes (on a test cluster the old sum was <code class="notranslate">68,144 KB</code> and the new <code class="notranslate">61,456 KB</code>; the old sum also matched the measuring shell and <code class="notranslate">awk</code>). PostgreSQL's resident memory varies between days of measurement; the cause was not looked into further, and the "less RAM" ratio moves with it. KoshaDB wall-clock figures come from <code class="notranslate">/usr/bin/time</code>, which resolves <code class="notranslate">10 ms</code> across a 10- or 20-run batch, so per-run values are quantised to <code class="notranslate">0.5–1.0 ms</code>. PostgreSQL <code class="notranslate">pgbench</code> figures in section 3.1 are medians of the three runs, per column.</p>
+</div>
+<p dir="auto"><strong>Deterministic retired-instruction counts</strong> (<code class="notranslate">yantra-run</code> steps of the native CLI image), <code class="notranslate">v0.9.8</code>, <code class="notranslate">v0.9.9</code> and <code class="notranslate">v0.9.10</code> images measured the same day the same way:</p>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Run</th>
+<th align="right"><code class="notranslate">v0.9.8</code></th>
+<th align="right"><code class="notranslate">v0.9.9</code></th>
+<th align="right"><code class="notranslate">v0.9.10</code></th>
+<th align="right">Change against <code class="notranslate">v0.9.9</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Default run</td>
+<td align="right"><code class="notranslate">2,573,903</code></td>
+<td align="right"><code class="notranslate">2,573,928</code></td>
+<td align="right"><code class="notranslate">2,573,937</code></td>
+<td align="right"><code class="notranslate">0.0%</code></td>
+</tr>
+<tr>
+<td><code class="notranslate">bench-ops</code> (after a default run)</td>
+<td align="right"><code class="notranslate">28,791,778</code></td>
+<td align="right"><code class="notranslate">28,113,303</code></td>
+<td align="right"><code class="notranslate">28,111,512</code></td>
+<td align="right"><code class="notranslate">0.0%</code></td>
+</tr>
+<tr>
+<td><code class="notranslate">bench-ops 4000</code></td>
+<td align="right"><code class="notranslate">103,128,598</code></td>
+<td align="right"><code class="notranslate">100,461,123</code></td>
+<td align="right"><code class="notranslate">100,457,496</code></td>
+<td align="right"><code class="notranslate">0.0%</code></td>
+</tr>
+<tr>
+<td><code class="notranslate">xbench 0</code> (complex load)</td>
+<td align="right"><code class="notranslate">63,078,586</code></td>
+<td align="right"><code class="notranslate">63,078,671</code></td>
+<td align="right"><code class="notranslate">63,075,023</code></td>
+<td align="right"><code class="notranslate">0.0%</code></td>
+</tr>
+<tr>
+<td><code class="notranslate">vbench</code></td>
+<td align="right"><code class="notranslate">127,961,902</code></td>
+<td align="right"><code class="notranslate">127,961,987</code></td>
+<td align="right"><code class="notranslate">127,960,175</code></td>
+<td align="right"><code class="notranslate">0.0%</code></td>
+</tr>
+<tr>
+<td><code class="notranslate">gbench</code></td>
+<td align="right"><code class="notranslate">163,377,105</code></td>
+<td align="right"><code class="notranslate">163,377,190</code></td>
+<td align="right"><code class="notranslate">163,375,378</code></td>
+<td align="right"><code class="notranslate">0.0%</code></td>
+</tr>
+<tr>
+<td><code class="notranslate">tpcb 10000</code></td>
+<td align="right"><code class="notranslate">31,422,925</code></td>
+<td align="right"><code class="notranslate">30,744,450</code></td>
+<td align="right"><code class="notranslate">30,740,823</code></td>
+<td align="right"><code class="notranslate">0.0%</code> (<code class="notranslate">−2.2%</code> against <code class="notranslate">v0.9.8</code>)</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<p dir="auto"><em>(Every <code class="notranslate">v0.9.10</code> count is within <code class="notranslate">0.01%</code> of <code class="notranslate">v0.9.9</code>. These plain workloads do not use the keyed journal of this release. <strong>Keyed writes:</strong> a write with a master key costs <code class="notranslate">1.90</code> times a plain write on the released <code class="notranslate">v0.9.9</code> build (CLI <code class="notranslate">insert</code> on 6,000 rows <code class="notranslate">162,434,629</code> plain against <code class="notranslate">309,238,837</code> keyed); with the sealed <code class="notranslate">KOSHAJS2</code> journal of <code class="notranslate">v0.9.10</code> the same command costs <code class="notranslate">1.71</code> times (<code class="notranslate">162,458,628</code> against <code class="notranslate">277,482,616</code>, measured on the keyed-journal work's own build, not on the merged build).)</em></p>
+<hr>
+<h2 id="2-test-environment--reproducibility" dir="auto"><a class="hanchor" href="#2-test-environment--reproducibility" aria-hidden="true">#</a>2. Test Environment &amp; Reproducibility</h2>
+<p dir="auto">Every number in this report was measured locally with zero synthetic extrapolation:</p>
+<ul dir="auto">
+<li><strong>Host:</strong> Apple M5 Max (<code class="notranslate">18</code> CPU cores, <code class="notranslate">Darwin arm64</code>), local Apple SSD; on AC power with <code class="notranslate">powermode 0</code> for the <code class="notranslate">v0.9.7</code> to <code class="notranslate">v0.9.10</code> runs (on battery in Low Power Mode for the <code class="notranslate">v0.9.5</code> and <code class="notranslate">v0.9.6</code> reports)</li>
+<li><strong>KoshaDB:</strong> <code class="notranslate">v0.9.10</code> (<code class="notranslate">16</code> pure <code class="notranslate">.t1</code> engine modules, <code class="notranslate">18,754</code> lines, + the <code class="notranslate">5,861</code>-line TLS 1.3 module, the <code class="notranslate">6,344</code>-line dynamic-table SQL module and the <code class="notranslate">14,139</code>-line <code class="notranslate">pgwire</code> v3.0 Simple &amp; Extended Query server = <code class="notranslate">45,098</code> lines; <code class="notranslate">547 KB</code> ELF64 (<code class="notranslate">559,677 B</code>) → native Mach-O <code class="notranslate">arm64</code> printed as <code class="notranslate">12M</code> by the scripts (<code class="notranslate">11,822,720 B</code> in <code class="notranslate">v0.9.9</code>); <code class="notranslate">984 KB</code> <code class="notranslate">pgwire</code> ELF64 (<code class="notranslate">1,007,936 B</code>; the toolchain accepts <code class="notranslate">1,047,213 B</code>); CLI compile <code class="notranslate">6.18–6.32 s</code> over 3 runs, median <code class="notranslate">6.26 s</code>, against <code class="notranslate">5.78–5.85 s</code> for <code class="notranslate">v0.9.9</code>)</li>
+<li><strong>PostgreSQL:</strong> Official Homebrew <code class="notranslate">PostgreSQL 17.12</code> + <code class="notranslate">pgbench 17.12</code> + <code class="notranslate">psql 17.12</code>, freshly initialized ephemeral cluster (<code class="notranslate">shared_buffers=256MB</code>, loopback <code class="notranslate">127.0.0.1</code>, <code class="notranslate">--auth=trust</code>)</li>
+<li><strong>Reproduce Everything With 5 Commands:</strong>
+<div class="highlight highlight-source-shell" dir="auto"><pre class="notranslate">make <span class="pl-c1">test</span>             <span class="pl-c"><span class="pl-c">#</span> 65 verification groups (incl. SCRAM-SHA-256, .pem &amp; Ed25519 auth, launcher, TLS in the server (AES-256-GCM, name constraints) and the front end and passed through to several sessions, damaged and missing pages, role statements in transactions, durability, overlapping transactions across sessions, files at rest, crash points and the commit journal, 32K pool and dynamic tables, extended protocol, unsupported statements, ringfence, RLS, audit, live psql 17.12 Simple + Extended \bind, Vector, Cypher, GraphRAG &amp; replay)</span>
+make postgresbench    <span class="pl-c"><span class="pl-c">#</span> Tier 1: TPC-B (KoshaDB native + PG17 pgbench -c 1/-c 8/-c 16 + live TCP psql wire)</span>
+make bench            <span class="pl-c"><span class="pl-c">#</span> Tier 2: Relational OLTP Workloads A, B (1K) &amp; C (4K) vs PG 17.12</span>
+make bench-complex    <span class="pl-c"><span class="pl-c">#</span> Tier 3: Complex Analytical &amp; Mixed OLTP/OLAP Queries Q1-Q6 vs PG 17.12</span>
+make bench-vec-graph  <span class="pl-c"><span class="pl-c">#</span> Tier 4: Vector (500x16d) &amp; Property Graph (500V/2,000E) vs PG 17.12</span></pre></div>
+</li>
+</ul>
+<hr>
+<h2 id="3-tier-1--postgresbench-tpc-b-oltp-throughput--tail-latencies-make-postgresbench" dir="auto"><a class="hanchor" href="#3-tier-1--postgresbench-tpc-b-oltp-throughput--tail-latencies-make-postgresbench" aria-hidden="true">#</a>3. Tier 1 — PostgresBench TPC-B OLTP Throughput &amp; Tail Latencies (<code class="notranslate">make postgresbench</code>)</h2>
+<p dir="auto">ClickHouse's PostgresBench centers on <strong><code class="notranslate">pgbench</code>'s 5-statement TPC-B banking transaction</strong> (<code class="notranslate">UPDATE accounts</code>, <code class="notranslate">SELECT balance</code>, <code class="notranslate">UPDATE tellers</code>, <code class="notranslate">UPDATE branches</code>, <code class="notranslate">INSERT history</code>) reporting <strong>TPS, Avg, P50, P95, and P99</strong> latencies.</p>
+<h3 id="31-official-postgresql-1712-pgbench-throughput--tail-latency-curves--m-prepared---log" dir="auto"><a class="hanchor" href="#31-official-postgresql-1712-pgbench-throughput--tail-latency-curves--m-prepared---log" aria-hidden="true">#</a>3.1 Official PostgreSQL <code class="notranslate">17.12</code> <code class="notranslate">pgbench</code> Throughput &amp; Tail Latency Curves (<code class="notranslate">-M prepared</code>, <code class="notranslate">--log</code>)</h3>
+<pre class="mermaid">xychart-beta
+    title "PostgreSQL 17.12 pgbench Throughput Across Scale &amp; Concurrency (TPS, median of 3 runs, v0.9.10 report)"
+    x-axis ["s1 c1", "s1 c8", "s1 c16", "s10 c1", "s10 c16"]
+    y-axis "Transactions Per Second (TPS)" 0 --&gt; 25000
+    bar [6399, 10317, 9159, 6288, 21465]
+    line [6399, 10317, 9159, 6288, 21465]
+</pre>
+
+<pre class="mermaid">xychart-beta
+    title "PostgreSQL 17.12 pgbench Scale-1 Tail Latencies (ms) — P50 vs P95 vs P99"
+    x-axis ["1 Client", "8 Clients", "16 Clients"]
+    y-axis "Latency (ms)" 0 --&gt; 12
+    line [0.148, 0.587, 1.179]
+    line [0.188, 1.934, 5.249]
+    line [0.277, 2.752, 7.834]
+</pre>
+
+<p dir="auto"><em>(Bottom line = <code class="notranslate">P50</code>; Middle line = <code class="notranslate">P95</code>; Top line = <code class="notranslate">P99</code> — Scale-1 single-branch lock contention raises <code class="notranslate">P99</code> from <code class="notranslate">0.277 ms</code> to <code class="notranslate">7.834 ms</code> at <code class="notranslate">16</code> clients; at Scale 10 with 10 branches <code class="notranslate">P99</code> is back at <code class="notranslate">1.652 ms</code> at <code class="notranslate">21,465 TPS</code>. Every figure in the chart and the table is the median of three runs, taken per column. TPS over the three runs: s1 c1 <code class="notranslate">6,385.1–6,455.0</code>, s1 c8 <code class="notranslate">10,221.5–10,332.1</code>, s1 c16 <code class="notranslate">9,121.5–9,237.9</code>, s10 c1 <code class="notranslate">6,283.9–6,288.7</code>, s10 c16 <code class="notranslate">21,404.0–21,610.6</code>. The <code class="notranslate">v0.9.9</code> report's TPS medians were <code class="notranslate">6,857.4</code> / <code class="notranslate">10,855.7</code> / <code class="notranslate">9,783.2</code> / <code class="notranslate">6,659.9</code> / <code class="notranslate">22,724.4</code>; PostgreSQL <code class="notranslate">pgbench</code> throughput was <code class="notranslate">5–7%</code> lower on the <code class="notranslate">v0.9.10</code> day.)</em></p>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>PostgreSQL <code class="notranslate">17.12</code> Configuration (<code class="notranslate">v0.9.10</code> report, median of 3 runs)</th>
+<th>Dataset Size</th>
+<th align="right">Total Txns</th>
+<th align="right">Throughput (TPS)</th>
+<th align="right">Avg Latency</th>
+<th align="right">P50 Latency</th>
+<th align="right">P95 Latency</th>
+<th align="right">P99 Latency</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code class="notranslate">pgbench -s 1 -c 1 -j 1 -M prepared</code></td>
+<td><code class="notranslate">100K</code> rows (~15 MB)</td>
+<td align="right"><code class="notranslate">64,041</code></td>
+<td align="right"><strong><code class="notranslate">6,399.4 TPS</code></strong></td>
+<td align="right"><code class="notranslate">0.156 ms</code></td>
+<td align="right"><code class="notranslate">0.148 ms</code></td>
+<td align="right"><code class="notranslate">0.188 ms</code></td>
+<td align="right"><code class="notranslate">0.277 ms</code></td>
+</tr>
+<tr>
+<td><code class="notranslate">pgbench -s 1 -c 8 -j 4 -M prepared</code></td>
+<td><code class="notranslate">100K</code> rows (~15 MB)</td>
+<td align="right"><code class="notranslate">103,191</code></td>
+<td align="right"><strong><code class="notranslate">10,317.4 TPS</code></strong></td>
+<td align="right"><code class="notranslate">0.775 ms</code></td>
+<td align="right"><code class="notranslate">0.587 ms</code></td>
+<td align="right"><code class="notranslate">1.934 ms</code></td>
+<td align="right"><code class="notranslate">2.752 ms</code></td>
+</tr>
+<tr>
+<td><code class="notranslate">pgbench -s 1 -c 16 -j 8 -M prepared</code></td>
+<td><code class="notranslate">100K</code> rows (1 branch lock)</td>
+<td align="right"><code class="notranslate">91,547</code></td>
+<td align="right"><strong><code class="notranslate">9,159.2 TPS</code></strong></td>
+<td align="right"><code class="notranslate">1.747 ms</code></td>
+<td align="right"><code class="notranslate">1.179 ms</code></td>
+<td align="right"><code class="notranslate">5.249 ms</code></td>
+<td align="right"><code class="notranslate">7.834 ms</code></td>
+</tr>
+<tr>
+<td><code class="notranslate">pgbench -s 10 -c 1 -j 1 -M prepared</code></td>
+<td><code class="notranslate">1M</code> rows (~150 MB)</td>
+<td align="right"><code class="notranslate">62,894</code></td>
+<td align="right"><strong><code class="notranslate">6,287.6 TPS</code></strong></td>
+<td align="right"><code class="notranslate">0.159 ms</code></td>
+<td align="right"><code class="notranslate">0.152 ms</code></td>
+<td align="right"><code class="notranslate">0.188 ms</code></td>
+<td align="right"><code class="notranslate">0.270 ms</code></td>
+</tr>
+<tr>
+<td><code class="notranslate">pgbench -s 10 -c 16 -j 8 -M prepared</code></td>
+<td><code class="notranslate">1M</code> rows (10 branches)</td>
+<td align="right"><code class="notranslate">214,473</code></td>
+<td align="right"><strong><code class="notranslate">21,465.1 TPS</code></strong></td>
+<td align="right"><code class="notranslate">0.745 ms</code></td>
+<td align="right"><code class="notranslate">0.680 ms</code></td>
+<td align="right"><code class="notranslate">1.181 ms</code></td>
+<td align="right"><code class="notranslate">1.652 ms</code></td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<h3 id="32-koshadb-tpc-b-v081--v082--v083--v091--v095--v096--v097--v098--v099--v0910-instruction-trajectory" dir="auto"><a class="hanchor" href="#32-koshadb-tpc-b-v081--v082--v083--v091--v095--v096--v097--v098--v099--v0910-instruction-trajectory" aria-hidden="true">#</a>3.2 KoshaDB TPC-B: <code class="notranslate">v0.8.1</code> → <code class="notranslate">v0.8.2</code> → <code class="notranslate">v0.8.3</code> → <code class="notranslate">v0.9.1</code> → <code class="notranslate">v0.9.5</code> → <code class="notranslate">v0.9.6</code> → <code class="notranslate">v0.9.7</code> → <code class="notranslate">v0.9.8</code> → <code class="notranslate">v0.9.9</code> → <code class="notranslate">v0.9.10</code> Instruction Trajectory</h3>
+<p dir="auto">Across <strong><code class="notranslate">v0.8.2</code> + <code class="notranslate">v0.8.3</code></strong>, profiling the live <code class="notranslate">pgwire</code> TCP path drove retired VM instructions per 50-txn TPC-B run down by <strong><code class="notranslate">10.8×</code></strong> (<code class="notranslate">15.26M</code> → <code class="notranslate">2.60M</code> → <strong><code class="notranslate">1.42M</code></strong>) and marginal per-transaction cost down from <strong><code class="notranslate">231,117</code> → <code class="notranslate">45,522</code> → <code class="notranslate">22,278</code> instructions/txn</strong>:</p>
+<ul dir="auto">
+<li><strong><code class="notranslate">v0.8.2</code>:</strong> Lazy startup + <code class="notranslate">1,408 B</code> page reads + dirty-page-only CRC-32C <code class="notranslate">COMMIT</code> (10 file writes → 1) + zero-alloc <code class="notranslate">फपा१/२/३</code> + O(1) <code class="notranslate">SELECT ... WHERE id = N</code> + full Extended Query Protocol (<code class="notranslate">'P'/'B'/'D'/'E'/'C'/'S'</code>).</li>
+<li><strong><code class="notranslate">v0.8.3</code>:</strong> <strong>256-entry byte-table inline-XOR Castagnoli CRC-32C</strong> + <strong>fully unrolled <code class="notranslate">अष्टलेखः</code>/<code class="notranslate">अष्टपठनम्</code></strong> (<code class="notranslate">crc32c.t1</code>, also cutting native <code class="notranslate">arm64</code> 4K Scale C from <code class="notranslate">28.0 ms → 24.0 ms</code>!), zero-alloc <code class="notranslate">अङ्कप्रारूपम्</code>, O(1) <code class="notranslate">UPDATE t SET val1 = V WHERE id = ID</code> fast-path, and direct-MMIO wire framing (<code class="notranslate">तत्परप्रेषणम्</code>, <code class="notranslate">स्तम्भविवरणम्</code>, <code class="notranslate">आदेशप्रकारप्रेषणम्</code>, <code class="notranslate">'Q'</code> loop).</li>
+<li><strong>Wall clock is host I/O, not VM instructions (<code class="notranslate">v0.8.3</code> observation, re-checked on <code class="notranslate">v0.9.1</code>):</strong> In <code class="notranslate">v0.8.3</code>, halving 500-txn VM instructions from <code class="notranslate">23.17M</code> (<code class="notranslate">v0.8.2</code>) → <code class="notranslate">11.44M</code> left wall time unchanged at <code class="notranslate">0.60 s</code> (<code class="notranslate">833.3 TPS</code>), which showed that <code class="notranslate">yantra-run</code>'s host-side per-byte <code class="notranslate">--record-events</code> logging (<code class="notranslate">115 KB</code> of byte events) plus 500 APFS <code class="notranslate">open/write/close</code> rewrites dominates live TCP wall time. The <code class="notranslate">v0.9.1</code> re-measurement supports the same reading from the other side: with the instruction count essentially unchanged (<code class="notranslate">11.49M</code>), the same 500 transactions took <code class="notranslate">0.28–0.39 s</code> across three runs (<code class="notranslate">1,282–1,786 TPS</code>), and the 50-txn run took <code class="notranslate">0.05–0.17 s</code>. Wall time moves by <code class="notranslate">2×–3×</code> between runs and sessions while the instruction count does not move at all. The <code class="notranslate">0.60 s</code> figure should therefore not be read as a fixed floor. On native Apple M5 Max <code class="notranslate">arm64</code> (<code class="notranslate">~3.5 GIPS</code>), <code class="notranslate">22,313</code> instructions/txn would execute in <strong><code class="notranslate">~6 µs/txn</code></strong>; that figure is an estimate from the instruction count, not a measurement.</li>
+<li><strong><code class="notranslate">v0.9.1</code>:</strong> Authentication, ringfencing, row-level security and audit were added to the <code class="notranslate">pgwire</code> server. The benchmark session runs without a role catalog, and the added checks raise the 50-txn run from <code class="notranslate">~1.42M</code> to <code class="notranslate">1,448,035</code> instructions (about <code class="notranslate">+2%</code>); marginal cost per transaction is <code class="notranslate">22,313</code> instructions (<code class="notranslate">v0.8.3</code>: <code class="notranslate">22,278</code>). An authenticated <code class="notranslate">SCRAM-SHA-256</code> login is a separate one-time cost of roughly <code class="notranslate">15–30M</code> instructions per session at the test iteration count and is not part of this benchmark.</li>
+<li><strong><code class="notranslate">v0.9.4</code>:</strong> The 50-txn run costs <code class="notranslate">1,451,342</code> instructions, the 500-txn run <code class="notranslate">11,511,580</code> (<code class="notranslate">22,356</code> per marginal transaction) and the Extended Query run <code class="notranslate">2,110,313</code>, the same counts as <code class="notranslate">v0.9.2</code>: the tenant checks added in <code class="notranslate">v0.9.4</code> sit on the vector and graph paths, which this workload does not use.</li>
+<li><strong><code class="notranslate">v0.9.5</code>:</strong> The 50-txn run costs <code class="notranslate">1,463,081</code> instructions, the 500-txn run <code class="notranslate">11,604,767</code> (<code class="notranslate">22,537</code> per marginal transaction) and the Extended Query run <code class="notranslate">2,122,050</code>, about <code class="notranslate">0.8%</code> more than <code class="notranslate">v0.9.4</code>. The increase was not profiled; the code added on this path is the start-policy check at session start and the bookkeeping for the larger page pool and transaction table. A database that stays within the first <code class="notranslate">8</code> pages and <code class="notranslate">128</code> transaction ids does not allocate the larger structures. Wall time for these runs (<code class="notranslate">0.14–0.20 s</code> for 50, <code class="notranslate">0.48–0.60 s</code> for 500) was taken in Low Power Mode and is <code class="notranslate">yantra-run</code> host I/O, as described above.</li>
+<li><strong><code class="notranslate">v0.9.6</code>:</strong> The 50-txn run costs <code class="notranslate">1,838,865</code> instructions, the 500-txn run <code class="notranslate">16,417,551</code> (<code class="notranslate">32,397</code> per marginal transaction, <code class="notranslate">+44%</code>) and the Extended Query run <code class="notranslate">2,391,832</code>. This is the first release in which the live path got more expensive by more than <code class="notranslate">1%</code>, and it is deliberate. Measured per statement on a 100-statement session against the <code class="notranslate">v0.9.5</code> server: a point <code class="notranslate">SELECT</code> <code class="notranslate">6.9K</code> → <code class="notranslate">10.1K</code> instructions, <code class="notranslate">UPDATE … WHERE id = n</code> <code class="notranslate">12.5K</code> → <code class="notranslate">17.7K</code>, <code class="notranslate">INSERT</code> <code class="notranslate">38.8K</code> → <code class="notranslate">43.9K</code>, <code class="notranslate">BEGIN</code>/<code class="notranslate">COMMIT</code> <code class="notranslate">1.5K</code> → <code class="notranslate">2.1K</code> each. The added work is (1) checking that a statement is one of the forms the server implements before running it (before, <code class="notranslate">DELETE FROM nosuch WHERE id = 101</code> deleted from table <code class="notranslate">t</code>), (2) keeping the whole query string so that a string with several statements runs all of them, and (3) a test on each socket read and write for whether the session is inside TLS. A first version of these changes cost <code class="notranslate">2,310,236</code> / <code class="notranslate">21,205,322</code> instructions; recognising the three common write forms by template, a character-class table and inlining the plain-socket write brought it to the figures above. Opening a large table got cheaper in the same release (a point lookup session on a full <code class="notranslate">32,768</code>-row table: <code class="notranslate">154,112,867</code> → <code class="notranslate">77,391,357</code> instructions).</li>
+<li><strong><code class="notranslate">v0.9.7</code>:</strong> The 50-txn run costs <code class="notranslate">1,761,619</code> instructions, the 500-txn run <code class="notranslate">15,700,405</code> (<code class="notranslate">30,975</code> per marginal transaction) and the Extended Query run <code class="notranslate">2,810,699</code>. Two things pull in opposite directions. The four everyday statements (<code class="notranslate">BEGIN</code>, <code class="notranslate">COMMIT</code>, <code class="notranslate">UPDATE t SET val1 = n WHERE id = n</code>, <code class="notranslate">SELECT * FROM t WHERE id = n</code>) are now recognised while the query text is read and run directly, with the same role and row checks; measured on its own that brought the runs to <code class="notranslate">1,556,625</code> and <code class="notranslate">13,691,361</code> (a point <code class="notranslate">SELECT</code> <code class="notranslate">10,063</code> → <code class="notranslate">8,785</code> instructions, the <code class="notranslate">UPDATE</code> <code class="notranslate">17,449</code> → <code class="notranslate">13,679</code>). Against that, a commit that changes more than one file now writes a journal first so that it is all-or-nothing (a transfer of two <code class="notranslate">UPDATE</code>s and an <code class="notranslate">INSERT</code>: <code class="notranslate">287,062</code> → <code class="notranslate">330,732</code> instructions on its own), <code class="notranslate">INSERT</code> checks for an existing id, and sessions keep the bookkeeping for failed transaction blocks and shared row changes. The Extended Query run does not use the fast path and is <code class="notranslate">18%</code> above <code class="notranslate">v0.9.6</code>. A point-lookup session on a full <code class="notranslate">32,768</code>-row table costs <code class="notranslate">2,560,676</code> instructions instead of <code class="notranslate">77,385,803</code>, because pages are loaded only when a statement needs them.</li>
+<li><strong><code class="notranslate">v0.9.8</code>:</strong> The 50-txn run costs <code class="notranslate">1,641,853</code> instructions (<code class="notranslate">−6.8%</code>), the 500-txn run <code class="notranslate">14,431,339</code> (<code class="notranslate">−8.1%</code>; <code class="notranslate">28,421</code> per marginal transaction) and the Extended Query run <code class="notranslate">2,673,023</code> (<code class="notranslate">−4.9%</code>). Replaying the same recorded sessions on the <code class="notranslate">v0.9.7</code> and <code class="notranslate">v0.9.8</code> images gives the same changes with identical output. The saving is in the commit: page and manifest buffers are handed to the one journal that now covers every store, without the <code class="notranslate">v0.9.7</code> page-image copy and CRC (measured on that work's own tree: 50 transactions <code class="notranslate">1,761,619</code> → <code class="notranslate">1,630,202</code>). Against it, the server checks the manifest CRC when it loads (about <code class="notranslate">4,800</code> instructions for an <code class="notranslate">88</code>-octet manifest), and the Extended Query path puts each bound parameter in as a value. The Extended Query run is still <code class="notranslate">11.8%</code> above <code class="notranslate">v0.9.6</code>: the <code class="notranslate">v0.9.7</code> increases in Describe of a <code class="notranslate">SELECT</code> (<code class="notranslate">+3,975</code> per message) and Execute of an <code class="notranslate">UPDATE</code> (<code class="notranslate">+3,896</code>) were not recovered. The server image is now built without the routines it cannot reach; that step alone left all three session counts unchanged. A point-lookup session on a full <code class="notranslate">32,768</code>-row dynamic table costs <code class="notranslate">76,875,673</code> instructions (<code class="notranslate">134.6M</code> in <code class="notranslate">v0.9.7</code>), and on a 6,000-row table <code class="notranslate">t</code> with a master key <code class="notranslate">9,987,307</code>.</li>
+<li><strong><code class="notranslate">v0.9.9</code>: the sessions cost more than in <code class="notranslate">v0.9.8</code>.</strong> The 50-txn run costs <code class="notranslate">1,672,759</code> instructions (<code class="notranslate">+1.9%</code>), the 500-txn run <code class="notranslate">14,745,608</code> (<code class="notranslate">+2.2%</code>; <code class="notranslate">29,051</code> per marginal transaction against <code class="notranslate">28,421</code>) and the Extended Query run <code class="notranslate">2,769,808</code> (<code class="notranslate">+3.6%</code>), <code class="notranslate">15.8%</code> above <code class="notranslate">v0.9.6</code>'s <code class="notranslate">2,391,832</code>. Replaying the same recorded sessions on the <code class="notranslate">v0.9.8</code> and <code class="notranslate">v0.9.9</code> images the same day gives identical output (md5) and the same direction: 50 transactions <code class="notranslate">1,641,853</code> → <code class="notranslate">1,672,759</code> (<code class="notranslate">+1.9%</code>), Extended Query <code class="notranslate">2,673,054</code> → <code class="notranslate">2,761,426</code> (<code class="notranslate">+3.3%</code>), a mixed 20-statement session <code class="notranslate">1,911,735</code> → <code class="notranslate">1,929,947</code> (<code class="notranslate">+1.0%</code>). The release has one saving on this path: Describe of a prepared <code class="notranslate">SELECT</code> on table <code class="notranslate">t</code> no longer puts the bound values into the text to look for a dynamic table (about <code class="notranslate">2,150</code> instructions per Describe against <code class="notranslate">5,020</code>); on the performance work's own build that brought the Extended Query run to <code class="notranslate">2,522,157</code>. The other parts merged into <code class="notranslate">v0.9.9</code> add more than it saves: typed parameters and the rule that Execute sends a RowDescription only after a Describe (about <code class="notranslate">+0.6K</code> to <code class="notranslate">+2.2K</code> per statement), the row-change and lazy-state report and the manifest-flag path under the front end, and the journalled one-file commit (<code class="notranslate">27,290</code> → <code class="notranslate">27,676</code> instructions per commit in a plain 50-transaction session). A Describe still costs more than <code class="notranslate">v0.9.6</code>'s <code class="notranslate">491</code> instructions.</li>
+<li><strong><code class="notranslate">v0.9.10</code>: about the same as <code class="notranslate">v0.9.9</code>, still above <code class="notranslate">v0.9.8</code>.</strong> The 50-txn run costs <code class="notranslate">1,673,881</code> instructions (<code class="notranslate">+0.07%</code> against <code class="notranslate">v0.9.9</code>, <code class="notranslate">+1.95%</code> against <code class="notranslate">v0.9.8</code>), the 500-txn run <code class="notranslate">14,757,080</code> (<code class="notranslate">+0.08%</code>, <code class="notranslate">+2.3%</code>; <code class="notranslate">29,074</code> per marginal transaction) and the Extended Query run <code class="notranslate">2,746,514</code> (<code class="notranslate">−0.8%</code>, <code class="notranslate">+2.7%</code>; <code class="notranslate">14.8%</code> above <code class="notranslate">v0.9.6</code>). Replaying the same recorded sessions on the <code class="notranslate">v0.9.8</code>, <code class="notranslate">v0.9.9</code> and <code class="notranslate">v0.9.10</code> images the same day gives identical output (md5): 50 transactions <code class="notranslate">1,641,853</code> / <code class="notranslate">1,672,759</code> / <code class="notranslate">1,673,881</code>, Extended Query <code class="notranslate">2,673,054</code> / <code class="notranslate">2,761,426</code> / <code class="notranslate">2,738,132</code>, the mixed 20-statement session <code class="notranslate">1,911,735</code> / <code class="notranslate">1,929,947</code> / <code class="notranslate">1,931,482</code>. The performance work ran the <code class="notranslate">UPDATE … SET val1 = n</code> fast path before the <code class="notranslate">val1 ± n</code> parser, guarded two per-message calls inline, tested the plain socket first and shortened the one-file <code class="notranslate">COMMIT</code>; on that work's own build the Extended Query session was <code class="notranslate">2.0%</code> below <code class="notranslate">v0.9.8</code>. In the merged build the other parts' additions on the per-message path (not profiled one by one) took most of that back, and one of the guarded calls belonged to the Describe capture path, which the merge removed because a Describe no longer runs the statement. About <code class="notranslate">+350</code> instructions per <code class="notranslate">COMMIT</code> remain from the <code class="notranslate">v0.9.9</code> one-file journal.</li>
+</ul>
+<pre class="mermaid">xychart-beta
+    title "Live pgwire 50-Txn TPC-B Instruction Reduction Across Releases (Millions — Lower is Better)"
+    x-axis ["v0.8.1 (Eager 8-Page)", "v0.8.2 (Dirty-Page + Lazy)", "v0.8.3 (256-Table CRC + Fast-Path)", "v0.9.1-v0.9.5 (+ Auth &amp; Audit)", "v0.9.6 (+ Statement Checks)", "v0.9.7 (+ Fast Path &amp; Journal)", "v0.9.8 (Journal Without Copies)", "v0.9.9 (+ Every Commit Journalled &amp; Typed Parameters)", "v0.9.10 (Describe Without Running)"]
+    y-axis "Million Retired VM Instructions" 0 --&gt; 16
+    bar [15.26, 2.60, 1.42, 1.46, 1.84, 1.76, 1.64, 1.67, 1.67]
+    line [15.26, 2.60, 1.42, 1.46, 1.84, 1.76, 1.64, 1.67, 1.67]
+</pre>
+
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Execution Path</th>
+<th>Workload</th>
+<th align="right">Throughput (TPS)</th>
+<th>Avg / Tail Latency &amp; Retired VM Steps</th>
+<th align="right">Peak RSS</th>
+<th>Durability Scope</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>KoshaDB Native <code class="notranslate">arm64</code> (<code class="notranslate">tpcb 10000</code>, 20 cold runs, <code class="notranslate">v0.9.10</code>)</strong></td>
+<td><code class="notranslate">10,000</code> 5-stmt TPC-B txns + 8-page CRC-32C flush</td>
+<td align="right"><strong><code class="notranslate">909,091–1,000,000 TPS</code></strong> (median <code class="notranslate">1,000,000</code>)</td>
+<td>avg <code class="notranslate">10.0–11.0 ms</code> | P50 <code class="notranslate">10.0 ms</code> | P95 <code class="notranslate">10.0 ms</code> | P99 <code class="notranslate">10.0–30.0 ms</code> (per 10K batch over three runs; medians <code class="notranslate">10.0</code> / <code class="notranslate">10.0</code> / <code class="notranslate">10.0</code> / <code class="notranslate">10.0 ms</code>)</td>
+<td align="right"><strong><code class="notranslate">5.62 MB</code></strong></td>
+<td>Batch CRC-32C checkpoint</td>
+</tr>
+<tr>
+<td><strong>KoshaDB Native <code class="notranslate">arm64</code> (<code class="notranslate">tpcb 100000</code>, sustained, <code class="notranslate">v0.9.10</code>)</strong></td>
+<td><code class="notranslate">100,000</code> 5-stmt TPC-B txns + 8-page CRC-32C flush</td>
+<td align="right"><strong><code class="notranslate">5,000,000 TPS</code></strong></td>
+<td><code class="notranslate">0.02 s</code> total (<strong><code class="notranslate">0.20 µs/txn</code></strong>; <code class="notranslate">0.02 s</code> is two ticks of the <code class="notranslate">10 ms</code> timer, the same in all three runs; <code class="notranslate">0.03 s</code> in the <code class="notranslate">v0.9.7</code> report)</td>
+<td align="right"><strong><code class="notranslate">5.62 MB</code></strong></td>
+<td>Batch CRC-32C checkpoint</td>
+</tr>
+<tr>
+<td><strong>Live TCP <code class="notranslate">psql 17.12</code> → KoshaDB <code class="notranslate">v0.8.1</code> (<code class="notranslate">50</code> txns, baseline)</strong></td>
+<td><code class="notranslate">50</code> Simple Query TPC-B txns over loopback TCP</td>
+<td align="right"><code class="notranslate">138.9 TPS</code></td>
+<td><code class="notranslate">0.36 s</code> (<code class="notranslate">15,257,169</code> insns, <code class="notranslate">231.1K</code>/txn)</td>
+<td align="right"><code class="notranslate">~4 MB</code></td>
+<td>Per-<code class="notranslate">COMMIT</code> 8-page CRC-32C flush</td>
+</tr>
+<tr>
+<td><strong>Live TCP <code class="notranslate">psql 17.12</code> → KoshaDB <code class="notranslate">v0.8.2</code> (<code class="notranslate">50</code> / <code class="notranslate">500</code> txns)</strong></td>
+<td>Simple Query TPC-B txns over loopback TCP</td>
+<td align="right"><code class="notranslate">555.6</code> / <code class="notranslate">833.3 TPS</code></td>
+<td><code class="notranslate">0.09 s</code> (<code class="notranslate">2.60M</code>) / <code class="notranslate">0.60 s</code> (<code class="notranslate">23.17M</code> = <code class="notranslate">45.5K</code>/txn)</td>
+<td align="right"><code class="notranslate">~4 MB</code></td>
+<td>Per-<code class="notranslate">COMMIT</code> dirty-page CRC-32C flush</td>
+</tr>
+<tr>
+<td><strong>Live TCP <code class="notranslate">psql 17.12</code> → KoshaDB <code class="notranslate">v0.8.3</code> (<code class="notranslate">50</code> / <code class="notranslate">500</code> txns, as reported then)</strong></td>
+<td>Identical <code class="notranslate">50</code> / <code class="notranslate">500</code> Simple Query TPC-B txns</td>
+<td align="right"><code class="notranslate">500–556</code> / <code class="notranslate">833.3 TPS</code></td>
+<td><code class="notranslate">0.09–0.10 s</code> (<code class="notranslate">1.42M</code>) / <code class="notranslate">0.60 s</code> (<code class="notranslate">11.44M</code> = <code class="notranslate">22.3K</code>/txn)</td>
+<td align="right"><code class="notranslate">~4 MB</code></td>
+<td>Per-<code class="notranslate">COMMIT</code> 256-table CRC-32C flush</td>
+</tr>
+<tr>
+<td><strong>Live TCP <code class="notranslate">psql 17.12</code> → KoshaDB <code class="notranslate">v0.9.5</code> (<code class="notranslate">50</code> / <code class="notranslate">500</code> txns, as reported then)</strong></td>
+<td>Identical <code class="notranslate">50</code> / <code class="notranslate">500</code> Simple Query TPC-B txns</td>
+<td align="right"><code class="notranslate">250–357</code> / <code class="notranslate">833–1,042 TPS</code></td>
+<td><code class="notranslate">0.14–0.20 s</code> (<code class="notranslate">1.46M</code>) / <code class="notranslate">0.48–0.60 s</code> (<code class="notranslate">11.60M</code> = <code class="notranslate">22.5K</code>/txn)</td>
+<td align="right"><code class="notranslate">~4 MB</code></td>
+<td>Per-<code class="notranslate">COMMIT</code> 256-table CRC-32C flush</td>
+</tr>
+<tr>
+<td><strong>Live TCP <code class="notranslate">psql 17.12</code> → KoshaDB <code class="notranslate">v0.9.6</code> (<code class="notranslate">50</code> / <code class="notranslate">500</code> txns, as reported then, Low Power Mode)</strong></td>
+<td>Identical <code class="notranslate">50</code> / <code class="notranslate">500</code> Simple Query TPC-B txns</td>
+<td align="right"><code class="notranslate">250–313</code> / <code class="notranslate">877–962 TPS</code></td>
+<td><code class="notranslate">0.16–0.20 s</code> (<code class="notranslate">1.84M</code>) / <code class="notranslate">0.52–0.57 s</code> (<code class="notranslate">16.42M</code> = <code class="notranslate">32.4K</code>/txn)</td>
+<td align="right"><code class="notranslate">~5 MB</code></td>
+<td>Per-<code class="notranslate">COMMIT</code> 256-table CRC-32C flush</td>
+</tr>
+<tr>
+<td><strong>Live TCP <code class="notranslate">psql 17.12</code> → KoshaDB <code class="notranslate">v0.9.7</code> (<code class="notranslate">50</code> / <code class="notranslate">500</code> txns, as reported then)</strong></td>
+<td>Identical <code class="notranslate">50</code> / <code class="notranslate">500</code> Simple Query TPC-B txns</td>
+<td align="right"><code class="notranslate">313–833</code> / <code class="notranslate">1,316–1,724 TPS</code></td>
+<td><code class="notranslate">0.06–0.16 s</code> (<code class="notranslate">1.76M</code>) / <code class="notranslate">0.29–0.38 s</code> (<code class="notranslate">15.70M</code> = <code class="notranslate">31.0K</code>/txn)</td>
+<td align="right"><code class="notranslate">~5 MB</code></td>
+<td>Per-<code class="notranslate">COMMIT</code> 256-table CRC-32C flush, journal for multi-file commits</td>
+</tr>
+<tr>
+<td><strong>Live TCP <code class="notranslate">psql 17.12</code> → KoshaDB <code class="notranslate">v0.9.7</code> (<code class="notranslate">50</code> txns, Extended <code class="notranslate">\bind</code>, as reported then)</strong></td>
+<td><code class="notranslate">50</code> Extended Query (<code class="notranslate">PQexecParams</code> <code class="notranslate">'P'/'B'/'D'/'E'/'S'</code>) txns</td>
+<td align="right"><code class="notranslate">278–714 TPS</code></td>
+<td><code class="notranslate">0.07–0.18 s</code> (<code class="notranslate">2.81M</code> insns; <code class="notranslate">v0.9.6</code>: <code class="notranslate">2.39M</code>)</td>
+<td align="right"><code class="notranslate">~5 MB</code></td>
+<td>Per-<code class="notranslate">COMMIT</code> 256-table CRC-32C flush</td>
+</tr>
+<tr>
+<td><strong>Live TCP <code class="notranslate">psql 17.12</code> → KoshaDB <code class="notranslate">v0.9.8</code> (<code class="notranslate">50</code> / <code class="notranslate">500</code> txns, as reported then)</strong></td>
+<td>Identical <code class="notranslate">50</code> / <code class="notranslate">500</code> Simple Query TPC-B txns</td>
+<td align="right"><code class="notranslate">278–625</code> / <code class="notranslate">1,087–1,136 TPS</code></td>
+<td><code class="notranslate">0.08–0.18 s</code> (<code class="notranslate">1.64M</code>) / <code class="notranslate">0.44–0.46 s</code> (<code class="notranslate">14.43M</code> = <code class="notranslate">28.4K</code>/txn)</td>
+<td align="right"><code class="notranslate">~5 MB</code></td>
+<td>Per-<code class="notranslate">COMMIT</code> 256-table CRC-32C flush, one journal for every multi-file commit</td>
+</tr>
+<tr>
+<td><strong>Live TCP <code class="notranslate">psql 17.12</code> → KoshaDB <code class="notranslate">v0.9.8</code> (<code class="notranslate">50</code> txns, Extended <code class="notranslate">\bind</code>, as reported then)</strong></td>
+<td><code class="notranslate">50</code> Extended Query (<code class="notranslate">PQexecParams</code> <code class="notranslate">'P'/'B'/'D'/'E'/'S'</code>) txns</td>
+<td align="right"><code class="notranslate">250–313 TPS</code></td>
+<td><code class="notranslate">0.16–0.20 s</code> (<code class="notranslate">2.67M</code> insns; <code class="notranslate">v0.9.7</code>: <code class="notranslate">2.81M</code>, <code class="notranslate">v0.9.6</code>: <code class="notranslate">2.39M</code>)</td>
+<td align="right"><code class="notranslate">~5 MB</code></td>
+<td>Per-<code class="notranslate">COMMIT</code> 256-table CRC-32C flush, one journal for every multi-file commit</td>
+</tr>
+<tr>
+<td><strong>Live TCP <code class="notranslate">psql 17.12</code> → KoshaDB <code class="notranslate">v0.9.9</code> (<code class="notranslate">50</code> / <code class="notranslate">500</code> txns, 3 runs, as reported then)</strong></td>
+<td>Identical <code class="notranslate">50</code> / <code class="notranslate">500</code> Simple Query TPC-B txns</td>
+<td align="right"><strong><code class="notranslate">263–278</code> / <code class="notranslate">725–862 TPS</code></strong></td>
+<td><strong><code class="notranslate">0.18–0.19 s</code></strong> (<strong><code class="notranslate">1.67M</code></strong>, <code class="notranslate">+1.9%</code>) / <strong><code class="notranslate">0.58–0.69 s</code></strong> (<strong><code class="notranslate">14.75M</code> = <code class="notranslate">29.1K</code>/txn, <code class="notranslate">+2.2%</code>; <code class="notranslate">8.0×</code> fewer than <code class="notranslate">v0.8.1</code></strong>)</td>
+<td align="right"><code class="notranslate">~5 MB</code></td>
+<td>Per-<code class="notranslate">COMMIT</code> 256-table CRC-32C flush, every commit through the journal</td>
+</tr>
+<tr>
+<td><strong>Live TCP <code class="notranslate">psql 17.12</code> → KoshaDB <code class="notranslate">v0.9.9</code> (<code class="notranslate">50</code> txns, Extended <code class="notranslate">\bind</code>, 3 runs, as reported then)</strong></td>
+<td><code class="notranslate">50</code> Extended Query (<code class="notranslate">PQexecParams</code> <code class="notranslate">'P'/'B'/'D'/'E'/'S'</code>) txns</td>
+<td align="right"><strong><code class="notranslate">294–556 TPS</code></strong></td>
+<td><strong><code class="notranslate">0.09–0.17 s</code></strong> (<strong><code class="notranslate">2.77M</code> insns</strong>, <code class="notranslate">+3.6%</code>; <code class="notranslate">v0.9.8</code>: <code class="notranslate">2.67M</code>, <code class="notranslate">v0.9.6</code>: <code class="notranslate">2.39M</code>, <code class="notranslate">+15.8%</code>)</td>
+<td align="right"><code class="notranslate">~5 MB</code></td>
+<td>Per-<code class="notranslate">COMMIT</code> 256-table CRC-32C flush, every commit through the journal</td>
+</tr>
+<tr>
+<td><strong>Live TCP <code class="notranslate">psql 17.12</code> → KoshaDB <code class="notranslate">v0.9.10</code> (<code class="notranslate">50</code> / <code class="notranslate">500</code> txns, 3 runs)</strong></td>
+<td>Identical <code class="notranslate">50</code> / <code class="notranslate">500</code> Simple Query TPC-B txns</td>
+<td align="right"><strong><code class="notranslate">263–556</code> / <code class="notranslate">714–820 TPS</code></strong> (medians <code class="notranslate">294</code> / <code class="notranslate">725</code>)</td>
+<td><strong><code class="notranslate">0.09–0.19 s</code></strong> (<strong><code class="notranslate">1.67M</code></strong>, <code class="notranslate">+0.07%</code> against <code class="notranslate">v0.9.9</code>) / <strong><code class="notranslate">0.61–0.70 s</code></strong> (<strong><code class="notranslate">14.76M</code> = <code class="notranslate">29.1K</code>/txn, <code class="notranslate">+0.08%</code>; <code class="notranslate">7.9×</code> fewer than <code class="notranslate">v0.8.1</code></strong>)</td>
+<td align="right"><code class="notranslate">~5 MB</code></td>
+<td>Per-<code class="notranslate">COMMIT</code> 256-table CRC-32C flush, every commit through the journal</td>
+</tr>
+<tr>
+<td><strong>Live TCP <code class="notranslate">psql 17.12</code> → KoshaDB <code class="notranslate">v0.9.10</code> (<code class="notranslate">50</code> txns, Extended <code class="notranslate">\bind</code>, 3 runs)</strong></td>
+<td><code class="notranslate">50</code> Extended Query (<code class="notranslate">PQexecParams</code> <code class="notranslate">'P'/'B'/'D'/'E'/'S'</code>) txns</td>
+<td align="right"><strong><code class="notranslate">250–278 TPS</code></strong> (median <code class="notranslate">263</code>)</td>
+<td><strong><code class="notranslate">0.18–0.20 s</code></strong> (<strong><code class="notranslate">2.75M</code> insns</strong>, <code class="notranslate">−0.8%</code> against <code class="notranslate">v0.9.9</code>; <code class="notranslate">v0.9.8</code>: <code class="notranslate">2.67M</code>, <code class="notranslate">+2.7%</code>; <code class="notranslate">v0.9.6</code>: <code class="notranslate">2.39M</code>, <code class="notranslate">+14.8%</code>)</td>
+<td align="right"><code class="notranslate">~5 MB</code></td>
+<td>Per-<code class="notranslate">COMMIT</code> 256-table CRC-32C flush, every commit through the journal</td>
+</tr>
+<tr>
+<td><strong>Live TCP <code class="notranslate">psql 17.12</code> → PostgreSQL <code class="notranslate">17.12</code> (<code class="notranslate">50</code> / <code class="notranslate">500</code> / Ext, <code class="notranslate">v0.9.10</code> report)</strong></td>
+<td>Identical <code class="notranslate">50</code> / <code class="notranslate">500</code> / Extended <code class="notranslate">\bind</code> via <code class="notranslate">psql -f</code></td>
+<td align="right"><strong><code class="notranslate">1,667</code> / <code class="notranslate">5,556</code> / <code class="notranslate">2,500 TPS</code></strong> (same in all 3 runs)</td>
+<td><code class="notranslate">0.03 s</code> / <code class="notranslate">0.09 s</code> / <code class="notranslate">0.02 s</code> (native C TCP)</td>
+<td align="right"><code class="notranslate">33.69 MB</code> (earlier report and earlier RSS count; not re-measured)</td>
+<td>Per-<code class="notranslate">COMMIT</code> <code class="notranslate">fdatasync</code> WAL</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<div class="markdown-alert markdown-alert-important" dir="auto"><p class="markdown-alert-title" dir="auto"><svg data-component="Octicon" class="octicon octicon-report mr-2" viewBox="0 0 16 16" version="1.1" width="16" height="16" aria-hidden="true"><path d="M0 1.75C0 .784.784 0 1.75 0h12.5C15.216 0 16 .784 16 1.75v9.5A1.75 1.75 0 0 1 14.25 13H8.06l-2.573 2.573A1.458 1.458 0 0 1 3 14.543V13H1.75A1.75 1.75 0 0 1 0 11.25Zm1.75-.25a.25.25 0 0 0-.25.25v9.5c0 .138.112.25.25.25h2a.75.75 0 0 1 .75.75v2.19l2.72-2.72a.749.749 0 0 1 .53-.22h6.5a.25.25 0 0 0 .25-.25v-9.5a.25.25 0 0 0-.25-.25Zm7 2.25v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 9a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"></path></svg>Important</p><p dir="auto"><strong>Transparent Disclosure on <code class="notranslate">pgbench</code> Multi-Client Concurrency:</strong> <code class="notranslate">yantra-run --listen</code> accepts one connection per process, and <code class="notranslate">pgbench</code> always opens a second one, so <code class="notranslate">pgbench</code> cannot be pointed at <code class="notranslate">kosha_pg.elf</code> directly. It runs through the front end: <code class="notranslate">scripts/kosha-serve --front HOST:PORT --sessions N</code> starts one server process per client. Since <code class="notranslate">v0.9.7</code> single <code class="notranslate">SELECT</code>s from different sessions run side by side. Since <code class="notranslate">v0.9.8</code> transactions overlap as well: single-row statements on table <code class="notranslate">t</code> take row locks in the front end, and only <code class="notranslate">COMMIT</code>/<code class="notranslate">ROLLBACK</code> (the file write) runs one at a time; <code class="notranslate">--serial-transactions</code> restores the <code class="notranslate">v0.9.7</code> behaviour. Since <code class="notranslate">v0.9.9</code> <code class="notranslate">UPDATE t SET val1 = val1 ± n WHERE id = k</code> takes the row's lock at once, reads of other stores run beside transactions, and the server's TLS can be passed through to several sessions (every request then takes the turn alone). Since <code class="notranslate">v0.9.10</code> inserts of overlapping transactions into a nearly full page no longer get <code class="notranslate">40001</code>, <code class="notranslate">val2 = val2 ± n</code> is a single-row write, and the front end keeps 160 page epochs of row changes. <strong>The table below is the <code class="notranslate">v0.9.8</code> report's and was not re-measured on the <code class="notranslate">v0.9.9</code> or <code class="notranslate">v0.9.10</code> build</strong> (<code class="notranslate">pgbench</code> and the transfer checker through <code class="notranslate">--sessions</code> were run only on the sessions work's own build; see the <code class="notranslate">v0.9.9</code> CHANGELOG). It was not measured on the <code class="notranslate">v0.9.8</code> build either: it comes from the transactions work's own tree (3 runs, AC power, <code class="notranslate">powermode 0</code>, load average <code class="notranslate">2.9–4.4</code> from other work on the machine), with <code class="notranslate">v0.9.7</code> re-measured the same day; that day <code class="notranslate">v0.9.7</code> gave <code class="notranslate">106–110 TPS</code> for one TPC-B-like client against <code class="notranslate">135–140</code> in its own report, so the machine was slower. The last three rows were measured on the merge branch with that work applied, before the last merge fixes. These are not the <code class="notranslate">pgbench</code> TPC-B of the table above (that needs <code class="notranslate">100K</code> accounts in four tables), so PostgreSQL's <code class="notranslate">-c 8</code> / <code class="notranslate">-c 16</code> figures still have no like-for-like KoshaDB counterpart.</p>
+</div>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th><code class="notranslate">pgbench</code> through <code class="notranslate">kosha-front --sessions 16</code>, 1,011-row table <code class="notranslate">t</code> (TPS, all 3 runs)</th>
+<th align="right">Clients</th>
+<th align="right"><code class="notranslate">v0.9.7</code> (same day)</th>
+<th align="right">New code, <code class="notranslate">--serial-transactions</code></th>
+<th align="right">New code, overlap (default)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Point <code class="notranslate">SELECT</code></td>
+<td align="right">8 / 16</td>
+<td align="right"><code class="notranslate">5,499–5,911</code> / <code class="notranslate">5,311–5,395</code></td>
+<td align="right"><code class="notranslate">6,056–6,108</code> / <code class="notranslate">5,402–5,422</code></td>
+<td align="right"><code class="notranslate">5,764–6,087</code> / <code class="notranslate">5,197–5,419</code></td>
+</tr>
+<tr>
+<td>Four <code class="notranslate">SELECT</code>s and one <code class="notranslate">UPDATE</code></td>
+<td align="right">8 / 16</td>
+<td align="right"><code class="notranslate">130–135</code> / <code class="notranslate">92–96</code></td>
+<td align="right"><code class="notranslate">259–267</code> / <code class="notranslate">244–249</code></td>
+<td align="right"><code class="notranslate">260–261</code> / <code class="notranslate">245–248</code></td>
+</tr>
+<tr>
+<td>TPC-B-like on table <code class="notranslate">t</code> (one hot row in every transaction)</td>
+<td align="right">1 / 8 / 16</td>
+<td align="right"><code class="notranslate">106–110</code> / <code class="notranslate">34</code> / <code class="notranslate">33</code></td>
+<td align="right"><code class="notranslate">107–110</code> / <code class="notranslate">61–62</code> / <code class="notranslate">58</code></td>
+<td align="right"><code class="notranslate">94–98</code> / <code class="notranslate">68–69</code> / <code class="notranslate">61</code></td>
+</tr>
+<tr>
+<td>TPC-B-like without the hot row</td>
+<td align="right">8 / 16</td>
+<td align="right"><code class="notranslate">68–69</code> / <code class="notranslate">64</code></td>
+<td align="right"><code class="notranslate">127–129</code> / <code class="notranslate">120–121</code></td>
+<td align="right"><code class="notranslate">151</code> / <code class="notranslate">147–150</code></td>
+</tr>
+<tr>
+<td>Merge branch: TPC-B-like</td>
+<td align="right">8</td>
+<td align="right">—</td>
+<td align="right"><code class="notranslate">61.9–62.9</code></td>
+<td align="right"><code class="notranslate">68.3–68.8</code></td>
+</tr>
+<tr>
+<td>Merge branch: TPC-B-like without the hot row</td>
+<td align="right">8</td>
+<td align="right">—</td>
+<td align="right"><code class="notranslate">129.9–130.9</code></td>
+<td align="right"><code class="notranslate">151.9–152.3</code></td>
+</tr>
+<tr>
+<td>Merge branch: point <code class="notranslate">SELECT</code></td>
+<td align="right">8</td>
+<td align="right">—</td>
+<td align="right"><code class="notranslate">5,933–6,016</code></td>
+<td align="right"><code class="notranslate">6,001–6,029</code></td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<p dir="auto"><em>(The hot row serialises the TPC-B-like transactions, so overlap gains <code class="notranslate">5–11%</code> there; without it the gain is <code class="notranslate">18–24%</code> over serial mode. At one client overlap is about <code class="notranslate">10%</code> below serial mode, because every <code class="notranslate">BEGIN</code> after a <code class="notranslate">COMMIT</code> takes a turn; in <code class="notranslate">v0.9.9</code> such a <code class="notranslate">BEGIN</code> takes no turn, and the CHANGELOG gives the remaining gap as <code class="notranslate">6–9%</code>. A transfer checker ran 7 runs (<code class="notranslate">436 s</code>) on the merge branch with 0 failures; with a master key it saw 7 serialization failures (<code class="notranslate">40001</code>) in 1,156 commits, which a client must retry, as with PostgreSQL. 100 and 250 simultaneous <code class="notranslate">psql</code> clients were all served in <code class="notranslate">4.6–5.1 s</code> and <code class="notranslate">11.3–12.4 s</code>, as in <code class="notranslate">v0.9.7</code>.)</em></p>
+<hr>
+<h2 id="4-tier-2--3--relational-scale--complex-sql-analytics-make-bench--make-bench-complex" dir="auto"><a class="hanchor" href="#4-tier-2--3--relational-scale--complex-sql-analytics-make-bench--make-bench-complex" aria-hidden="true">#</a>4. Tier 2 &amp; 3 — Relational Scale &amp; Complex SQL Analytics (<code class="notranslate">make bench</code> &amp; <code class="notranslate">make bench-complex</code>)</h2>
+<h3 id="41-end-to-end-workload-latency-comparison-ms-lower-is-better" dir="auto"><a class="hanchor" href="#41-end-to-end-workload-latency-comparison-ms-lower-is-better" aria-hidden="true">#</a>4.1 End-to-End Workload Latency Comparison (<code class="notranslate">ms</code>, Lower is Better)</h3>
+<pre class="mermaid">xychart-beta
+    title "End-to-End Latency Comparison (ms — Lower is Better)"
+    x-axis ["OLTP A (20-run)", "1K Scale B", "4K Scale C", "Complex Q1-Q5", "Mixed Q6", "Vector 500x16d"]
+    y-axis "Milliseconds (ms)" 0 --&gt; 95
+    bar [11.5, 16.0, 26.0, 18.0, 9.0, 24.0]
+    bar [27.5, 46.0, 51.0, 41.0, 29.0, 60.8]
+</pre>
+
+<p dir="auto"><em>(Bar 1 = KoshaDB <code class="notranslate">v0.9.10</code> Native <code class="notranslate">arm64</code>; Bar 2 = Local PostgreSQL <code class="notranslate">17.12</code>; both on AC power, <code class="notranslate">powermode 0</code>, median of 3 runs. The vector pair compares KoshaDB end-to-end against PostgreSQL in-engine compute, as in the table in section 5.)</em></p>
+<h3 id="42-complex-analytical-queries-q1q5b-pure-compute-breakdown-ms" dir="auto"><a class="hanchor" href="#42-complex-analytical-queries-q1q5b-pure-compute-breakdown-ms" aria-hidden="true">#</a>4.2 Complex Analytical Queries <code class="notranslate">Q1–Q5b</code>: Pure Compute Breakdown (<code class="notranslate">ms</code>)</h3>
+<pre class="mermaid">xychart-beta
+    title "Complex SQL Q1-Q5b Pure Compute (ms — Lower is Better)"
+    x-axis ["Q1 Hash JOIN", "Q2 GROUP BY", "Q3 B+Tree Range", "Q4 Top-20 Heap", "Q5b Subquery"]
+    y-axis "Pure Compute (ms)" 0 --&gt; 9
+    bar [0.5, 1.0, 1.0, 3.0, 2.0]
+    bar [3.11, 2.76, 3.48, 3.04, 5.58]
+</pre>
+
+<p dir="auto"><em>(Bar 1 = KoshaDB, computed as total minus the <code class="notranslate">9.0 ms</code> reload baseline and therefore quantised to <code class="notranslate">1 ms</code> (<code class="notranslate">Q1</code> is under <code class="notranslate">1 ms</code> and drawn at <code class="notranslate">0.5</code>; <code class="notranslate">Q5</code> is drawn at its median, <code class="notranslate">2.0</code>); Bar 2 = PostgreSQL <code class="notranslate">17.12</code> <code class="notranslate">clock_timestamp()</code>, median of 3 runs; both on AC power. On <code class="notranslate">Q4</code> the two are level, <code class="notranslate">3.04 ms</code> against about <code class="notranslate">3 ms</code>.)</em></p>
+<h3 id="43-optimization-trajectory-q4-top-20--q1q5-combined-across-releases" dir="auto"><a class="hanchor" href="#43-optimization-trajectory-q4-top-20--q1q5-combined-across-releases" aria-hidden="true">#</a>4.3 Optimization Trajectory: <code class="notranslate">Q4</code> Top-20 &amp; <code class="notranslate">Q1–Q5</code> Combined Across Releases</h3>
+<pre class="mermaid">xychart-beta
+    title "Complex Query Optimization Trajectory (ms — v0.7.0 vs v0.7.1-v0.9.4 vs PG 17.12, as measured for the v0.9.4 report)"
+    x-axis ["Kosha v0.7.0 (Sorted Insert)", "Kosha v0.7.1-v0.9.4 (Min-Heap)", "PostgreSQL 17.12"]
+    y-axis "Milliseconds (ms)" 0 --&gt; 40
+    line [7.0, 3.0, 2.95]
+    line [20.0, 15.0, 37.0]
+</pre>
+
+<p dir="auto"><em>(Lower line = <code class="notranslate">Q4</code> Top-20 pure compute; Upper line = Combined <code class="notranslate">Q1–Q5</code> 400-query end-to-end wall clock. This chart keeps the <code class="notranslate">v0.9.4</code> report's figures, taken when the host ran about <code class="notranslate">1.4×</code> faster, because the <code class="notranslate">v0.7.0</code> point was never measured in Low Power Mode; the query code has not changed since <code class="notranslate">v0.7.1</code>.)</em></p>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Query (Exact Identical Checksum Verified)</th>
+<th align="right">KoshaDB Pure Compute (<code class="notranslate">Total − 9.0 ms</code> reload)</th>
+<th align="right">PostgreSQL <code class="notranslate">17.12</code> In-Engine (<code class="notranslate">clock_timestamp()</code>, median of 3)</th>
+<th align="right">Speedup</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Q1 (<code class="notranslate">50×</code>): Hash <code class="notranslate">JOIN</code> + <code class="notranslate">WHERE</code> + Aggregate</strong> (<code class="notranslate">401</code> / <code class="notranslate">8,516,605</code>)</td>
+<td align="right"><strong>under <code class="notranslate">1.0 ms</code></strong></td>
+<td align="right"><code class="notranslate">3.11 ms</code></td>
+<td align="right"><strong><code class="notranslate">~3×</code> or more</strong></td>
+</tr>
+<tr>
+<td><strong>Q2 (<code class="notranslate">50×</code>): <code class="notranslate">GROUP BY</code> + <code class="notranslate">HAVING AVG &gt;= 17500</code> + Multi-Agg</strong> (<code class="notranslate">3</code> / <code class="notranslate">10,513,500</code>)</td>
+<td align="right"><strong><code class="notranslate">~1.0 ms</code></strong></td>
+<td align="right"><code class="notranslate">2.76 ms</code></td>
+<td align="right"><strong><code class="notranslate">~2.8×</code></strong></td>
+</tr>
+<tr>
+<td><strong>Q3 (<code class="notranslate">200×</code>): B+Tree Range <code class="notranslate">BETWEEN 200 AND 700</code> + Filter</strong> (<code class="notranslate">201</code> / <code class="notranslate">3,366,000</code>)</td>
+<td align="right"><strong><code class="notranslate">~1.0–2.0 ms</code></strong></td>
+<td align="right"><code class="notranslate">3.48 ms</code></td>
+<td align="right"><strong><code class="notranslate">~1.7–3.5×</code></strong></td>
+</tr>
+<tr>
+<td><strong>Q4 (<code class="notranslate">50×</code>): Top-20 <code class="notranslate">ORDER BY val1 DESC LIMIT 20</code></strong> (Binary Min-Heap, <code class="notranslate">20</code> / <code class="notranslate">497,150</code>)</td>
+<td align="right"><strong><code class="notranslate">~3.0 ms</code></strong></td>
+<td align="right"><code class="notranslate">3.04 ms</code></td>
+<td align="right"><strong>Level</strong></td>
+</tr>
+<tr>
+<td><strong>Q5a (<code class="notranslate">50×</code>): Correlated Above-Dept-Avg Subquery</strong> (literal SQL, <code class="notranslate">500</code> / <code class="notranslate">10,628,750</code>)</td>
+<td align="right"><strong><code class="notranslate">~1.0–2.0 ms</code></strong></td>
+<td align="right"><code class="notranslate">410.49 ms</code> <em>(SubPlan)</em></td>
+<td align="right"><strong><code class="notranslate">~205–410×</code></strong></td>
+</tr>
+<tr>
+<td><strong>Q5b (<code class="notranslate">50×</code>): Decorrelated Above-Dept-Avg CTE/<code class="notranslate">JOIN</code></strong> (fair match, <code class="notranslate">500</code> / <code class="notranslate">10,628,750</code>)</td>
+<td align="right"><strong><code class="notranslate">~1.0–2.0 ms</code></strong></td>
+<td align="right"><code class="notranslate">5.58 ms</code></td>
+<td align="right"><strong><code class="notranslate">~2.8–5.6×</code></strong></td>
+</tr>
+<tr>
+<td><strong>Q1–Q5 Combined (<code class="notranslate">400</code> queries/run, fair Q5b)</strong></td>
+<td align="right"><strong><code class="notranslate">9.0 ms</code></strong> (<code class="notranslate">18.0 ms</code> E2E; <code class="notranslate">17.0–18.0 ms</code> over 3 runs)</td>
+<td align="right"><code class="notranslate">18.10 ms</code> (<code class="notranslate">18.01–18.65 ms</code>, the sum of <code class="notranslate">Q1</code>–<code class="notranslate">Q4</code> and <code class="notranslate">Q5b</code>; <code class="notranslate">41.0 ms</code> E2E, <code class="notranslate">41.0–42.0 ms</code>)</td>
+<td align="right"><strong><code class="notranslate">2.01×</code> compute / <code class="notranslate">2.28×</code> E2E</strong> (<code class="notranslate">1.94×</code> / <code class="notranslate">2.29×</code> in <code class="notranslate">v0.9.9</code>)</td>
+</tr>
+<tr>
+<td><strong>Q6: Mixed OLTP+OLAP (<code class="notranslate">200</code> <code class="notranslate">UPDATE</code> + <code class="notranslate">100</code> <code class="notranslate">DELETE</code> + <code class="notranslate">VACUUM</code> + <code class="notranslate">JOIN</code>)</strong></td>
+<td align="right"><strong><code class="notranslate">9.0 ms</code></strong> E2E (<code class="notranslate">8.0–9.0 ms</code> over 3 runs)</td>
+<td align="right"><code class="notranslate">29.0 ms</code> E2E (<code class="notranslate">28.0–30.0 ms</code>)</td>
+<td align="right"><strong><code class="notranslate">3.22×</code> E2E</strong></td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<p dir="auto"><em>(Per-query KoshaDB compute is a difference of two timings that each resolve <code class="notranslate">1 ms</code>, so single queries are shown as the range seen over 3 runs, and the five ranges do not add up to the combined figure. The combined <code class="notranslate">Q1–Q5</code> figure is the reliable one; its compute is <code class="notranslate">9.0 ms</code> as in <code class="notranslate">v0.9.9</code> (reload baseline <code class="notranslate">9.0 ms</code> in all 3 runs, <code class="notranslate">8.0 ms</code> in <code class="notranslate">v0.9.9</code>). <code class="notranslate">Q6</code> at <code class="notranslate">9.0 ms</code> equals the reload baseline at this resolution, i.e. its compute cost is under <code class="notranslate">1 ms</code>.)</em></p>
+<hr>
+<h2 id="5-tier-4--multi-model-vector-pgvector--property-graph-apache-age-make-bench-vec-graph" dir="auto"><a class="hanchor" href="#5-tier-4--multi-model-vector-pgvector--property-graph-apache-age-make-bench-vec-graph" aria-hidden="true">#</a>5. Tier 4 — Multi-Model Vector (<code class="notranslate">pgvector</code>) &amp; Property Graph (Apache AGE) (<code class="notranslate">make bench-vec-graph</code>)</h2>
+<h3 id="51-vector-benchmark-breakdown-50016d--where-postgresql-1712s-time-goes" dir="auto"><a class="hanchor" href="#51-vector-benchmark-breakdown-50016d--where-postgresql-1712s-time-goes" aria-hidden="true">#</a>5.1 Vector Benchmark Breakdown (<code class="notranslate">500×16d</code> — Where PostgreSQL <code class="notranslate">17.12</code>'s Time Goes)</h3>
+<pre class="mermaid">pie showData
+    title PostgreSQL 17.12 Vector Benchmark Breakdown (v0.9.10 report, medians of 3 runs, 60.75 ms Total vs KoshaDB 19.0 ms)
+    "SQL Exact 50x Cosine (ms)" : 51.23
+    "C-cube GiST Index Build (ms)" : 4.02
+    "C-cube GiST 50x L2 (ms)" : 2.89
+    "C-cube Exact 50x L2 (ms)" : 2.55
+</pre>
+
+<h3 id="52-property-graph-traversal-500v--2000e--native-csr-vs-sql-with-recursive" dir="auto"><a class="hanchor" href="#52-property-graph-traversal-500v--2000e--native-csr-vs-sql-with-recursive" aria-hidden="true">#</a>5.2 Property Graph Traversal (<code class="notranslate">500V / 2,000E</code> — Native CSR vs. SQL <code class="notranslate">WITH RECURSIVE</code>)</h3>
+<pre class="mermaid">xychart-beta
+    title "Property Graph 500V/2,000E Pure Compute (ms — Lower is Better, 136x Speedup)"
+    x-axis ["KoshaDB v0.9.10 (CSR+MATCH+BFS+Dijk+PR)", "PostgreSQL 17.12 (2-Hop + BFS CTE)"]
+    y-axis "Pure Compute (ms)" 0 --&gt; 5000
+    bar [25.0, 3396.0]
+</pre>
+
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Workload (Exact Verified Output)</th>
+<th align="right">KoshaDB <code class="notranslate">v0.9.10</code> (<code class="notranslate">सदिशकोषः</code> / <code class="notranslate">आलेखकोषः</code>)</th>
+<th align="right">PostgreSQL <code class="notranslate">17.12</code> (Same Host)</th>
+<th align="right">Speedup</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Vector <code class="notranslate">500×16d</code>:</strong> <code class="notranslate">50×</code> Exact L2 <code class="notranslate">&lt;-&gt;</code> + <code class="notranslate">50×</code> Exact Cosine <code class="notranslate">&lt;=&gt;</code> + Index Build + <code class="notranslate">50×</code> Indexed Top-10</td>
+<td align="right"><strong><code class="notranslate">24.0 ms</code></strong> E2E (<strong><code class="notranslate">19.0 ms</code></strong> compute after the <code class="notranslate">5.0 ms</code> spawn baseline, <code class="notranslate">5.0 ms</code> in all 3 runs; L2²=<code class="notranslate">20,799,129</code>, IVFFlat <code class="notranslate">22,152,977</code>; <code class="notranslate">24.0–25.0 ms</code> over 3 runs)</td>
+<td align="right"><strong><code class="notranslate">60.75 ms</code></strong> compute (C <code class="notranslate">cube</code> L2 + SQL Cosine + GiST build + GiST; split in section 5.1; L2²=<code class="notranslate">20,799,129</code>; <code class="notranslate">60.29–60.75 ms</code> over 3 runs)</td>
+<td align="right"><strong><code class="notranslate">3.20×</code> faster compute</strong> (<code class="notranslate">3.32×</code> in <code class="notranslate">v0.9.9</code>)</td>
+</tr>
+<tr>
+<td><strong>Graph <code class="notranslate">500V / 2,000E</code>:</strong> CSR Build + <code class="notranslate">100×</code> 2-hop <code class="notranslate">MATCH</code> (<code class="notranslate">1,691</code>) + <code class="notranslate">50×</code> BFS <code class="notranslate">shortestPath</code> (<code class="notranslate">249</code>) + <code class="notranslate">50×</code> Dijkstra (<code class="notranslate">982</code>) + 10-iter PageRank</td>
+<td align="right"><strong><code class="notranslate">30.0 ms</code></strong> E2E (<strong><code class="notranslate">25.0 ms</code></strong> compute after the <code class="notranslate">5.0 ms</code> spawn baseline, which includes Dijkstra &amp; PageRank; <code class="notranslate">29.0–30.0 ms</code> over 3 runs)</td>
+<td align="right"><strong><code class="notranslate">3,396.00 ms</code></strong> (<code class="notranslate">WITH RECURSIVE</code> <code class="notranslate">100×</code> 2-hop <code class="notranslate">7.49 ms</code> + <code class="notranslate">50×</code> BFS <code class="notranslate">3,388.63 ms</code>; <code class="notranslate">3,330.47–3,430.57 ms</code> over 3 runs)</td>
+<td align="right"><strong><code class="notranslate">136×</code> faster compute</strong> (<code class="notranslate">142×</code> in <code class="notranslate">v0.9.9</code>)</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<p dir="auto"><em>(PostgreSQL's vector side uses the bundled <code class="notranslate">cube</code> extension with a GiST index and a SQL cosine expression, because the <code class="notranslate">pgvector</code> extension is not installed on this host. A <code class="notranslate">pgvector</code> build would be expected to be faster on the cosine step, which is <code class="notranslate">84%</code> of PostgreSQL's time here. The graph side compares KoshaDB's compiled CSR traversal against a <code class="notranslate">WITH RECURSIVE</code> query with no visited set, not against Apache AGE.)</em></p>
+<hr>
+<h2 id="6-resource-efficiency--scale-growth-v03--v0910" dir="auto"><a class="hanchor" href="#6-resource-efficiency--scale-growth-v03--v0910" aria-hidden="true">#</a>6. Resource Efficiency &amp; Scale Growth (<code class="notranslate">v0.3 → v0.9.10</code>)</h2>
+<pre class="mermaid">pie showData
+    title Active RAM Footprint (RSS in MB — Lower is Better; PostgreSQL counted for the benchmark cluster only)
+    "KoshaDB v0.9.10 (5.31 MB)" : 5.31
+    "PostgreSQL 17.12 Benchmark Cluster (61.81 MB)" : 61.81
+</pre>
+
+<pre class="mermaid">pie showData
+    title Binary &amp; Package Footprint (MB — Lower is Better)
+    "KoshaDB Native Mach-O (12M as printed)" : 12
+    "PostgreSQL 17.12 Homebrew Bottle (76.7 MB)" : 76.7
+</pre>
+
+<pre class="mermaid">xychart-beta
+    title "KoshaDB Row Capacity Scaling Across Releases (Tuples)"
+    x-axis ["v0.3", "v0.4", "v0.5", "v0.6", "v0.7.0", "v0.7.2", "v0.8.0", "v0.9.4", "v0.9.5", "v0.9.6", "v0.9.7", "v0.9.8", "v0.9.9", "v0.9.10"]
+    y-axis "Max MVCC Tuples" 0 --&gt; 35000
+    bar [64, 256, 256, 256, 1024, 4096, 4096, 4096, 32768, 32768, 32768, 32768, 32768, 32768]
+    line [64, 256, 256, 256, 1024, 4096, 4096, 4096, 32768, 32768, 32768, 32768, 32768, 32768]
+</pre>
+
+<hr>
+<h2 id="7-honest-scorecard-where-koshadb-wins-vs-where-postgresql-1712-leads" dir="auto"><a class="hanchor" href="#7-honest-scorecard-where-koshadb-wins-vs-where-postgresql-1712-leads" aria-hidden="true">#</a>7. Honest Scorecard: Where KoshaDB Wins vs. Where PostgreSQL <code class="notranslate">17.12</code> Leads</h2>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Dimension</th>
+<th>कोषDB (<code class="notranslate">KoshaDB</code> <code class="notranslate">v0.9.10</code>)</th>
+<th>PostgreSQL <code class="notranslate">17.12</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Cold Boot &amp; Single-Process Latency</strong></td>
+<td><strong>Wins (<code class="notranslate">11.5 ms</code> cold OS + CRC-32C; <code class="notranslate">10.0 ms</code> in <code class="notranslate">v0.9.9</code>, <code class="notranslate">9.5 ms</code> in <code class="notranslate">v0.9.8</code>, <code class="notranslate">9.0 ms</code> in <code class="notranslate">v0.9.7</code>, <code class="notranslate">7.5 ms</code> in the <code class="notranslate">v0.9.4</code> report, all on mains)</strong></td>
+<td><code class="notranslate">27.5 ms</code> warm client round-trip (<code class="notranslate">25.0 ms</code> in <code class="notranslate">v0.9.9</code>, <code class="notranslate">26.0 ms</code> in <code class="notranslate">v0.9.8</code>, <code class="notranslate">24.0 ms</code> in <code class="notranslate">v0.9.7</code>, <code class="notranslate">23.0 ms</code> in the <code class="notranslate">v0.9.4</code> report)</td>
+</tr>
+<tr>
+<td><strong>RAM &amp; Binary Footprint</strong></td>
+<td><strong>Wins (<code class="notranslate">5.31 MB</code> RSS, <code class="notranslate">547 KB</code> ELF64 / <code class="notranslate">12M</code> Mach-O, <code class="notranslate">6.18–6.32 s</code> build)</strong></td>
+<td><code class="notranslate">61.81–65.53 MB</code> RSS for the benchmark cluster (counted for that cluster only since <code class="notranslate">v0.9.10</code>), <code class="notranslate">76.7 MB</code> bottle, multi-minute build</td>
+</tr>
+<tr>
+<td><strong>Embedded In-Process Throughput &amp; Analytics</strong></td>
+<td><strong>Wins (<code class="notranslate">2.0×–3.2×</code> faster end to end; <code class="notranslate">5.0M TPS</code> batch)</strong>; PostgreSQL is level on the single <code class="notranslate">Q4</code> Top-20 query</td>
+<td>General-purpose client/server overhead</td>
+</tr>
+<tr>
+<td><strong>Property Graph Traversal (BFS/Dijkstra/PageRank)</strong></td>
+<td><strong>Wins (<code class="notranslate">136×</code> faster via native <code class="notranslate">O(V+E)</code> CSR)</strong></td>
+<td><code class="notranslate">WITH RECURSIVE</code> explores exponential paths without visited bitset</td>
+</tr>
+<tr>
+<td><strong>Deterministic Replay &amp; Zero Dependencies</strong></td>
+<td><strong>Wins (<code class="notranslate">--events</code> bit-exact replay; zero C/Python/OpenSSL)</strong></td>
+<td>Non-deterministic multi-process server</td>
+</tr>
+<tr>
+<td><strong>Live TCP Wire Throughput (<code class="notranslate">psql</code> / <code class="notranslate">pgbench</code>)</strong></td>
+<td><code class="notranslate">250–820 TPS</code> for one client (<code class="notranslate">yantra-run</code> VM; wall time varies run to run; the sessions cost <code class="notranslate">2.0–2.7%</code> more instructions than in <code class="notranslate">v0.9.8</code>)</td>
+<td><strong>Wins (<code class="notranslate">1,667–21,465 TPS</code> native C TCP)</strong></td>
+</tr>
+<tr>
+<td><strong>High Concurrency (<code class="notranslate">-c 16</code> to <code class="notranslate">-c 256</code> clients)</strong></td>
+<td>Several sessions through <code class="notranslate">kosha-front --sessions</code>: single <code class="notranslate">SELECT</code>s run side by side (about <code class="notranslate">6,000 TPS</code> at 8 clients) and transactions overlap with row locks, each <code class="notranslate">COMMIT</code> written one at a time (about <code class="notranslate">68 TPS</code> TPC-B-like, <code class="notranslate">152 TPS</code> without a hot row, at 8 clients); measured on the <code class="notranslate">v0.9.8</code> merge branch, not on this build (section 3); <code class="notranslate">val1 = val1 ± n</code> takes the row lock at once since <code class="notranslate">v0.9.9</code>, <code class="notranslate">val2 = val2 ± n</code> since <code class="notranslate">v0.9.10</code></td>
+<td><strong>Wins (<code class="notranslate">21,465 TPS</code> at <code class="notranslate">-c 16</code>, scales to <code class="notranslate">256+</code> clients)</strong></td>
+</tr>
+<tr>
+<td><strong>Dataset Scale (<code class="notranslate">100 GB–500 GB</code> Disk-Bound)</strong></td>
+<td><code class="notranslate">32,768</code> rows in table <code class="notranslate">t</code> and <code class="notranslate">32,768</code> rows / <code class="notranslate">4 MB</code> across dynamic tables, all held in memory; <code class="notranslate">512</code> vectors, <code class="notranslate">512V/2,048E</code> graph</td>
+<td><strong>Wins (unbounded multi-TB 8 KB <code class="notranslate">fdatasync</code> NVMe pages)</strong></td>
+</tr>
+<tr>
+<td><strong>Full ANSI SQL Cost-Based Optimizer &amp; Data Types</strong></td>
+<td>8 PG Types + <code class="notranslate">NULL</code> + <code class="notranslate">CREATE TABLE</code> with keys and a hash index, <code class="notranslate">INSERT</code> (multi-row, column list, <code class="notranslate">DEFAULT VALUES</code>)/<code class="notranslate">UPDATE</code>/<code class="notranslate">DELETE</code> with <code class="notranslate">RETURNING</code>, expressions, <code class="notranslate">WHERE</code> with <code class="notranslate">LIKE</code>/<code class="notranslate">ILIKE</code> and <code class="notranslate">-&gt;&gt;</code>, <code class="notranslate">ORDER BY</code>, <code class="notranslate">DISTINCT</code>, <code class="notranslate">GROUP BY</code>, <code class="notranslate">HAVING</code>, aggregates and one inner join + <code class="notranslate">JSONB</code> compared by value + Extended Query with up to 16 typed parameters, ParameterDescription, casts and <code class="notranslate">\gdesc</code>; a fixed set of statement forms, and an error for anything else</td>
+<td><strong>Wins (40+ types, arbitrary CTEs, window functions, SQL:2023)</strong></td>
+</tr>
+<tr>
+<td><strong>Authentication &amp; Session Security</strong></td>
+<td><code class="notranslate">SCRAM-SHA-256</code> and <code class="notranslate">-PLUS</code>, <code class="notranslate">.pem</code> tokens (HMAC or <code class="notranslate">Ed25519</code>), signed-proxy ringfence, dept RLS, hash-chained audit, start policy, TLS 1.3 in the server (three cipher suites, <code class="notranslate">Ed25519</code> or ECDSA P-256 certificates, client certificates with up to two intermediate CAs, name constraints and a revocation list) or at the front end, every engine file encrypted at rest with rollback detection (also of missing or emptied files and, with <code class="notranslate">--anchor</code>, of a whole directory put back) and a master key that can be rotated; damaged and missing pages refused before any answer</td>
+<td><strong>Wins on breadth (more cipher suites and key types, CRL/OCSP, GSS/LDAP, mature tooling)</strong></td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<hr>
+<h2 id="8-roadmap-derived-directly-from-this-benchmark-v08x--v10-ga" dir="auto"><a class="hanchor" href="#8-roadmap-derived-directly-from-this-benchmark-v08x--v10-ga" aria-hidden="true">#</a>8. Roadmap Derived Directly From This Benchmark (<code class="notranslate">v0.8.x</code> → <code class="notranslate">v1.0 GA</code>)</h2>
+<ol dir="auto">
+<li><strong>✅ Shipped in <code class="notranslate">v0.8.1</code> — PostgreSQL Type System &amp; Dynamic Catalog:</strong> Added 8 native PG Type OIDs (<code class="notranslate">BIGINT</code>, <code class="notranslate">BOOL</code>, fixed-point <code class="notranslate">NUMERIC</code>, <code class="notranslate">TEXT</code>, <code class="notranslate">TIMESTAMP</code>, <code class="notranslate">UUID</code>, <code class="notranslate">JSONB</code> with live <code class="notranslate">-&gt;&gt; 'key'</code>, <code class="notranslate">BYTEA</code>), SQL <code class="notranslate">NULL</code>, <code class="notranslate">CREATE/DROP TABLE</code>, and <code class="notranslate">pg_tables</code>.</li>
+<li><strong>✅ Shipped in <code class="notranslate">v0.8.2</code> + <code class="notranslate">v0.8.3</code> — Live TCP Wire Acceleration (<code class="notranslate">10.8×</code> fewer VM insns) &amp; 256-Entry Inline-XOR CRC-32C:</strong> Replaced eager startup &amp; 10-file <code class="notranslate">COMMIT</code> with lazy init, dirty-page-only 256-table inline-XOR Castagnoli CRC-32C <code class="notranslate">COMMIT</code>, unrolled uint64 codecs (speeding up 4K native Scale C from <code class="notranslate">28.0 ms → 24.0 ms</code>!), zero-alloc formatters, O(1) <code class="notranslate">SELECT</code>/<code class="notranslate">UPDATE</code> fast-paths, direct-MMIO wire framing, <code class="notranslate">SET</code>, and full Extended Query Protocol (<code class="notranslate">'P'</code>/<code class="notranslate">'B'</code>/<code class="notranslate">'D'</code>/<code class="notranslate">'E'</code>/<code class="notranslate">'C'</code>/<code class="notranslate">'S'</code>), cutting per-txn cost to <strong><code class="notranslate">22,278</code> instructions (<code class="notranslate">~6 µs</code> native <code class="notranslate">arm64</code>)</strong> and reaching <code class="notranslate">yantra-run</code>'s host I/O floor (<code class="notranslate">833 TPS</code>).</li>
+<li><strong>✅ Shipped in <code class="notranslate">v0.9.0</code> + <code class="notranslate">v0.9.1</code> — Enterprise Identity With No Measurable Throughput Cost:</strong> <code class="notranslate">SCRAM-SHA-256</code>, passwordless <code class="notranslate">.pem</code> tokens, signed-proxy IPv4 ringfencing, tenant RLS and a hash-chained audit ring added about <code class="notranslate">2%</code> to the 50-txn instruction count (<code class="notranslate">1.42M</code> → <code class="notranslate">1.45M</code>) and left every native workload within timer resolution of <code class="notranslate">v0.8.3</code>.</li>
+<li><strong>Native Mach-O TCP Sockets &amp; Multi-Client <code class="notranslate">pgbench -c N</code> (→ <code class="notranslate">v1.0</code>):</strong> Adopt native Mach-O socket execution + multi-accept TCP pooling as Sassembly OS networking lands (<code class="notranslate">v1.3+</code>) to lift live <code class="notranslate">pgwire</code> TCP throughput from <code class="notranslate">~800–1,800 TPS</code> (VM, 500-txn runs) → <code class="notranslate">10,000+ TPS</code> (native <code class="notranslate">arm64</code>). <code class="notranslate">v0.9.5</code> queued clients in <code class="notranslate">kosha-front</code>; <code class="notranslate">v0.9.6</code> serves several at once (<code class="notranslate">--sessions N</code>, one server process per client); <code class="notranslate">v0.9.7</code> lets single <code class="notranslate">SELECT</code>s run side by side; <code class="notranslate">v0.9.8</code> lets transactions overlap with row locks in the front end, while each <code class="notranslate">COMMIT</code> is still written one at a time; <code class="notranslate">v0.9.9</code> lets <code class="notranslate">val1 = val1 ± n</code> take the row lock at once and passes the server's TLS through to several sessions; <code class="notranslate">v0.9.10</code> removes the <code class="notranslate">40001</code> on inserts of overlapping transactions into a nearly full page.</li>
+<li><strong>Unbounded Multi-MB/GB Paged Storage &amp; HNSW (→ <code class="notranslate">v1.0</code>):</strong> <code class="notranslate">v0.9.5</code> raised the pool from <code class="notranslate">4,096</code> to <code class="notranslate">32,768</code> rows; <code class="notranslate">v0.9.6</code> reuses transaction ids (the old limit of <code class="notranslate">16,383</code> write transactions per database is gone) and lets dynamic tables grow to <code class="notranslate">32,768</code> rows; <code class="notranslate">v0.9.7</code> loads the pages of table <code class="notranslate">t</code> only when a statement needs them; <code class="notranslate">v0.9.8</code> does so also under <code class="notranslate">--sessions</code>, with a master key, and for tables of <code class="notranslate">1,024</code> rows or more without overflow pages; <code class="notranslate">v0.9.9</code> keeps loading lazily inside overlapping transactions and adds a hash index for dynamic-table keys; <code class="notranslate">v0.9.10</code> refuses a missing page file instead of reading it as empty. PostgresBench Scale 1 (<code class="notranslate">100K</code> accounts) and Scale 10 (<code class="notranslate">1M</code> accounts) still need storage that is not held whole in memory.</li>
+</ol>
+</main>
+<footer class="foot">
+  <div class="wrap foot__in">
+    <span class="foot__deva">कोषDB</span>
+    <span class="foot__spacer">Part of <a href="https://paramtatv.github.io/">Paramtatv</a> · written in <a href="https://paramtatv.github.io/sassembly/">Sassembly</a> · MIT licence</span>
+    <a href="https://github.com/paramtatv/kosha" rel="noopener">GitHub</a>
+    <a href="https://discord.gg/XvYvXR8HAh" rel="noopener">Study group</a>
+  </div>
+</footer>
+</body>
+</html>

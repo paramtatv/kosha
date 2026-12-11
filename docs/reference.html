@@ -1,0 +1,634 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Full reference · KoshaDB</title>
+<meta name="description" content="KoshaDB: tables, vectors, a property graph and UTF-8 text in one engine written in Sassembly, over the PostgreSQL wire protocol.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,300;0,400;0,600;0,700;1,400&family=Tiro+Devanagari+Sanskrit&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="../assets/docs.css">
+<script src="../assets/theme.js"></script>
+<script type="module">import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";mermaid.initialize({startOnLoad:true, theme: document.documentElement.dataset.theme==="dark"?"dark":"neutral"});</script>
+</head>
+<body>
+<header class="masthead">
+  <div class="wrap masthead__in">
+    <a class="brand" href="../index.html"><span class="brand__deva">कोषDB</span><span class="brand__latin">KoshaDB</span></a>
+    <span class="mark" aria-hidden="true">॥</span>
+    <nav class="docnav"><a class="docnav__a" href="../index.html">Overview</a><a class="docnav__a" href="../docs/index.html">Guides</a><a class="docnav__a" href="../benchmarks.html">Benchmarks</a><a class="docnav__a is-on" href="../docs/reference.html">Reference</a></nav>
+    <span class="foot__spacer"></span>
+    <button class="themetoggle" type="button" aria-pressed="false" aria-label="Switch to dark theme">
+      <svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      <svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    </button>
+    <a class="btn btn--sm" href="https://github.com/paramtatv/kosha" rel="noopener">GitHub</a>
+  </div>
+</header>
+<main class="wrap md">
+<blockquote>
+<p dir="auto">This is the full technical reference that used to be the README. Start at the <a href="../index.html">README</a> for the overview.</p>
+</blockquote>
+<h1 id="कषdb-koshadb-v0911--unified-relational--pgvector--apache-age--hybrid-graphrag--enterprise-auth-scram-sha-256-ed25519-pem-keys-ipv4-ringfencing-tenant-rls--chacha20-tde-in-100-pure-sanskrit-sassembly-v121" dir="auto"><a class="hanchor" href="#कषdb-koshadb-v0911--unified-relational--pgvector--apache-age--hybrid-graphrag--enterprise-auth-scram-sha-256-ed25519-pem-keys-ipv4-ringfencing-tenant-rls--chacha20-tde-in-100-pure-sanskrit-sassembly-v121" aria-hidden="true">#</a>कोषDB (KoshaDB) v0.9.11 — Unified Relational + <code class="notranslate">pgvector</code> + Apache AGE + Hybrid GraphRAG + Enterprise Auth (<code class="notranslate">SCRAM-SHA-256</code>, <code class="notranslate">Ed25519</code> <code class="notranslate">.pem</code> Keys, IPv4 Ringfencing, Tenant RLS &amp; ChaCha20 TDE) in 100% Pure Sanskrit (Sassembly <code class="notranslate">v1.2.1</code>)</h1>
+<p dir="auto"><strong>कोषDB (<code class="notranslate">KoshaDB</code>)</strong> is a <strong>100% pure Sassembly</strong> multi-model database engine combining <strong>MVCC Relational Tables with Dynamic <code class="notranslate">CREATE TABLE</code>/<code class="notranslate">DROP TABLE</code> &amp; 8 PostgreSQL Data Types (<code class="notranslate">सारणीकोषः</code>)</strong>, <strong><code class="notranslate">pgvector</code>-compatible Vector Similarity &amp; <code class="notranslate">IVFFlat</code> ANN (<code class="notranslate">सदिश-कोषः</code>)</strong>, <strong>Apache AGE-compatible Property Graphs &amp; <code class="notranslate">cypher()</code> (<code class="notranslate">आलेख-कोषः</code>)</strong>, and <strong>Native Hybrid GraphRAG</strong> — served live over official <strong><code class="notranslate">psql 17.12</code></strong> TCP (<code class="notranslate">pgwire</code> v3.0) with <strong>zero Python, zero C, zero Rust runtime, zero OpenSSL, zero FPU/float dependencies</strong> in the engine and server. (The optional host-side front end <code class="notranslate">scripts/kosha-front</code>, which serves several clients at once, signs client addresses and can terminate TLS, is a Python script that uses Python's <code class="notranslate">ssl</code> module. Since <code class="notranslate">v0.9.6</code> the server can also speak TLS 1.3 itself, in pure <code class="notranslate">.t1</code>.)</p>
+<p dir="auto">With <strong>v0.9.11</strong>, KoshaDB spans <strong>16 pure <code class="notranslate">.t1</code> engine modules, a pure <code class="notranslate">.t1</code> TLS 1.3 module, a dynamic-table SQL module + 1 live <code class="notranslate">pgwire</code> v3.0 TCP server</strong> (<code class="notranslate">45,224</code> total lines compiled natively on <strong><a href="https://github.com/paramtatv/sassembly">Sassembly <code class="notranslate">v1.2.1</code></a></strong>):</p>
+<ul dir="auto">
+<li><strong>New in <code class="notranslate">v0.9.11</code> (a small release; see <a href="https://github.com/paramtatv/kosha/blob/main/CHANGELOG.md">CHANGELOG.md</a>):</strong>
+<ul dir="auto">
+<li><strong>Room in the server image:</strong> <code class="notranslate">sassembly-build</code> counts the names it keeps as well as the code, and refused the server above about 1,009,500 octets. The build copies now give module-private routines, parameters and locals short names (the sources keep theirs); the image is the same octets with or without them, and the limit moves to about 1,016,900 octets.</li>
+<li><strong>Describe answers with its Execute's error</strong> (<code class="notranslate">42703</code>, <code class="notranslate">42P01</code>, <code class="notranslate">0A000</code>, <code class="notranslate">42501</code>) instead of NoData, still without running the statement. <code class="notranslate">DROP ROLE</code> answers <code class="notranslate">DROP ROLE</code>, <code class="notranslate">42704</code> for a missing role, and takes <code class="notranslate">IF EXISTS</code>.</li>
+<li><strong>Sessions:</strong> <code class="notranslate">UPDATE t SET val2 = n</code>, <code class="notranslate">val1 = val2 ± n</code> and <code class="notranslate">val2 = val1 ± n</code> inside overlapping transactions. A login with a weak password verifier is reported to the operator.</li>
+<li><strong>Build and benchmarks:</strong> <code class="notranslate">shake.py</code> refuses a missing, duplicate or digit-named module instead of leaving it out silently; <code class="notranslate">KOSHA_BENCH_PORT_BASE</code> moves the benchmark ports.</li>
+<li><strong>Known fault:</strong> after 16 role slots have ever been used, <code class="notranslate">CREATE ROLE</code> answers success but creates nothing (listed under Known limits; not fixed in this release).</li>
+</ul>
+</li>
+<li><strong>New in <code class="notranslate">v0.9.10</code> (see <a href="https://github.com/paramtatv/kosha/blob/main/CHANGELOG.md">CHANGELOG.md</a> for the limits of each):</strong>
+<ul dir="auto">
+<li><strong>No answer before a <code class="notranslate">FATAL</code>:</strong> a statement that meets a damaged page, a failed tag or a missing page file sends only <code class="notranslate">FATAL XX001</code>, no rows and no tag (<code class="notranslate">v0.9.9</code> sent, for example, <code class="notranslate">INSERT 0 1</code> first). Without a key, a page file that the manifest says holds rows and that is missing or shorter than 40 octets is refused by the server and the CLI; <code class="notranslate">v0.9.9</code> read it as an empty page and lost its rows at the next write.</li>
+<li><strong>Role statements inside transactions:</strong> <code class="notranslate">CREATE</code>/<code class="notranslate">ALTER</code>/<code class="notranslate">DROP ROLE</code> and <code class="notranslate">CREATE RINGFENCE RULE</code> inside <code class="notranslate">BEGIN … COMMIT|ROLLBACK</code> follow the transaction; the catalog is saved in the same commit as the rows (<code class="notranslate">v0.9.9</code>: <code class="notranslate">25001</code>).</li>
+<li><strong>Sessions:</strong> inserts of overlapping transactions into a nearly full page no longer get <code class="notranslate">40001</code> (8 clients, 2 inserts per transaction: <code class="notranslate">15–22</code> → <code class="notranslate">0</code> per 1,200 transactions); a manifest of any size up to 131,200 octets is re-read alone; <code class="notranslate">UPDATE t SET val2 = val2 ± n</code>; the front end keeps 160 page epochs of row changes (16 clients: page reloads <code class="notranslate">20–28</code> → <code class="notranslate">0</code>).</li>
+<li><strong>Extended protocol:</strong> a Describe never runs the statement (no audit record, lock or page load); ParameterDescription carries the real count and types; more casts (<code class="notranslate">::double precision</code>, <code class="notranslate">::varchar(n)</code>, <code class="notranslate">::numeric(p,s)</code>, <code class="notranslate">::jsonb</code>, <code class="notranslate">::timestamp</code>, <code class="notranslate">::uuid</code>, <code class="notranslate">::bytea</code>, …); a leading <code class="notranslate">+</code> and <code class="notranslate">smallint</code>/<code class="notranslate">integer</code>/<code class="notranslate">bigint</code> ranges (<code class="notranslate">22003</code>); an untyped <code class="notranslate">name = $n</code> parameter is text; <code class="notranslate">\gdesc</code> with <code class="notranslate">E'…'</code> names, 15 columns and more type names.</li>
+<li><strong>Table <code class="notranslate">t</code>:</strong> <code class="notranslate">JOIN</code> with <code class="notranslate">GROUP BY val2</code>/<code class="notranslate">HAVING</code>, aggregates and <code class="notranslate">ORDER BY val1 DESC [LIMIT n]</code>.</li>
+<li><strong>Dynamic tables:</strong> expressions in the select list, <code class="notranslate">WHERE</code> and <code class="notranslate">RETURNING</code> (<code class="notranslate">+ - * /</code>, <code class="notranslate">||</code>, <code class="notranslate">COALESCE</code>, <code class="notranslate">LOWER</code>, <code class="notranslate">UPPER</code>, <code class="notranslate">LENGTH</code>, <code class="notranslate">-&gt;&gt;</code>), <code class="notranslate">ILIKE</code>, <code class="notranslate">-&gt;&gt;</code> in <code class="notranslate">WHERE</code>, <code class="notranslate">INSERT … DEFAULT VALUES</code>, <code class="notranslate">DISTINCT</code> with <code class="notranslate">GROUP BY</code> and aggregates; JSONB compared by value (<code class="notranslate">1.0 = 1</code>) in keys, lookups, <code class="notranslate">GROUP BY</code>, <code class="notranslate">DISTINCT</code> and joins; SQLSTATEs <code class="notranslate">42803</code>, <code class="notranslate">42701</code> and <code class="notranslate">22P05</code> as in PostgreSQL; a scan with <code class="notranslate">WHERE</code> back to <code class="notranslate">12.68M</code> instructions per 32,768 rows (<code class="notranslate">16.65M</code> in <code class="notranslate">v0.9.9</code>).</li>
+<li><strong>TLS in the server:</strong> <code class="notranslate">TLS_AES_256_GCM_SHA384</code>; name constraints (<code class="notranslate">directoryName</code>, <code class="notranslate">dNSName</code>, <code class="notranslate">rfc822Name</code>) of intermediate CAs and of the anchor; the TLS module shares the SHA-256 and SHA-512 code of the other modules; a dudect-style timing test (<code class="notranslate">tools/tls/dudect.py</code>) found no timing difference at a resolution of about <code class="notranslate">2–17 µs</code>.</li>
+<li><strong>Keyed writes:</strong> a keyed multi-file commit writes a sealed journal (<code class="notranslate">KOSHAJS2</code>) and encrypts each image once: CLI <code class="notranslate">insert</code> on 6,000 rows <code class="notranslate">1.90×</code> → <code class="notranslate">1.71×</code> the plain instructions. <code class="notranslate">v0.9.9</code> drops a non-empty <code class="notranslate">KOSHAJS2</code> journal, so start a directory once with <code class="notranslate">v0.9.10</code> before going back.</li>
+<li><strong>Cost:</strong> the <code class="notranslate">pgwire</code> sessions cost about the same as in <code class="notranslate">v0.9.9</code> (Simple Query <code class="notranslate">+0.07%</code>, Extended Query <code class="notranslate">−0.8%</code>) and are still above <code class="notranslate">v0.9.8</code> (<code class="notranslate">+1.95%</code> and <code class="notranslate">+2.4%</code>). Server image <code class="notranslate">1,007,936</code> octets (<code class="notranslate">971,808</code> in <code class="notranslate">v0.9.9</code>; the toolchain accepts <code class="notranslate">1,047,213</code>), CLI image <code class="notranslate">559,677</code> (<code class="notranslate">553,685</code>).</li>
+</ul>
+</li>
+<li><strong>New in <code class="notranslate">v0.9.9</code>:</strong>
+<ul dir="auto">
+<li><strong>Damaged pages are refused:</strong> a row page whose format word or CRC-32C fails stops the process (<code class="notranslate">FATAL XX001</code>) instead of being read as an empty page; on <code class="notranslate">v0.9.8</code> one flipped bit hid 368 committed rows and the next <code class="notranslate">INSERT</code> overwrote them. In keyed directories a recorded file that is missing, emptied or replaced by a plain file is refused too.</li>
+<li><strong>Every commit goes through the journal</strong> (<code class="notranslate">कोषदैनिकी</code>), including one-file commits and the role catalog, ring-fence rules and audit log; with a key the journal holds the encrypted image, so it is encrypted once.</li>
+<li><strong>Sessions:</strong> <code class="notranslate">UPDATE t SET val1 = val1 + n</code> (or <code class="notranslate">- n</code>) takes the row lock at once (transfer checker, 8 sessions: <code class="notranslate">40P01</code> <code class="notranslate">2,802</code> → <code class="notranslate">260</code>, commits <code class="notranslate">54.2/s</code> → <code class="notranslate">185.9/s</code>); lazy loading continues inside overlapping transactions; reads of other stores run beside transactions; a manifest rewrite no longer makes the other sessions reload everything or causes <code class="notranslate">40001</code>.</li>
+<li><strong>TLS pass-through with <code class="notranslate">--sessions</code></strong> (<code class="notranslate">kosha-serve --front … --engine-tls --sessions N</code>); every request takes the turn alone.</li>
+<li><strong>P-256 in the server's TLS:</strong> a session with a P-256 client certificate under a P-256 CA costs <code class="notranslate">79.6M</code> instructions instead of <code class="notranslate">184.9M</code>.</li>
+<li><strong>Dynamic tables:</strong> a hash index for <code class="notranslate">PRIMARY KEY</code> and <code class="notranslate">UNIQUE</code> (2,000 inserts with two <code class="notranslate">UNIQUE</code> keys: <code class="notranslate">548.0M</code> → <code class="notranslate">111.2M</code> instructions), <code class="notranslate">DISTINCT</code>, <code class="notranslate">HAVING</code>, <code class="notranslate">LIKE</code>, multi-row and column-list <code class="notranslate">INSERT</code>, <code class="notranslate">RETURNING</code>; JSONB <code class="notranslate">=</code> compares values.</li>
+<li><strong>Extended protocol:</strong> 16 parameters and <code class="notranslate">2,048</code> octets of values, parameter types from Parse, casts such as <code class="notranslate">::int</code> and <code class="notranslate">::text</code>, psql <code class="notranslate">\gdesc</code>; Execute sends a RowDescription only after a Describe, as PostgreSQL does.</li>
+<li><strong>Encryption at rest:</strong> <code class="notranslate">kosha audit-head</code> prints the write number and <code class="notranslate">kosha-serve --anchor</code> records it, so a directory put back from a copy older than the last anchor stops <code class="notranslate">kosha-serve</code> at start with an alert (exit status 3 unless <code class="notranslate">--force</code>).</li>
+<li><strong>Cost:</strong> the <code class="notranslate">pgwire</code> sessions cost <code class="notranslate">1.9–3.6%</code> more instructions than <code class="notranslate">v0.9.8</code> (the Extended Query session is <code class="notranslate">15.8%</code> above <code class="notranslate">v0.9.6</code>). Server image <code class="notranslate">971,808</code> octets (<code class="notranslate">898,224</code> in <code class="notranslate">v0.9.8</code>), CLI image <code class="notranslate">553,685</code> (<code class="notranslate">588,085</code>).</li>
+</ul>
+</li>
+<li><strong>New in <code class="notranslate">v0.9.8</code>:</strong>
+<ul dir="auto">
+<li><strong>Transactions overlap under <code class="notranslate">--sessions</code>:</strong> single-row statements on table <code class="notranslate">t</code> take row locks in the front end (deadlock <code class="notranslate">40P01</code>, lock timeout <code class="notranslate">55P03</code>) and only <code class="notranslate">COMMIT</code>/<code class="notranslate">ROLLBACK</code> runs one at a time; <code class="notranslate">--serial-transactions</code> keeps the <code class="notranslate">v0.9.7</code> behaviour. A TPC-B-like run at 8 clients went from <code class="notranslate">34</code> to <code class="notranslate">68–69 TPS</code> against <code class="notranslate">v0.9.7</code> measured the same day (on that work's own tree).</li>
+<li><strong>Bound parameters are values:</strong> a parameter can no longer change the statement it is bound into; the <code class="notranslate">Execute</code> messages before one <code class="notranslate">Sync</code> are one transaction; the server checks the manifest CRC and refuses a damaged one.</li>
+<li><strong>One commit journal for every store</strong> (<code class="notranslate">कोषदैनिकी</code>): text, vector, graph, dynamic-table, index and department files change together with the rows; the crash sweeps also damage the journal itself.</li>
+<li><strong>Dynamic tables:</strong> <code class="notranslate">PRIMARY KEY</code>, <code class="notranslate">UNIQUE</code>, <code class="notranslate">NOT NULL</code>, <code class="notranslate">OR</code>/<code class="notranslate">NOT</code>/<code class="notranslate">IN</code>/<code class="notranslate">BETWEEN</code>, <code class="notranslate">ORDER BY</code>/<code class="notranslate">LIMIT</code>/<code class="notranslate">OFFSET</code>, <code class="notranslate">GROUP BY</code> and aggregates, one inner join, checked <code class="notranslate">TIMESTAMP</code>/<code class="notranslate">UUID</code>/<code class="notranslate">JSONB</code>/<code class="notranslate">BYTEA</code> values; opening a full store costs <code class="notranslate">76.9M</code> instructions instead of <code class="notranslate">134.6M</code>.</li>
+<li><strong>Lazy page loading</strong> also under <code class="notranslate">--sessions</code>, with a master key, and for tables of <code class="notranslate">1,024</code> rows or more without overflow pages: a keyed 6,000-row point lookup cost <code class="notranslate">10.0M</code> instructions on the <code class="notranslate">v0.9.8</code> build (<code class="notranslate">165.3M</code> before, measured on the lazy-loading work's tree).</li>
+<li><strong>TLS in the server:</strong> <code class="notranslate">TLS_AES_128_GCM_SHA256</code>, client certificates with P-256 keys and up to two intermediate CAs, RSA-2048 CAs, key-usage checks and a revocation list (<code class="notranslate">--tls-client-crl</code>); idle pass-through sessions are kept alive.</li>
+<li><strong>Files at rest:</strong> keyed writes cost <code class="notranslate">1.9×</code> the plain instructions instead of <code class="notranslate">2.5×</code> (published as <code class="notranslate">1.7×</code>, which was measured on the encryption work's own build; corrected in <code class="notranslate">v0.9.9</code>); a file put back from an older copy is refused; <code class="notranslate">kosha-serve --rekey</code>, <code class="notranslate">--decrypt</code>, <code class="notranslate">--encrypt</code>; <code class="notranslate">--weak-change</code> lets a role with a weak verifier in only to set a new password.</li>
+<li><strong>Server image</strong> built without the routines the server cannot reach: <code class="notranslate">898,224</code> octets (<code class="notranslate">877,000</code> in <code class="notranslate">v0.9.7</code>); the toolchain's limit is 1 MiB.</li>
+</ul>
+</li>
+<li><strong>Enterprise Identity, Ringfencing, <code class="notranslate">SCRAM-SHA-256</code> &amp; Passwordless <code class="notranslate">.pem</code> Access (<code class="notranslate">src/crypto.t1</code>, <code class="notranslate">src/auth_catalog.t1</code>, <code class="notranslate">src/security.t1</code> — ZERO OpenSSL!):</strong>
+<ul dir="auto">
+<li><strong>100% Pure <code class="notranslate">.t1</code> Cryptography (<code class="notranslate">src/crypto.t1</code>):</strong> FIPS 180-4 <code class="notranslate">SHA-256</code>, RFC 2104 <code class="notranslate">HMAC-SHA256</code>, RFC 2898 <code class="notranslate">PBKDF2-HMAC-SHA256</code>, constant-time compare (<code class="notranslate">समकालतुलना</code>), RFC 4648 <code class="notranslate">Base64</code>, and <code class="notranslate">.pem</code> armor encoder/parser.</li>
+<li><strong>Real Official <code class="notranslate">psql 17.12</code> <code class="notranslate">SCRAM-SHA-256</code> (RFC 7677):</strong> Mutual <code class="notranslate">ClientProof</code> + <code class="notranslate">ServerSignature</code> verification with salted <code class="notranslate">StoredKey</code>/<code class="notranslate">ServerKey</code> only (<strong>zero plaintext passwords on disk</strong>) a per-login server nonce (a recorded login cannot be replayed), 4096-iteration <code class="notranslate">PBKDF2</code> verifiers with install-specific salts, and 5-failure lockout that expires after 900 s when the launcher provides a clock (<code class="notranslate">make serve-pg</code> writes <code class="notranslate">.clock</code>; without one the lock stays until <code class="notranslate">ALTER ROLE ... UNLOCK</code> or offline <code class="notranslate">auth-unlock &lt;user&gt;</code>, and the last admin is never locked).</li>
+<li><strong>Passwordless <code class="notranslate">.pem</code> Private-Key Access (<code class="notranslate">keygen</code>, <code class="notranslate">keygen-ed</code>, <code class="notranslate">auth-token</code>, <code class="notranslate">./scripts/kosha-psql --key bot.pem</code>):</strong> Single-use signed <code class="notranslate">.pem</code> tokens with versioned key rotation/revocation (static passwords rejected on <code class="notranslate">PEM-KEY</code> roles). <code class="notranslate">keygen</code> makes a shared <code class="notranslate">HMAC-SHA256</code> key (the server stores the same secret); <strong><code class="notranslate">keygen-ed</code> makes an RFC 8032 <code class="notranslate">Ed25519</code> key pair in pure <code class="notranslate">.t1</code> (<code class="notranslate">src/ed25519.t1</code>, with its own <code class="notranslate">SHA-512</code>) and the server stores only the public key</strong>, so a copy of the role catalog cannot be used to log in. <code class="notranslate">keygen &lt;user&gt; &lt;secret&gt;</code> and <code class="notranslate">tde-init &lt;secret&gt;</code> need a secret of at least 32 octets, e.g. <code class="notranslate">"$(head -c 32 /dev/urandom | xxd -p -c 64)"</code>.</li>
+<li><strong>4-Layer Ringfencing:</strong> Ordered IPv4 CIDR <code class="notranslate">pg_hba</code> rules (<code class="notranslate">CREATE RINGFENCE RULE 10 alice 10.0.0.0/8 SCRAM;</code>) evaluated against <code class="notranslate">127.0.0.1</code> or an address signed by a trusted proxy with a single-use sequence number (<code class="notranslate">auth-proxy-init</code>, <code class="notranslate">auth-proxy-sign &lt;user&gt; &lt;ip&gt; &lt;seq&gt;</code>; a client cannot name its own address), live per-query RBAC (<code class="notranslate">42501</code>), Tenant Row-Level Security (<code class="notranslate">DEPT N</code> isolation across <code class="notranslate">SELECT</code>, <code class="notranslate">INSERT</code>, <code class="notranslate">UPDATE</code>, and fast-paths; <code class="notranslate">ALTER TABLE &lt;name&gt; DEPT &lt;n&gt;</code> for dynamic tables), and ChaCha20 <code class="notranslate">.pem</code> master key TDE (<code class="notranslate">kosha_master.pem</code>) + keyed hash-chained <code class="notranslate">pg_audit_log</code> (<code class="notranslate">audit-verify [&lt;entries&gt; &lt;hex&gt;]</code> against a head recorded with <code class="notranslate">audit-head</code>, <code class="notranslate">audit-reseal</code>).</li>
+<li><strong>Backward-Compatible:</strong> Loopback <code class="notranslate">127.0.0.1</code> remains in zero-overhead <code class="notranslate">trust</code> mode until <code class="notranslate">auth-init</code> or <code class="notranslate">CREATE ROLE</code> is initialized.</li>
+</ul>
+</li>
+<li><strong>256-Entry Inline-XOR Castagnoli CRC-32C &amp; Ultra-Lean Live TCP <code class="notranslate">pgwire</code> v3.0 (<code class="notranslate">v0.8.2</code> + <code class="notranslate">v0.8.3</code>):</strong>
+<ul dir="auto">
+<li><strong>256-entry byte-table inline-XOR CRC-32C + unrolled uint64 codecs (<code class="notranslate">src/crc32c.t1</code>)</strong>, <strong>dirty-page-only <code class="notranslate">COMMIT</code></strong> (10 OS writes → 1), <strong>lazy startup + <code class="notranslate">1,408 B</code> page reads</strong>, <strong>zero-alloc formatters</strong>, <strong>O(1) <code class="notranslate">SELECT</code> &amp; <code class="notranslate">UPDATE</code> fast-paths</strong>, and <strong>direct-MMIO wire framing</strong> — cutting 50-txn Live TCP TPC-B retired instructions by <strong><code class="notranslate">10.8×</code></strong> (<code class="notranslate">15.26M</code> → <strong><code class="notranslate">1.42M</code></strong>, only <strong><code class="notranslate">22,278</code> marginal insns/txn = <code class="notranslate">~6 µs</code> on native <code class="notranslate">arm64</code></strong>) and accelerating native <code class="notranslate">arm64</code> 4K Scale C from <code class="notranslate">28.0 ms</code> → <strong><code class="notranslate">24.0 ms</code></strong> (<strong><code class="notranslate">2.04×</code> faster than PG <code class="notranslate">17.12</code></strong>)!</li>
+<li><strong>PostgreSQL Extended Query Protocol (<code class="notranslate">'P'</code> Parse, <code class="notranslate">'B'</code> Bind, <code class="notranslate">'D'</code> Describe, <code class="notranslate">'E'</code> Execute with <code class="notranslate">$1..$16</code> binding since <code class="notranslate">v0.9.9</code> (<code class="notranslate">$1..$4</code> before), <code class="notranslate">'C'</code> Close, <code class="notranslate">'S'</code> Sync) + <code class="notranslate">SET ...</code></strong> — certified directly against official <code class="notranslate">psql 17.12</code> (<code class="notranslate">\bind</code> / <code class="notranslate">PQexecParams</code>) with bit-exact <code class="notranslate">--events</code> deterministic replay!</li>
+</ul>
+</li>
+<li><strong>PostgreSQL Type System &amp; Dynamic <code class="notranslate">CREATE TABLE</code> Catalog (<code class="notranslate">src/schema_catalog.t1</code> — <code class="notranslate">सारणीकोषः</code>):</strong>
+<ul dir="auto">
+<li>Dynamic <code class="notranslate">pg_class</code> / <code class="notranslate">pg_attribute</code> catalog (<code class="notranslate">CREATE TABLE</code>, <code class="notranslate">DROP TABLE</code>, <code class="notranslate">SELECT * FROM pg_tables;</code>) persisted to <code class="notranslate">कोषसारणयः</code> with Castagnoli CRC-32C.</li>
+<li><strong>8 Native PostgreSQL Data Types + SQL <code class="notranslate">NULL</code></strong> with genuine <code class="notranslate">pgwire</code> Type OIDs: signed <strong><code class="notranslate">BIGINT</code>/<code class="notranslate">INT</code> (<code class="notranslate">OID 20</code>)</strong>, <strong><code class="notranslate">BOOLEAN</code> (<code class="notranslate">OID 16</code>)</strong>, exact fixed-point <strong><code class="notranslate">NUMERIC</code>/<code class="notranslate">DECIMAL</code> (<code class="notranslate">OID 1700</code>, scale 4, zero float drift)</strong>, UTF-8 <strong><code class="notranslate">TEXT</code>/<code class="notranslate">VARCHAR</code> (<code class="notranslate">OID 25</code>)</strong>, <strong><code class="notranslate">TIMESTAMP</code>/<code class="notranslate">DATE</code> (<code class="notranslate">OID 1114</code>)</strong>, <strong><code class="notranslate">UUID</code> (<code class="notranslate">OID 2950</code>)</strong>, <strong><code class="notranslate">JSONB</code>/<code class="notranslate">JSON</code> (<code class="notranslate">OID 3802</code>, with live <code class="notranslate">-&gt;&gt; 'key'</code> extraction!)</strong>, and <strong><code class="notranslate">BYTEA</code> (<code class="notranslate">OID 17</code>)</strong>.</li>
+</ul>
+</li>
+<li><strong><code class="notranslate">pgvector</code>-Compatible Vector Engine (<code class="notranslate">src/vector_store.t1</code> — <code class="notranslate">सदिशकोषः</code>):</strong> Up to <code class="notranslate">512</code> quantized <code class="notranslate">int16</code> vectors × <code class="notranslate">32</code> dimensions (zero-FPU offset-binary arithmetic), <code class="notranslate">&lt;-&gt;</code> (L2 Squared), <code class="notranslate">&lt;=&gt;</code> (Cosine Distance <code class="notranslate">0.0000</code>–<code class="notranslate">2.0000</code> via deterministic integer Newton-Raphson <code class="notranslate">वर्गमूलम्</code>), <code class="notranslate">&lt;#&gt;</code> (Negative Inner Product), <strong><code class="notranslate">O(N log K)</code> Binary Max-Heap Top-K KNN</strong>, and <strong><code class="notranslate">IVFFlat</code> ANN Index</strong> (K-Means + CSR posting lists + <code class="notranslate">probes</code>), persisted to <code class="notranslate">कोषसदिशः</code> with Castagnoli CRC-32C.</li>
+<li><strong>Apache AGE-Compatible Property Graph Engine (<code class="notranslate">src/graph_store.t1</code> — <code class="notranslate">आलेखकोषः</code>):</strong> Up to <code class="notranslate">512</code> labeled vertices &amp; <code class="notranslate">2,048</code> directed labeled weighted edges, <strong><code class="notranslate">O(V + E)</code> CSR Adjacency Index</strong>, bounded multi-hop <strong><code class="notranslate">MATCH (a)-[:LABEL*1..H]-&gt;(b)</code></strong>, unweighted <strong>BFS <code class="notranslate">shortestPath</code></strong>, weighted <strong>Dijkstra Binary Min-Heap shortest path</strong>, and fixed-point <strong>PageRank</strong>, persisted to <code class="notranslate">कोषआलेखः</code> with Castagnoli CRC-32C.</li>
+<li><strong>Native Hybrid GraphRAG + Live Official <code class="notranslate">psql 17.12</code> SQL (<code class="notranslate">src/pgwire.t1</code> → <code class="notranslate">build/kosha_pg.elf</code>, <code class="notranslate">986 KB</code>):</strong> Official <strong><code class="notranslate">psql 17.12</code></strong> executes live Simple &amp; Extended Query (<code class="notranslate">\bind</code>) SQL, <code class="notranslate">CREATE TABLE</code> / <code class="notranslate">DROP TABLE</code>, <code class="notranslate">INSERT INTO vecs</code>, <code class="notranslate">ORDER BY emb &lt;-&gt; / &lt;=&gt; '[...]' LIMIT K</code>, <code class="notranslate">cypher('g', $$ CREATE / MATCH / shortestPath / weightedShortestPath $$)</code>, <code class="notranslate">graphrag('[...]', k, hops)</code> streaming UTF-8 Devanagari/ASCII text from <code class="notranslate">पाठकोषः</code>, PLUS full relational <code class="notranslate">JOIN</code>, <code class="notranslate">GROUP BY HAVING</code>, UTF-8 <code class="notranslate">TEXT</code>, and ACID <code class="notranslate">BEGIN</code>/<code class="notranslate">COMMIT</code>/<code class="notranslate">ROLLBACK</code> — with bit-exact offline deterministic replay (<code class="notranslate">--events</code>)!</li>
+<li><strong>Full Enterprise Relational Core (<code class="notranslate">32,768</code> MVCC rows in 64 pages, <code class="notranslate">8 KB</code> UTF-8 <code class="notranslate">TEXT</code>):</strong> Table-Driven Castagnoli CRC-32C, Active-Page Bitmap, <code class="notranslate">O(N log N)</code> Shell-Sort B+Tree, Binary Min-Heap Top-K, RBAC + RLS + RFC 8439 ChaCha20 TDE, 3-node Raft failover + split-brain fencing, Replica WAL, <code class="notranslate">PITR</code>, <code class="notranslate">pg_stat</code>, Snapshot Isolation (<code class="notranslate">SI</code>), Row-Level Locks + WFG DFS Deadlock Detector, and 3-Pass ARIES Crash Recovery.</li>
+</ul>
+<hr>
+<h2 id="system-architecture-multi-model-engine--zero-copy-ecosystem" dir="auto"><a class="hanchor" href="#system-architecture-multi-model-engine--zero-copy-ecosystem" aria-hidden="true">#</a>System Architecture (Multi-Model Engine &amp; Zero-Copy Ecosystem)</h2>
+<pre class="mermaid">flowchart TD
+    PSQL["Official psql 17.12 Client (TCP pgwire v3.0)"] --&gt; PGW["src/pgwire.t1 (पोजालम्) - Dynamic SQL, pgvector, cypher(), GraphRAG &amp; ACID TX"]
+    CLI["Native arm64 CLI (build/kosha_t1.elf)"] --&gt; CORE["src/kosha.t1 (कोषः) - 64-Page MVCC Pool (32,768 rows) &amp; 3-Pass ARIES"]
+    PGW --&gt; CORE
+    CORE --&gt; BTREE["src/btree.t1 (वृक्षः) - Shell-Sort B+Tree, Hash JOIN &amp; GROUP BY"]
+    CORE --&gt; VEC["src/vector_store.t1 (सदिशकोषः) - Quantized Vectors, Min-Heap KNN &amp; IVFFlat"]
+    CORE --&gt; GRP["src/graph_store.t1 (आलेखकोषः) - CSR Adjacency, MATCH, BFS, Dijkstra &amp; PageRank"]
+    CORE --&gt; TXT["src/text_store.t1 (पाठकोषः) - 8 KB UTF-8 Devanagari &amp; ASCII Store"]
+    CORE --&gt; SCH["src/schema_catalog.t1 (सारणीकोषः) - CREATE TABLE, 8 PG Types &amp; JSONB -&gt;&gt;"]
+    CORE --&gt; ENT["Enterprise Layer - locks.t1 (SI/WFG), security.t1 (RBAC/ChaCha20), ha_raft.t1 (Raft)"]
+    PGW --&gt; VEC
+    PGW --&gt; GRP
+    PGW --&gt; TXT
+    PGW --&gt; SCH
+    CORE --&gt; CRC["src/crc32c.t1 (परीक्षकः) - Branchless 16-Entry Castagnoli CRC-32C"]
+    VEC --&gt; DISK1["कोषसदिशः (CRC-32C SSD)"]
+    GRP --&gt; DISK2["कोषआलेखः (CRC-32C SSD)"]
+    TXT --&gt; DISK3["कोषपाठः (CRC-32C SSD)"]
+    SCH --&gt; DISK5["कोषसारणयः (CRC-32C SSD)"]
+    CRC --&gt; DISK4["कोषसूची + कोषपृष्ठम्0..7 + कोषअग्रलेखः (CRC-32C SSD)"]
+    CORE --&gt; JRN["कोषदैनिकी (commit journal: every commit is written here first)"]
+    DISK4 -. "Zero-Copy Bridge" .-&gt; PRAVAHA["Pravaha HTTP/1.1 Server (src/kosha_bridge.t1)"]
+</pre>
+
+<h3 id="live-psql-1712-hybrid-graphrag--deterministic-replay-sequence" dir="auto"><a class="hanchor" href="#live-psql-1712-hybrid-graphrag--deterministic-replay-sequence" aria-hidden="true">#</a>Live <code class="notranslate">psql 17.12</code> Hybrid GraphRAG &amp; Deterministic Replay Sequence</h3>
+<pre class="mermaid">sequenceDiagram
+    participant P as psql 17.12 Client
+    participant W as kosha_pg.elf (pgwire v3.0)
+    participant V as सदिशकोषः (pgvector)
+    participant G as आलेखकोषः (Apache AGE)
+    participant T as पाठकोषः (UTF-8 TEXT)
+    participant L as yantra-run (--record-events)
+
+    P-&gt;&gt;W: SSLRequest -&gt; 'N' -&gt; StartupMessage (v3.0)
+    W--&gt;&gt;P: AuthenticationOk ('R') + ParameterStatus ('S') + ReadyForQuery ('Z')
+    P-&gt;&gt;W: Simple Query ('Q'): SELECT * FROM graphrag('[10,20,30,40]', 1, 2)
+    W-&gt;&gt;V: Exact Cosine (&lt;=&gt;) Binary Max-Heap Top-1 Seed
+    V--&gt;&gt;W: Seed Vertex vid=101 (dist=0.0000)
+    W-&gt;&gt;G: Bounded 2-Hop CSR BFS from vid=101
+    G--&gt;&gt;W: Context Subgraph (vid=102 hop=1, vid=103 hop=1)
+    W-&gt;&gt;T: Lookup UTF-8 Devanagari labels (101, 102, 103)
+    T--&gt;&gt;W: पाणिनिः, अष्टाध्यायी, आर्यभटः
+    W--&gt;&gt;P: RowDescription ('T') + 3 DataRows ('D') + CommandComplete ('C') + ReadyForQuery ('Z')
+    W--&gt;&gt;L: Record deterministic wire event log (bit-exact offline replay via --events)
+</pre>
+
+<hr>
+<h2 id="live-official-psql-1712-session-dynamic-create-table-8-pg-types--jsonb----pgvector--apache-age--graphrag" dir="auto"><a class="hanchor" href="#live-official-psql-1712-session-dynamic-create-table-8-pg-types--jsonb----pgvector--apache-age--graphrag" aria-hidden="true">#</a>Live Official <code class="notranslate">psql 17.12</code> Session: Dynamic <code class="notranslate">CREATE TABLE</code> (8 PG Types + <code class="notranslate">JSONB -&gt;&gt;</code>) + <code class="notranslate">pgvector</code> + Apache AGE + GraphRAG</h2>
+<pre lang="text" class="notranslate"><code class="notranslate">$ psql "host=127.0.0.1 port=5432 user=paramtatv dbname=kosha sslmode=disable" \
+    -c "CREATE TABLE accounts (id BIGINT PRIMARY KEY, active BOOLEAN, balance NUMERIC(12,4), owner TEXT, created_at TIMESTAMP, uid UUID, meta JSONB, sig BYTEA);" \
+    -c "INSERT INTO accounts VALUES (1, true, 12345.6789, 'पाणिनिः', '2026-12-08 22:15:00', '550e8400-e29b-41d4-a716-446655440000', '{\"role\":\"architect\",\"tier\":1}', '\\xdeadbeef');" \
+    -c "INSERT INTO accounts VALUES (-42, false, -99.5, 'Aryabhata', '2026-12-08 22:20:00', NULL, '{\"role\":\"mathematician\",\"tier\":2}', '\\x010203');" \
+    -c "SELECT * FROM accounts;" \
+    -c "SELECT id, meta-&gt;&gt;'role' FROM accounts;"
+
+CREATE TABLE
+INSERT 0 1
+INSERT 0 1
+ id  | active |  balance   |   owner   |     created_at      |                 uid                  |               meta                |    sig     
+-----+--------+------------+-----------+---------------------+--------------------------------------+-----------------------------------+------------
+   1 | t      | 12345.6789 | पाणिनिः    | 2026-12-08 22:15:00 | 550e8400-e29b-41d4-a716-446655440000 | {"role":"architect","tier":1}     | \xdeadbeef
+ -42 | f      |   -99.5000 | Aryabhata | 2026-12-08 22:20:00 |                                      | {"role":"mathematician","tier":2} | \x010203
+(2 rows)
+
+ id  |      val      
+-----+---------------
+   1 | architect
+ -42 | mathematician
+(2 rows)
+</code></pre>
+<pre lang="text" class="notranslate"><code class="notranslate">$ psql "host=127.0.0.1 port=5432 user=paramtatv dbname=kosha sslmode=disable" \
+    -c "INSERT INTO vecs VALUES (101, '[10, 20, 30, 40]');" \
+    -c "INSERT INTO vecs VALUES (102, '[12, 19, 31, 38]');" \
+    -c "INSERT INTO vecs VALUES (103, '[-30, -20, 5, 10]');" \
+    -c "SELECT id, dist FROM vecs ORDER BY emb &lt;=&gt; '[11, 20, 30, 39]' LIMIT 3;" \
+    -c "SELECT * FROM cypher('g', $$ CREATE (101)-[:KNOWS {w: 3}]-&gt;(102) $$) AS (e agtype);" \
+    -c "SELECT * FROM cypher('g', $$ CREATE (102)-[:KNOWS {w: 4}]-&gt;(103) $$) AS (e agtype);" \
+    -c "SELECT * FROM cypher('g', $$ CREATE (101)-[:CITES {w: 15}]-&gt;(103) $$) AS (e agtype);" \
+    -c "SELECT * FROM cypher('g', $$ MATCH p = shortestPath((a {id: 101})-[*]-&gt;(b {id: 103})) RETURN p $$) AS (p agtype);" \
+    -c "SELECT * FROM cypher('g', $$ MATCH p = weightedShortestPath((a {id: 101})-[*]-&gt;(b {id: 103})) RETURN p $$) AS (p agtype);" \
+    -c "SELECT * FROM graphrag('[10, 20, 30, 40]', 1, 2);"
+
+ id  |  dist  
+-----+--------
+ 101 | 0.0000
+ 102 | 0.0000
+ 103 | 1.0950
+(3 rows)
+
+ hops |   path   
+------+----------
+    1 | 101-&gt;103
+(1 row)
+
+ hops |     path      
+------+---------------
+    7 | 101-&gt;102-&gt;103
+(1 row)
+
+ id  | val1 |               name                
+-----+------+-----------------------------------
+ 101 |    0 | पाणिनिः
+ 102 |    1 | अष्टाध्यायी
+ 103 |    1 | आर्यभटः
+(3 rows)
+</code></pre>
+<hr>
+<h2 id="visual-performance--architecture-overview" dir="auto"><a class="hanchor" href="#visual-performance--architecture-overview" aria-hidden="true">#</a>Visual Performance &amp; Architecture Overview</h2>
+<h3 id="1-head-to-head-latency-koshadb-v0910-vs-postgresql-1712-lower-is-better" dir="auto"><a class="hanchor" href="#1-head-to-head-latency-koshadb-v0910-vs-postgresql-1712-lower-is-better" aria-hidden="true">#</a>1. Head-to-Head Latency: KoshaDB <code class="notranslate">v0.9.10</code> vs. PostgreSQL <code class="notranslate">17.12</code> (Lower is Better)</h3>
+<pre class="mermaid">xychart-beta
+    title "End-to-End Latency (ms) — KoshaDB v0.9.10 (Bar 1) vs PostgreSQL 17.12 (Bar 2), mains power, median of 3 runs"
+    x-axis ["OLTP A", "1K Scale B", "4K Scale C", "Complex Q1-Q5", "Mixed Q6", "Vector 500x16d"]
+    y-axis "Milliseconds (ms)" 0 --&gt; 95
+    bar [11.5, 16.0, 26.0, 18.0, 9.0, 24.0]
+    bar [27.5, 46.0, 51.0, 41.0, 29.0, 60.8]
+</pre>
+
+<h3 id="2-performance-across-releases-cold-oltp-latency-vs-postgresql-1712-baseline" dir="auto"><a class="hanchor" href="#2-performance-across-releases-cold-oltp-latency-vs-postgresql-1712-baseline" aria-hidden="true">#</a>2. Performance Across Releases: Cold OLTP Latency vs. PostgreSQL <code class="notranslate">17.12</code> Baseline</h3>
+<p dir="auto">Even as KoshaDB grew <strong>128× in row capacity</strong> (<code class="notranslate">256 → 32,768</code> tuples) and added RBAC/ChaCha20, 3-Node Raft, UTF-8 <code class="notranslate">TEXT</code>, <code class="notranslate">pgvector</code>, and Apache AGE, cold end-to-end latency remained at <strong><code class="notranslate">7.5–13.0 ms</code></strong> (vs. PostgreSQL <code class="notranslate">17.12</code>'s <code class="notranslate">23.0–32.0 ms</code>). The <code class="notranslate">v0.9.5</code> and <code class="notranslate">v0.9.6</code> points were measured in Low Power Mode, which slowed both engines by about <code class="notranslate">1.4×</code>; <code class="notranslate">v0.9.7</code> to <code class="notranslate">v0.9.10</code> are on mains power. <code class="notranslate">v0.9.8</code>'s <code class="notranslate">9.5 ms</code> was taken on a day when PostgreSQL measured <code class="notranslate">26.0 ms</code> against <code class="notranslate">24.0 ms</code> in the <code class="notranslate">v0.9.7</code> runs; <code class="notranslate">v0.9.9</code>'s <code class="notranslate">10.0 ms</code> on a day when PostgreSQL measured <code class="notranslate">25.0 ms</code>; <code class="notranslate">v0.9.10</code>'s <code class="notranslate">11.5 ms</code> on a day when PostgreSQL measured <code class="notranslate">27.5 ms</code> (median of 3 runs; the native instruction counts are within <code class="notranslate">0.01%</code> of <code class="notranslate">v0.9.9</code>, and the cause of the step was not measured). A <code class="notranslate">0.5 ms</code> step is one tick of the timer's resolution for a 20-run batch; in 41 interleaved runs on the performance work's own build, Workload A start-up did not move (median <code class="notranslate">7.86 ms</code> against <code class="notranslate">7.91 ms</code> for <code class="notranslate">v0.9.8</code>). The step from <code class="notranslate">v0.9.4</code>'s <code class="notranslate">7.5 ms</code> is not in the instruction count (it moved by under <code class="notranslate">1%</code>); it was traced to process start-up: the native binary grew from <code class="notranslate">7,810,304</code> to <code class="notranslate">12,351,104</code> octets by <code class="notranslate">v0.9.7</code>, and a default run makes 9 refused reads and 9 writes against 2 and 8:</p>
+<pre class="mermaid">xychart-beta
+    title "Release-by-Release Cold OLTP Latency (ms) — KoshaDB vs PostgreSQL 17.12"
+    x-axis ["v0.4", "v0.5", "v0.6", "v0.7.0", "v0.7.1", "v0.7.2", "v0.8.0", "v0.9.1", "v0.9.4", "v0.9.5 (Low Power)", "v0.9.6 (Low Power)", "v0.9.7", "v0.9.8", "v0.9.9", "v0.9.10"]
+    y-axis "Avg Latency (ms)" 0 --&gt; 35
+    line [11.0, 11.0, 13.0, 10.0, 13.0, 11.5, 10.5, 8.5, 7.5, 10.0, 10.5, 9.0, 9.5, 10.0, 11.5]
+    line [25.0, 25.0, 25.0, 25.0, 25.0, 25.0, 25.0, 25.0, 23.0, 30.0, 32.0, 24.0, 26.0, 25.0, 27.5]
+</pre>
+
+<p dir="auto"><em>(Lower line = KoshaDB Native <code class="notranslate">arm64</code>; Upper reference line = Local PostgreSQL <code class="notranslate">17.12</code> as measured alongside each report, <code class="notranslate">23.0–32.0 ms</code>)</em></p>
+<h3 id="3-codebase-composition-45224-lines-of-100-pure-sassembly-t1--ram-footprint" dir="auto"><a class="hanchor" href="#3-codebase-composition-45224-lines-of-100-pure-sassembly-t1--ram-footprint" aria-hidden="true">#</a>3. Codebase Composition (<code class="notranslate">45,224</code> Lines of 100% Pure Sassembly <code class="notranslate">.t1</code>) &amp; RAM Footprint</h3>
+<pre class="mermaid">pie showData
+    title KoshaDB v0.9.11 Pure Sassembly Codebase by Module (Lines)
+    "pgwire.t1 (SQL/SCRAM/PEM/Ringfence/Sessions)" : 14258
+    "dyn_sql.t1 (Dynamic-Table SQL/Hash Index/Expressions)" : 6351
+    "tls13.t1 (TLS 1.3/x25519/P-256/AES-GCM/X.509)" : 5861
+    "security.t1 (RBAC/RLS/Files at Rest/Journal)" : 3408
+    "kosha.t1 (MVCC/ARIES/CLI/TPC-B)" : 3381
+    "auth_catalog.t1 (Roles/HBA/Audit/Policy)" : 2068
+    "schema_catalog.t1 (CREATE TABLE/8 Types)" : 1857
+    "tde_admin.t1 (tde-* Commands, CLI only)" : 1413
+    "ed25519.t1 (Ed25519/SHA-512/SHA-384)" : 1288
+    "crypto.t1 (SHA256/PBKDF2/Poly1305/PEM)" : 877
+    "btree.t1 (B+Tree/JOIN/GROUP BY)" : 820
+    "dyn_admin.t1 (tables-check/repair, CLI only)" : 818
+    "graph_store.t1 (Apache AGE Graph)" : 797
+    "vector_store.t1 (pgvector/IVFFlat)" : 756
+    "complex_bench.t1 (Q1-Q5/Min-Heap)" : 384
+    "locks.t1 (SI &amp; WFG Deadlocks)" : 375
+    "text_store.t1 (8KB UTF-8 TEXT)" : 186
+    "ha_raft.t1 (3-Node Raft HA)" : 176
+    "crc32c.t1 (256-Table CRC-32C)" : 150
+</pre>
+
+<p dir="auto">Since <code class="notranslate">v0.9.10</code> the benchmark scripts count only the benchmark's own PostgreSQL cluster (its postmaster and that process's children); earlier reports summed every process whose command line contained <code class="notranslate">postgres:</code>, which also caught any other PostgreSQL on the machine. With no other PostgreSQL running both counts cover the same processes, so the new count is not why the figure below is higher than the <code class="notranslate">44.67 MB</code> of the <code class="notranslate">v0.9.9</code> report: PostgreSQL's resident memory varies between days of measurement (<code class="notranslate">33</code>–<code class="notranslate">67 MB</code> across the last two reports), and the "less RAM" ratio moves with it:</p>
+<pre class="mermaid">pie showData
+    title Active Memory Footprint (RSS in MB — 11.6x Smaller than PG17)
+    "KoshaDB v0.9.10 Native (5.31 MB)" : 5.31
+    "PostgreSQL 17.12 Benchmark Cluster (61.81 MB)" : 61.81
+</pre>
+
+<hr>
+<h2 id="head-to-head-benchmark-koshadb-v0910-vs-local-postgresql-1712" dir="auto"><a class="hanchor" href="#head-to-head-benchmark-koshadb-v0910-vs-local-postgresql-1712" aria-hidden="true">#</a>Head-to-Head Benchmark: KoshaDB <code class="notranslate">v0.9.10</code> vs. Local PostgreSQL <code class="notranslate">17.12</code></h2>
+<blockquote>
+<p dir="auto">📊 <strong>Full PostgresBench-Style Performance Report (modeled after <a href="https://clickhouse.com/blog/postgresbench" rel="nofollow">ClickHouse PostgresBench</a>, with official <code class="notranslate">pgbench 17.12</code> TPS, P50/P95/P99 tail latency curves, <code class="notranslate">v0.8.1 → v0.9.10</code> live TCP instruction trajectory, Vector, Graph &amp; honest trade-off scorecard):</strong> See <strong><a href="../benchmarks.html">BENCHMARKS.md</a></strong> (<code class="notranslate">make postgresbench</code>).</p>
+</blockquote>
+<p dir="auto">The figures below were measured on <code class="notranslate">v0.9.10</code> (median of 3 runs per tier, <code class="notranslate">2026-12-11</code>; see <a href="../benchmarks.html">BENCHMARKS.md</a>) <strong>on AC power with <code class="notranslate">powermode 0</code> (Low Power Mode off)</strong>, load average <code class="notranslate">2.8–4.0</code>. KoshaDB's wall-clock figures are <code class="notranslate">1.0–2.0 ms</code> above the <code class="notranslate">v0.9.9</code> report (Workload A <code class="notranslate">10.0</code> → <code class="notranslate">11.5 ms</code>, B <code class="notranslate">14.0</code> → <code class="notranslate">16.0</code>, C <code class="notranslate">25.0</code> → <code class="notranslate">26.0</code>) while its native instruction counts, <code class="notranslate">v0.9.8</code>, <code class="notranslate">v0.9.9</code> and <code class="notranslate">v0.9.10</code> images measured the same day, are within <code class="notranslate">0.01%</code> of <code class="notranslate">v0.9.9</code>; PostgreSQL's own figures moved the same way (A <code class="notranslate">25.0</code> → <code class="notranslate">27.5 ms</code>, B <code class="notranslate">45.0</code> → <code class="notranslate">46.0</code>, C <code class="notranslate">50.0</code> → <code class="notranslate">51.0</code>), and the cause of the step was not measured. <strong>Over <code class="notranslate">pgwire</code> the sessions cost about what they cost in <code class="notranslate">v0.9.9</code> and still more than in <code class="notranslate">v0.9.8</code>:</strong> replayed sessions, Simple Query (50 transactions) <code class="notranslate">+0.07%</code> against <code class="notranslate">v0.9.9</code> and <code class="notranslate">+1.95%</code> against <code class="notranslate">v0.9.8</code>, Extended Query <code class="notranslate">−0.8%</code> and <code class="notranslate">+2.4%</code>. The PostgreSQL RSS is now counted for the benchmark's own cluster only (see the chart above). Measured head-to-head on the <strong>exact same Apple M5 Max (Darwin <code class="notranslate">arm64</code>)</strong> via <code class="notranslate">make postgresbench</code>, <code class="notranslate">make bench</code>, <code class="notranslate">make bench-complex</code>, and <code class="notranslate">make bench-vec-graph</code> against a dedicated ephemeral local <strong>PostgreSQL <code class="notranslate">17.12</code></strong> cluster (zero SQLite — 100% locally measured &amp; exact output cross-verified):</p>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Metric / Workload (Verified Identical Output)</th>
+<th>कोषDB (<code class="notranslate">KoshaDB</code> <code class="notranslate">v0.9.10</code> Native <code class="notranslate">arm64</code>)</th>
+<th>PostgreSQL <code class="notranslate">17.12</code> (Same Host)</th>
+<th>Speedup / Delta</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Binary / Install Footprint</strong></td>
+<td><strong><code class="notranslate">547 KB</code> ELF64 → <code class="notranslate">12M</code> Mach-O</strong> (as printed by the scripts; <code class="notranslate">986 KB</code> <code class="notranslate">pgwire</code>, which includes TLS 1.3)</td>
+<td><strong><code class="notranslate">76.7 MB</code></strong> Homebrew bottle (<code class="notranslate">3,837</code> files)</td>
+<td><strong><code class="notranslate">~6.4×</code> smaller</strong></td>
+</tr>
+<tr>
+<td><strong>From-Source Full Compile</strong></td>
+<td><strong><code class="notranslate">6.18–6.32 s</code></strong> (<code class="notranslate">18,754</code> lines, 16 <code class="notranslate">.t1</code> engine modules via Stage 1)</td>
+<td><code class="notranslate">~2–6 minutes</code> (C multi-core build)</td>
+<td><strong><code class="notranslate">~20–60×</code> faster</strong></td>
+</tr>
+<tr>
+<td><strong>Workload A: 2-Table MVCC + Rollback + <code class="notranslate">VACUUM</code> + <code class="notranslate">JOIN</code> + <code class="notranslate">GROUP BY</code> + <code class="notranslate">ORDER BY</code></strong></td>
+<td><strong><code class="notranslate">11.5 ms</code></strong> avg (<code class="notranslate">0.22–0.23 s</code> / 20 cold OS runs)</td>
+<td><strong><code class="notranslate">27.5 ms</code></strong> avg (<code class="notranslate">0.54–0.57 s</code> / 20 runs)</td>
+<td><strong><code class="notranslate">2.39×</code> faster</strong></td>
+</tr>
+<tr>
+<td><strong>Workload B: <code class="notranslate">1,000</code> Inserts + Index + <code class="notranslate">10,000</code> PK Lookups + <code class="notranslate">CHECKPOINT</code></strong></td>
+<td><strong><code class="notranslate">16.0 ms</code></strong> avg (<code class="notranslate">175,075,000</code> sum)</td>
+<td><strong><code class="notranslate">46.0 ms</code></strong> avg</td>
+<td><strong><code class="notranslate">2.88×</code> faster</strong></td>
+</tr>
+<tr>
+<td><strong>Workload C: <code class="notranslate">4,000</code> Inserts + Index + <code class="notranslate">20,000</code> PK Lookups + <code class="notranslate">CHECKPOINT</code></strong></td>
+<td><strong><code class="notranslate">26.0 ms</code></strong> avg (<code class="notranslate">800,150,000</code> sum)</td>
+<td><strong><code class="notranslate">51.0 ms</code></strong> avg</td>
+<td><strong><code class="notranslate">1.96×</code> faster</strong></td>
+</tr>
+<tr>
+<td><strong>Vector Bench (<code class="notranslate">500×16d</code>: <code class="notranslate">50×</code> L2 + <code class="notranslate">50×</code> Cosine + Index Build + <code class="notranslate">50×</code> Indexed KNN)</strong></td>
+<td><strong><code class="notranslate">24.0 ms</code></strong> total (<strong><code class="notranslate">19.0 ms</code></strong> compute; L2²=<code class="notranslate">20,799,129</code>)</td>
+<td><strong><code class="notranslate">60.75 ms</code></strong> compute (C <code class="notranslate">cube</code> + SQL Cos + GiST; L2²=<code class="notranslate">20,799,129</code>)</td>
+<td><strong><code class="notranslate">3.20×</code> faster compute</strong></td>
+</tr>
+<tr>
+<td><strong>Graph Bench (<code class="notranslate">500V/2,000E</code>: CSR + <code class="notranslate">100×</code> 2-hop + <code class="notranslate">50×</code> BFS + <code class="notranslate">50×</code> Dijkstra + PageRank)</strong></td>
+<td><strong><code class="notranslate">30.0 ms</code></strong> total (<strong><code class="notranslate">25.0 ms</code></strong> compute; <code class="notranslate">1,691</code> / <code class="notranslate">249</code>)</td>
+<td><strong><code class="notranslate">3,396.00 ms</code></strong> (<code class="notranslate">WITH RECURSIVE</code> 2-hop + BFS alone; <code class="notranslate">1,691</code> / <code class="notranslate">249</code>)</td>
+<td><strong><code class="notranslate">136×</code> faster compute</strong></td>
+</tr>
+<tr>
+<td><strong>Live TCP Wire TPC-B (<code class="notranslate">50</code> / <code class="notranslate">500</code> / Extended <code class="notranslate">\bind</code> via official <code class="notranslate">psql 17.12</code>)</strong></td>
+<td><strong><code class="notranslate">263–556</code> / <code class="notranslate">714–820</code> / <code class="notranslate">250–278 TPS</code></strong> over 3 runs (medians <code class="notranslate">294</code> / <code class="notranslate">725</code> / <code class="notranslate">263</code>; <strong><code class="notranslate">29.1K</code> insns/txn = <code class="notranslate">7.9×</code> fewer than <code class="notranslate">v0.8.1</code></strong>; <code class="notranslate">28.4K</code> in <code class="notranslate">v0.9.8</code>)</td>
+<td><strong><code class="notranslate">1,667</code> / <code class="notranslate">5,556</code> / <code class="notranslate">2,500 TPS</code></strong> (<code class="notranslate">21,465 TPS</code> <code class="notranslate">pgbench -c 16</code>)</td>
+<td><strong>PG17 leads native C TCP &amp; concurrency</strong></td>
+</tr>
+<tr>
+<td><strong>Active Memory Footprint (RSS)</strong></td>
+<td><strong><code class="notranslate">5.31 MB</code></strong> peak RSS (<code class="notranslate">1.67 MB</code> footprint)</td>
+<td><strong><code class="notranslate">61.81 MB</code></strong> benchmark cluster RSS (postmaster and its children; PostgreSQL's RSS varies between days)</td>
+<td><strong><code class="notranslate">11.6×</code> less RAM</strong> (this run)</td>
+</tr>
+<tr>
+<td><strong>Deterministic TCP Replay</strong></td>
+<td><strong>Built-in (<code class="notranslate">--events</code>, bit-exact SQL + Vector + Graph replay)</strong></td>
+<td>Not supported</td>
+<td>Native</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<h3 id="complex-analytical--mixed-oltpolap-query-benchmark-make-bench-complex-1000-rows--5-depts" dir="auto"><a class="hanchor" href="#complex-analytical--mixed-oltpolap-query-benchmark-make-bench-complex-1000-rows--5-depts" aria-hidden="true">#</a>Complex Analytical &amp; Mixed OLTP/OLAP Query Benchmark (<code class="notranslate">make bench-complex</code>, 1,000 rows × 5 depts)</h3>
+<p dir="auto">Every query below is cross-checked for <strong>exact identical integer output</strong> against local <strong>PostgreSQL <code class="notranslate">17.12</code></strong> on the same Apple M5 Max (<code class="notranslate">tests/bench_complex.sh</code>; <code class="notranslate">v0.9.10</code>, median of 3 runs):</p>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Complex Query Workload (Verified Identical Output)</th>
+<th align="right">KoshaDB Pure Compute (<code class="notranslate">Total − 9.0 ms</code> cold reload)</th>
+<th align="right">PostgreSQL <code class="notranslate">17.12</code> In-Engine (<code class="notranslate">clock_timestamp()</code>)</th>
+<th align="right">KoshaDB End-to-End (Cold OS + CRC-32C)</th>
+<th align="right">PostgreSQL <code class="notranslate">17.12</code> End-to-End (Warm Server)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Q1 (<code class="notranslate">50×</code>): Hash <code class="notranslate">JOIN</code> + <code class="notranslate">WHERE</code> + Aggregate</strong> (<code class="notranslate">401</code> / <code class="notranslate">8,516,605</code>)</td>
+<td align="right"><strong>under <code class="notranslate">1.0 ms</code></strong></td>
+<td align="right"><code class="notranslate">3.11 ms</code></td>
+<td align="right"><code class="notranslate">9.0 ms</code></td>
+<td align="right">—</td>
+</tr>
+<tr>
+<td><strong>Q2 (<code class="notranslate">50×</code>): <code class="notranslate">GROUP BY</code> + <code class="notranslate">HAVING AVG &gt;= 17500</code> + Multi-Agg</strong> (<code class="notranslate">3</code> / <code class="notranslate">10,513,500</code>)</td>
+<td align="right"><strong><code class="notranslate">~1.0 ms</code></strong></td>
+<td align="right"><code class="notranslate">2.76 ms</code></td>
+<td align="right"><code class="notranslate">10.0 ms</code></td>
+<td align="right">—</td>
+</tr>
+<tr>
+<td><strong>Q3 (<code class="notranslate">200×</code>): B+Tree Range <code class="notranslate">BETWEEN 200 AND 700</code> + Filter</strong> (<code class="notranslate">201</code> / <code class="notranslate">3,366,000</code>)</td>
+<td align="right"><strong><code class="notranslate">~1.0–2.0 ms</code></strong></td>
+<td align="right"><code class="notranslate">3.48 ms</code></td>
+<td align="right"><code class="notranslate">10.0 ms</code></td>
+<td align="right">—</td>
+</tr>
+<tr>
+<td><strong>Q4 (<code class="notranslate">50×</code>): Top-20 <code class="notranslate">ORDER BY val1 DESC LIMIT 20</code></strong> (<code class="notranslate">20</code> / <code class="notranslate">497,150</code>)</td>
+<td align="right"><code class="notranslate">~3.0 ms</code> <em>(Binary Min-Heap)</em></td>
+<td align="right"><strong><code class="notranslate">3.04 ms</code></strong> <em>(binary heap; level)</em></td>
+<td align="right"><code class="notranslate">12.0 ms</code></td>
+<td align="right">—</td>
+</tr>
+<tr>
+<td><strong>Q5a (<code class="notranslate">50×</code>): Correlated Above-Dept-Avg Subquery</strong> (literal SQL, <code class="notranslate">500</code> / <code class="notranslate">10,628,750</code>)</td>
+<td align="right"><strong><code class="notranslate">~1.0–2.0 ms</code></strong> <em>(hash-decorrelated)</em></td>
+<td align="right"><code class="notranslate">410.49 ms</code> <em>(SubPlan)</em></td>
+<td align="right"><code class="notranslate">11.0 ms</code></td>
+<td align="right">—</td>
+</tr>
+<tr>
+<td><strong>Q5b (<code class="notranslate">50×</code>): Decorrelated Above-Dept-Avg CTE/<code class="notranslate">JOIN</code></strong> (fair match, <code class="notranslate">500</code> / <code class="notranslate">10,628,750</code>)</td>
+<td align="right"><strong><code class="notranslate">~1.0–2.0 ms</code></strong></td>
+<td align="right"><code class="notranslate">5.58 ms</code></td>
+<td align="right"><code class="notranslate">11.0 ms</code></td>
+<td align="right">—</td>
+</tr>
+<tr>
+<td><strong>Q1–Q5 Combined (<code class="notranslate">400</code> complex queries / run, decorrelated Q5b)</strong></td>
+<td align="right"><strong><code class="notranslate">9.0 ms</code></strong> (<strong><code class="notranslate">2.01×</code> faster</strong>)</td>
+<td align="right"><code class="notranslate">18.10 ms</code></td>
+<td align="right"><strong><code class="notranslate">18.0 ms</code></strong></td>
+<td align="right"><strong><code class="notranslate">41.0 ms</code></strong> (<strong><code class="notranslate">2.28×</code> faster</strong>)</td>
+</tr>
+<tr>
+<td><strong>Q6: Mixed OLTP+OLAP (<code class="notranslate">200</code> MVCC <code class="notranslate">UPDATE</code> + <code class="notranslate">100</code> <code class="notranslate">DELETE</code> + <code class="notranslate">VACUUM</code> + <code class="notranslate">JOIN</code>)</strong></td>
+<td align="right">—</td>
+<td align="right">—</td>
+<td align="right"><strong><code class="notranslate">9.0 ms</code></strong></td>
+<td align="right"><strong><code class="notranslate">29.0 ms</code></strong> (<strong><code class="notranslate">3.22×</code> faster</strong>)</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<h3 id="reproducing-all-68-test-groups--head-to-head-postgresql-1712-benchmarks" dir="auto"><a class="hanchor" href="#reproducing-all-68-test-groups--head-to-head-postgresql-1712-benchmarks" aria-hidden="true">#</a>Reproducing All 68 Test Groups &amp; Head-to-Head PostgreSQL <code class="notranslate">17.12</code> Benchmarks</h3>
+<div class="highlight highlight-source-shell" dir="auto"><pre class="notranslate">make <span class="pl-c1">test</span>            <span class="pl-c"><span class="pl-c">#</span> Runs all 68 test groups: SCRAM/.pem/Ed25519 auth, ringfence, RLS, audit, launcher, TLS (server and front end, passed through to several sessions; AES-256-GCM and name constraints), damaged and missing pages, role statements in transactions, durability, overlapping transactions across sessions, files at rest, crash points and the commit journal, unsupported statements, dynamic tables, extended protocol with bound parameters, Relational, 8 PG Types, 32K Pool, pgvector, Apache AGE, GraphRAG, replay &amp; a check for assertions that set -e ignores</span>
+make postgresbench   <span class="pl-c"><span class="pl-c">#</span> Runs PostgresBench-style TPC-B suite (KoshaDB native + PG17 pgbench -c 1/-c 8/-c 16 + live Simple &amp; Extended TCP)</span>
+make bench           <span class="pl-c"><span class="pl-c">#</span> Spins up ephemeral local PostgreSQL 17.12 and runs Workloads A, B (1K) &amp; C (4K) head-to-head</span>
+make bench-complex   <span class="pl-c"><span class="pl-c">#</span> Runs all 6 verified complex analytical &amp; OLTP/OLAP queries (Q1-Q6) vs PostgreSQL 17.12</span>
+make bench-vec-graph <span class="pl-c"><span class="pl-c">#</span> Runs 500x16d Vector (L2/Cosine/IVFFlat) &amp; 500V/2000E Graph (MATCH/BFS/Dijkstra/PageRank) vs PG 17.12</span></pre></div>
+<h3 id="architectural-scope--fairness-note" dir="auto"><a class="hanchor" href="#architectural-scope--fairness-note" aria-hidden="true">#</a>Architectural Scope &amp; Fairness Note</h3>
+<ul dir="auto">
+<li><strong>Compiled Operators vs. Live Dynamic SQL:</strong> <code class="notranslate">kosha_pg.elf</code> dynamically parses and executes runtime Simple &amp; Extended Query (<code class="notranslate">\bind</code>) SQL, dynamic <code class="notranslate">CREATE TABLE</code> (8 PG types + <code class="notranslate">NULL</code> + <code class="notranslate">JSONB -&gt;&gt;</code>), <code class="notranslate">JOIN</code>, <code class="notranslate">GROUP BY</code>, <code class="notranslate">pgvector</code>, Apache AGE <code class="notranslate">cypher()</code>, <code class="notranslate">graphrag()</code>, and ACID <code class="notranslate">BEGIN</code>/<code class="notranslate">COMMIT</code>/<code class="notranslate">ROLLBACK</code> over official <code class="notranslate">psql 17.12</code>, while <code class="notranslate">make bench-complex</code> and <code class="notranslate">make bench-vec-graph</code> compare KoshaDB's compiled <code class="notranslate">.t1</code> operators against PostgreSQL <code class="notranslate">17.12</code> in-engine execution.</li>
+<li><strong>Where PostgreSQL 17 Still Leads Today (Full Breakdown in <a href="../benchmarks.html">BENCHMARKS.md</a>):</strong> PostgreSQL 17 handles multi-TB disk-bound tables (<code class="notranslate">100 GB–500 GB</code> PostgresBench scale), 40+ data types, full SQL:2023 cost-based planning, and high multi-client TCP concurrency (<code class="notranslate">21,465 TPS</code> at <code class="notranslate">-c 16</code> in this report, scaling to <code class="notranslate">256+</code> clients). KoshaDB <code class="notranslate">v0.9.10</code> caps at <code class="notranslate">32,768</code> MVCC rows in table <code class="notranslate">t</code> and <code class="notranslate">32,768</code> rows / <code class="notranslate">4 MB</code> across dynamic <code class="notranslate">CREATE TABLE</code> tables (all held in memory; a fixed set of statement forms; a hash index for keys, built in each process's memory), <code class="notranslate">256</code> UTF-8 <code class="notranslate">TEXT</code> entries (<code class="notranslate">8 KB</code>), <code class="notranslate">512</code> vectors (<code class="notranslate">32</code> dims), and <code class="notranslate">512V/2,048E</code> graphs, and runs its live <code class="notranslate">pgwire</code> TCP server as a single-accept <code class="notranslate">yantra-run</code> VM process: one client per process; <code class="notranslate">scripts/kosha-front --sessions N</code> serves several clients by running one process each, with single <code class="notranslate">SELECT</code>s side by side and transactions overlapping under row locks, each <code class="notranslate">COMMIT</code> written one at a time (<code class="notranslate">250–820 TPS</code> over live TCP for a single client in this report; wall time there is host I/O and varies run to run).</li>
+</ul>
+<hr>
+<h2 id="postgres--pgvector--apache-age--koshadb-v080-mapping" dir="auto"><a class="hanchor" href="#postgres--pgvector--apache-age--koshadb-v080-mapping" aria-hidden="true">#</a>Postgres + <code class="notranslate">pgvector</code> + Apache AGE → KoshaDB <code class="notranslate">v0.8.0</code> Mapping</h2>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Ecosystem Concept</th>
+<th>KoshaDB <code class="notranslate">v0.8.0</code> (Sanskrit <code class="notranslate">.t1</code>)</th>
+<th>Module</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Dynamic <code class="notranslate">CREATE TABLE</code> + 8 PG Types + <code class="notranslate">JSONB -&gt;&gt;</code></strong></td>
+<td><code class="notranslate">सारणीकोषः</code> (<code class="notranslate">सारणीसृष्टिः</code>, <code class="notranslate">स्तम्भयोजनम्</code>, <code class="notranslate">जसननिष्कर्षणम्</code>)</td>
+<td><code class="notranslate">pg_class</code>/<code class="notranslate">pg_attribute</code> catalog, <code class="notranslate">BIGINT</code>/<code class="notranslate">BOOL</code>/<code class="notranslate">NUMERIC</code>/<code class="notranslate">TEXT</code>/<code class="notranslate">TIMESTAMP</code>/<code class="notranslate">UUID</code>/<code class="notranslate">JSONB</code>/<code class="notranslate">BYTEA</code> + <code class="notranslate">NULL</code> (<code class="notranslate">src/schema_catalog.t1</code>)</td>
+</tr>
+<tr>
+<td><strong><code class="notranslate">pgvector</code> (<code class="notranslate">&lt;-&gt;</code>, <code class="notranslate">&lt;=&gt;</code>, <code class="notranslate">&lt;#&gt;</code>, <code class="notranslate">IVFFlat</code>)</strong></td>
+<td><code class="notranslate">सदिशकोषः</code> (<code class="notranslate">सदिशखोजः</code>, <code class="notranslate">गुच्छनिर्माणम्</code>, <code class="notranslate">गुच्छखोजः</code>, <code class="notranslate">वर्गमूलम्</code>)</td>
+<td>512×32 quantized vectors, Binary Max-Heap KNN &amp; IVFFlat (<code class="notranslate">src/vector_store.t1</code>)</td>
+</tr>
+<tr>
+<td><strong>Apache AGE (<code class="notranslate">cypher()</code>, CSR, <code class="notranslate">MATCH</code>, <code class="notranslate">shortestPath</code>)</strong></td>
+<td><code class="notranslate">आलेखकोषः</code> (<code class="notranslate">संलग्नतानिर्माणम्</code>, <code class="notranslate">आलेखखोजः</code>, <code class="notranslate">लघुपथः</code>, <code class="notranslate">भारलघुपथः</code>, <code class="notranslate">पृष्ठक्रमगणना</code>)</td>
+<td>512V/2,048E property graph, BFS, Dijkstra &amp; PageRank (<code class="notranslate">src/graph_store.t1</code>)</td>
+</tr>
+<tr>
+<td><strong>Dynamic-SQL + Vector + Graph <code class="notranslate">pgwire</code> v3.0 (<code class="notranslate">psql 17.12</code>)</strong></td>
+<td><code class="notranslate">पोजालम्</code> (SQL + <code class="notranslate">JOIN</code>/<code class="notranslate">GROUP BY</code> + <code class="notranslate">vecs</code> + <code class="notranslate">cypher()</code> + <code class="notranslate">graphrag()</code> + ACID TX)</td>
+<td>Live TCP server + deterministic replay (<code class="notranslate">src/pgwire.t1</code>)</td>
+</tr>
+<tr>
+<td><strong>Variable-Length UTF-8 <code class="notranslate">TEXT</code> Store (<code class="notranslate">8 KB</code>)</strong></td>
+<td><code class="notranslate">पाठकोषः</code> (<code class="notranslate">पाठस्थापनम्</code>, <code class="notranslate">पाठदर्शनम्</code>, <code class="notranslate">कोषपाठः</code> + CRC-32C)</td>
+<td>256-entry UTF-8 Devanagari &amp; ASCII store (<code class="notranslate">src/text_store.t1</code>)</td>
+</tr>
+<tr>
+<td><strong>Table-Driven Castagnoli <code class="notranslate">pg_crc32c</code></strong></td>
+<td><code class="notranslate">परीक्षकःॱचक्रपरीक्षा</code> (16-entry nibble table, <code class="notranslate">0x82F63B78</code>)</td>
+<td>Branchless per-page, catalog, index, text &amp; WAL CRC-32C (<code class="notranslate">src/crc32c.t1</code>)</td>
+</tr>
+<tr>
+<td><strong>Binary Min-Heap Top-K &amp; Analytical Queries</strong></td>
+<td><code class="notranslate">जटिलपरीक्षा</code> (<code class="notranslate">प्रश्न१</code>..<code class="notranslate">प्रश्न५</code>, <code class="notranslate">O(N log K)</code> Min-Heap)</td>
+<td>Hash <code class="notranslate">JOIN</code>, <code class="notranslate">GROUP BY HAVING</code>, Range, Top-K &amp; Subquery (<code class="notranslate">src/complex_bench.t1</code>)</td>
+</tr>
+<tr>
+<td><strong>RBAC, Row-Level Security &amp; ChaCha20 TDE</strong></td>
+<td><code class="notranslate">सुरक्षा</code> (<code class="notranslate">भूमिकाधिकारः</code>, <code class="notranslate">पङ्क्तिअधिकारः</code>, <code class="notranslate">पृष्ठगुप्तीकरणम्</code>)</td>
+<td>RBAC, RLS &amp; RFC 8439 ChaCha20 (<code class="notranslate">src/security.t1</code>)</td>
+</tr>
+<tr>
+<td><strong>HA Raft Failover, Replica WAL &amp; PITR</strong></td>
+<td><code class="notranslate">स्थायित्वम्</code> (<code class="notranslate">नेतृत्वचयनम्</code>, <code class="notranslate">बहुमतलेखनम्</code>, <code class="notranslate">कालयात्रा</code>)</td>
+<td>3-node Raft quorum, split-brain fencing &amp; PITR (<code class="notranslate">src/ha_raft.t1</code>)</td>
+</tr>
+<tr>
+<td><strong>Snapshot Isolation &amp; Deadlock Detector</strong></td>
+<td><code class="notranslate">संवरणम्</code> (<code class="notranslate">स्नैपशॉटग्रहणम्</code>, <code class="notranslate">तालाग्रहणम्</code>, <code class="notranslate">चक्रअन्वेषणम्</code>)</td>
+<td>SI First-Committer-Wins + WFG DFS cycle abort (<code class="notranslate">src/locks.t1</code>)</td>
+</tr>
+<tr>
+<td><strong><code class="notranslate">O(N log N)</code> B+Tree, Range, Hash <code class="notranslate">JOIN</code>, <code class="notranslate">GROUP BY</code></strong></td>
+<td><code class="notranslate">वृक्षः</code> (<code class="notranslate">सूचीक्रमः</code>, <code class="notranslate">वृक्षमौनअन्वेषणम्</code>, <code class="notranslate">संयोगअन्वेषणम्</code>)</td>
+<td>32,768-row primary/secondary index, Hash <code class="notranslate">JOIN</code> &amp; <code class="notranslate">GROUP BY</code> (<code class="notranslate">src/btree.t1</code>)</td>
+</tr>
+<tr>
+<td><strong>64-Page Buffer Pool (8 home + 56 overflow), Active-Page Bitmap &amp; ARIES</strong></td>
+<td><code class="notranslate">पृष्ठसञ्चयः</code> + <code class="notranslate">पुनर्प्राप्तिः</code> + <code class="notranslate">कोषस्थितिदर्शनम्</code></td>
+<td>32,768 MVCC tuples, 3-Pass ARIES recovery, <code class="notranslate">tpcb</code> &amp; <code class="notranslate">pg_stat</code> (<code class="notranslate">src/kosha.t1</code>)</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<hr>
+<h2 id="quickstart-sassembly-v121-native--live-psql-server" dir="auto"><a class="hanchor" href="#quickstart-sassembly-v121-native--live-psql-server" aria-hidden="true">#</a>Quickstart (Sassembly <code class="notranslate">v1.2.1</code> Native + Live <code class="notranslate">psql</code> Server)</h2>
+<div class="highlight highlight-source-shell" dir="auto"><pre class="notranslate">make build                                <span class="pl-c"><span class="pl-c">#</span> Compile kosha_t1.elf (16 modules) &amp; kosha_pg.elf (pgwire v3.0 + TLS 1.3; the build step needs python3)</span>
+make run                                  <span class="pl-c"><span class="pl-c">#</span> Initialize 8-page CRC-32C DB in ./data</span>
+make cli ARGS=<span class="pl-s"><span class="pl-pds">"</span>tset 101 पाणिनि<span class="pl-pds">"</span></span>            <span class="pl-c"><span class="pl-c">#</span> Store variable-length UTF-8 Devanagari TEXT with CRC-32C</span>
+make cli ARGS=<span class="pl-s"><span class="pl-pds">"</span>vset 101 10,20,30,40<span class="pl-pds">"</span></span>      <span class="pl-c"><span class="pl-c">#</span> Store quantized vector embedding (`कोषसदिशः` CRC-32C)</span>
+make cli ARGS=<span class="pl-s"><span class="pl-pds">"</span>gedge 101 102 1 3<span class="pl-pds">"</span></span>         <span class="pl-c"><span class="pl-c">#</span> Create weighted property graph edge (`कोषआलेखः` CRC-32C)</span>
+make cli ARGS=<span class="pl-s"><span class="pl-pds">"</span>graphrag 1 2 10,20,30,40<span class="pl-pds">"</span></span>  <span class="pl-c"><span class="pl-c">#</span> Run Hybrid GraphRAG (Vector -&gt; Graph -&gt; UTF-8 TEXT)</span>
+make serve-pg PGPORT=5432                 <span class="pl-c"><span class="pl-c">#</span> Terminal 1: start live pgwire v3.0 TCP server</span>
+<span class="pl-c"><span class="pl-c">#</span> The same launcher with the master key and the audit anchor kept outside ./data (see scripts/kosha-serve --help):</span>
+<span class="pl-c"><span class="pl-c">#</span>   scripts/kosha-serve --port 5432 --key-file ~/kosha-keys/master.pem --anchor ~/kosha-keys/audit.anchor --strict --loop</span>
+<span class="pl-c"><span class="pl-c">#</span> TLS 1.3 in the server itself (Ed25519 or ECDSA P-256 certificate; needs ./data/.entropy or a master key):</span>
+<span class="pl-c"><span class="pl-c">#</span>   make cli ARGS="auth-init paramtatv '&lt;password&gt;'"     # once: a role with a password (channel binding needs a password login)</span>
+<span class="pl-c"><span class="pl-c">#</span>   scripts/kosha-front --make-cert ~/kosha-keys/tls --cert-type ecdsa</span>
+<span class="pl-c"><span class="pl-c">#</span>   scripts/kosha-serve --port 5432 --tls-cert ~/kosha-keys/tls/kosha-front.crt --tls-key ~/kosha-keys/tls/kosha-front.key</span>
+<span class="pl-c"><span class="pl-c">#</span>   psql "host=localhost port=5432 user=paramtatv dbname=kosha sslmode=verify-full sslrootcert=$HOME/kosha-keys/tls/kosha-front.crt channel_binding=require"</span>
+<span class="pl-c"><span class="pl-c">#</span>   (add --tls-client-ca CA.crt [--tls-client-crl REVOKED] [--tls-require-client-cert] for client certificates; add --front 0.0.0.0:6432 --engine-tls</span>
+<span class="pl-c"><span class="pl-c">#</span>    --sign-address to pass the server's TLS through the front end for remote clients, and --sessions N for several of them;</span>
+<span class="pl-c"><span class="pl-c">#</span>    with TLS passed through, every request takes the turn alone)</span>
+<span class="pl-c"><span class="pl-c">#</span> Several clients at once (single SELECTs side by side; transactions overlap with row locks, each COMMIT is</span>
+<span class="pl-c"><span class="pl-c">#</span> written one at a time; --serial-transactions for the v0.9.7 behaviour), e.g. for pgbench -c 8:</span>
+<span class="pl-c"><span class="pl-c">#</span>   scripts/kosha-serve --port 5432 --front 127.0.0.1:6432 --sessions 8</span>
+<span class="pl-c"><span class="pl-c">#</span> Change the master key, or go back to plain files (offline; see CHANGELOG.md):</span>
+<span class="pl-c"><span class="pl-c">#</span>   scripts/kosha-serve --key-file ~/kosha-keys/master.pem --rekey ~/kosha-keys/new.pem   # key kept outside ./data</span>
+<span class="pl-c"><span class="pl-c">#</span>   make cli ARGS="tde-rekey"      # new key from kosha_master.new.pem, or a secret of 32+ octets as the argument</span>
+<span class="pl-c"><span class="pl-c">#</span>   make cli ARGS="tde-decrypt"</span>
+<span class="pl-c"><span class="pl-c">#</span> Inspect or salvage a damaged dynamic-table store:</span>
+<span class="pl-c"><span class="pl-c">#</span>   make cli ARGS="tables-check" ; make cli ARGS="tables-repair"</span>
+<span class="pl-c"><span class="pl-c">#</span> With TLS at the front end and signed client addresses on port 6432 (scripts/kosha-front):</span>
+<span class="pl-c"><span class="pl-c">#</span>   scripts/kosha-front --make-cert ~/kosha-keys/tls &amp;&amp; make cli ARGS="auth-proxy-init"   # once: certificate + proxy key</span>
+<span class="pl-c"><span class="pl-c">#</span>   scripts/kosha-serve --port 5432 --front 0.0.0.0:6432 --tls-cert ~/kosha-keys/tls/kosha-front.crt \</span>
+<span class="pl-c"><span class="pl-c">#</span>       --tls-key ~/kosha-keys/tls/kosha-front.key --require-tls --sign-address</span>
+<span class="pl-c"><span class="pl-c">#</span>   psql "host=127.0.0.1 port=6432 user=paramtatv dbname=kosha sslmode=require"</span>
+<span class="pl-c"><span class="pl-c">#</span> An Ed25519 key for a role (the server keeps only the public key), then a passwordless login with it:</span>
+<span class="pl-c"><span class="pl-c">#</span>   make cli ARGS="keygen-ed bot - 2 1" &amp;&amp; scripts/kosha-psql --key bot.pem -U bot -h 127.0.0.1 -p 5432 -d kosha</span>
+psql -h 127.0.0.1 -p 5432 -U paramtatv -d kosha -c <span class="pl-s"><span class="pl-pds">"</span>SELECT * FROM graphrag('[10,20,30,40]', 1, 2);<span class="pl-pds">"</span></span>
+make replay-pg                            <span class="pl-c"><span class="pl-c">#</span> Deterministically replay the live psql session offline!</span>
+make <span class="pl-c1">test</span> <span class="pl-k">&amp;&amp;</span> make postgresbench           <span class="pl-c"><span class="pl-c">#</span> Run all 68 test groups &amp; PostgresBench-style benchmark vs PG 17.12</span></pre></div>
+<hr>
+<h2 id="roadmap-v08x--enterprise-ga-v10--agentic-era-v15" dir="auto"><a class="hanchor" href="#roadmap-v08x--enterprise-ga-v10--agentic-era-v15" aria-hidden="true">#</a>Roadmap: <code class="notranslate">v0.8.x</code> → Enterprise GA (<code class="notranslate">v1.0</code>) → Agentic Era (<code class="notranslate">v1.5+</code>)</h2>
+<ul class="contains-task-list">
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.2 — Native <code class="notranslate">v1.2.1</code> Compilation &amp; Single-File SSD Persistence</strong></p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.3 — Multi-Page Buffer Pool, Castagnoli CRC-32C WAL, 3-Pass ARIES &amp; B-Tree CLI</strong></p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.4 — 8-Page Buffer Pool, Persistent B+Tree Range Scans, Secondary Index, Hash <code class="notranslate">JOIN</code>, <code class="notranslate">GROUP BY</code>, <code class="notranslate">ORDER BY</code> &amp; SQL Runner</strong></p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.5 — Live Binary <code class="notranslate">pgwire</code> v3.0 TCP Server + Deterministic Replay, Snapshot Isolation (<code class="notranslate">SI</code>), Row-Level Locks &amp; WFG Deadlock Detector</strong></p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.6 — Enterprise Security (RBAC, RLS, RFC 8439 ChaCha20), 3-Node Raft Failover + Split-Brain Fencing, Replica WAL, PITR &amp; <code class="notranslate">pg_stat</code></strong></p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.7.0 — Official <code class="notranslate">psql 17.12</code> Certification, Table-Driven Castagnoli CRC-32C (4× faster), Active-Page Bitmap, <code class="notranslate">O(N log N)</code> Shell-Sort B+Tree, 1,024-Row Pool &amp; Head-to-Head PostgreSQL 17.12 Benchmarks</strong></p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.7.1 — Binary Min-Heap <code class="notranslate">O(N log K)</code> Top-K Sort (Q4 parity with PG 17.12), Variable-Length UTF-8 <code class="notranslate">TEXT</code> Column Store (<code class="notranslate">पाठकोषः</code>), &amp; Dynamic Runtime SQL + Live Durable DML over Official <code class="notranslate">psql 17.12</code> TCP</strong></p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.7.2 — 4× Scaled 4,096-Row Pool (<code class="notranslate">8 × 512</code>) &amp; 8 KB UTF-8 <code class="notranslate">TEXT</code> Store, plus Live Multi-Table Hash <code class="notranslate">JOIN</code>, <code class="notranslate">GROUP BY HAVING</code>, UTF-8 <code class="notranslate">TEXT</code> &amp; ACID <code class="notranslate">BEGIN</code>/<code class="notranslate">COMMIT</code>/<code class="notranslate">ROLLBACK</code> over Official <code class="notranslate">psql 17.12</code></strong></p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.8.0 — Unified Relational + <code class="notranslate">pgvector</code> (<code class="notranslate">सदिशकोषः</code>: <code class="notranslate">&lt;-&gt;</code>, <code class="notranslate">&lt;=&gt;</code>, <code class="notranslate">&lt;#&gt;</code>, Binary Max-Heap KNN, <code class="notranslate">IVFFlat</code>) + Apache AGE Property Graph (<code class="notranslate">आलेखकोषः</code>: CSR, <code class="notranslate">cypher()</code>, <code class="notranslate">MATCH</code>, BFS <code class="notranslate">shortestPath</code>, Dijkstra, PageRank) + Native Hybrid GraphRAG over Official <code class="notranslate">psql 17.12</code></strong></p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.8.1 — PostgreSQL Type System (<code class="notranslate">BIGINT</code>, <code class="notranslate">BOOL</code>, exact fixed-point <code class="notranslate">NUMERIC</code>, <code class="notranslate">TEXT</code>, <code class="notranslate">TIMESTAMP</code>, <code class="notranslate">UUID</code>, <code class="notranslate">JSONB -&gt;&gt;</code>, <code class="notranslate">BYTEA</code>, SQL <code class="notranslate">NULL</code>) &amp; Dynamic <code class="notranslate">CREATE TABLE</code> / <code class="notranslate">DROP TABLE</code> / <code class="notranslate">pg_tables</code> Catalog (<code class="notranslate">सारणीकोषः</code>)</strong></p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.8.2 — Live TCP Wire TPC-B Acceleration (<code class="notranslate">4×–6×</code> TPS, <code class="notranslate">5.87×</code> fewer VM instructions via Dirty-Page CRC-32C <code class="notranslate">COMMIT</code>, Lazy Startup, Zero-Alloc Formatters &amp; O(1) <code class="notranslate">WHERE id = N</code> Fast-Path) + Full PostgreSQL Extended Query Protocol (<code class="notranslate">'P'/'B'/'D'/'E'/'C'/'S'</code> <code class="notranslate">\bind</code>) &amp; <code class="notranslate">SET</code></strong></p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.8.3 — 256-Entry Inline-XOR Castagnoli CRC-32C + Unrolled <code class="notranslate">अष्टलेखः</code>/<code class="notranslate">अष्टपठनम्</code> (<code class="notranslate">15.0 ms</code> 1K <code class="notranslate">3.00×</code> &amp; <code class="notranslate">24.0 ms</code> 4K <code class="notranslate">2.04×</code> vs PG 17.12), O(1) <code class="notranslate">UPDATE</code> Fast-Path, Zero-Alloc Decimal Formatter &amp; Direct-MMIO Wire Framing (<code class="notranslate">22,278</code> insns/txn — <code class="notranslate">10.8×</code> fewer than <code class="notranslate">v0.8.1</code>, reaching <code class="notranslate">yantra-run</code>'s host I/O floor!)</strong></p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.9.0 — Enterprise Identity, Roles (<code class="notranslate">CREATE/ALTER/DROP ROLE</code>, <code class="notranslate">pg_roles</code>), IPv4 CIDR Ringfencing (<code class="notranslate">CREATE RINGFENCE RULE</code>), Live <code class="notranslate">psql 17.12</code> <code class="notranslate">SCRAM-SHA-256</code> (zero plaintext passwords), Passwordless <code class="notranslate">.pem</code> Key Auth (<code class="notranslate">keygen</code>, <code class="notranslate">./scripts/kosha-psql --key</code>), Tenant RLS + RBAC (<code class="notranslate">42501</code>), <code class="notranslate">kosha_master.pem</code> ChaCha20 TDE, and Hash-Chained <code class="notranslate">pg_audit_log</code> — 100% Pure <code class="notranslate">.t1</code>, ZERO OpenSSL!</strong></p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.9.1 — Security hardening of the v0.9.0 perimeter:</strong> proxy-signed ringfence addresses, per-login <code class="notranslate">SCRAM</code> server nonce, single-use <code class="notranslate">.pem</code> tokens, keys derived from a caller-supplied secret, tenant RLS on every <code class="notranslate">UPDATE</code> path, keyword-position statement parsing, wrap-safe audit chain, and lockout that cannot take out the last admin. See <a href="https://github.com/paramtatv/kosha/blob/main/CHANGELOG.md">CHANGELOG.md</a>.</p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.9.2 — Closing the v0.9.1 known limits:</strong> default-strength (4096-iteration) verifiers that finish (<code class="notranslate">PBKDF2</code> cut from over 800M to 216M instructions), install-specific salts, timed lock expiry via a host clock file, single-use proxy signatures, keyed audit chain with <code class="notranslate">audit-head</code> / <code class="notranslate">audit-reseal</code>, tenant RLS on <code class="notranslate">INSERT</code>, own-row <code class="notranslate">pg_roles</code>, and department-owned dynamic tables. See <a href="https://github.com/paramtatv/kosha/blob/main/CHANGELOG.md">CHANGELOG.md</a>.</p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.9.3 — <code class="notranslate">audit-verify &lt;entries&gt; &lt;hex&gt;</code>:</strong> checks the audit log against a head recorded outside the data directory, detecting a rewrite or rollback even by someone who holds the key. See <a href="https://github.com/paramtatv/kosha/blob/main/CHANGELOG.md">CHANGELOG.md</a>.</p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.9.4 — Closing the v0.9.3 known limits:</strong> department ownership for vectors, graph vertices and edges (searches, traversals and <code class="notranslate">graphrag</code> row text are filtered per tenant; <code class="notranslate">ALTER VECTOR|NODE &lt;id&gt; DEPT &lt;n&gt;</code>), <code class="notranslate">cypher()</code> writes need WRITER, per-address login throttle for the last ADMIN, <code class="notranslate">ALTER ROLE &lt;name&gt; PASSWORD</code>, <code class="notranslate">auth-weak</code>, <code class="notranslate">SELECT &lt;integer&gt;</code>, the <code class="notranslate">scripts/kosha-serve</code> launcher (entropy pool, clock, master key kept outside the data directory, automatic audit-head anchoring) and a single <code class="notranslate">VERSION</code> file. See <a href="https://github.com/paramtatv/kosha/blob/main/CHANGELOG.md">CHANGELOG.md</a>.</p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.9.5 — Closing the v0.9.4 known limits:</strong> pure-<code class="notranslate">.t1</code> RFC 8032 <code class="notranslate">Ed25519</code> keys (<code class="notranslate">keygen-ed</code>; the catalog keeps only the public key), a <code class="notranslate">32,768</code>-row pool (64 pages) and <code class="notranslate">16,383</code> write transactions per database, the master key handed to the machine without ever being written into the data directory, a start policy the server enforces itself (<code class="notranslate">auth-policy</code>, <code class="notranslate">kosha-serve --strict</code>), a remote audit-anchor hook (<code class="notranslate">--anchor-cmd</code>), and <code class="notranslate">scripts/kosha-front</code> (TLS, queueing of simultaneous clients, signed client addresses). See <a href="https://github.com/paramtatv/kosha/blob/main/CHANGELOG.md">CHANGELOG.md</a>.</p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.9.6 — Closing the v0.9.5 known limits:</strong> several sessions at once through <code class="notranslate">kosha-front --sessions</code> (taking turns), TLS 1.3 inside the server in pure <code class="notranslate">.t1</code>, every data file encrypted at rest under a master key, transaction-id reuse, a larger WAL, dynamic tables up to <code class="notranslate">32,768</code> rows, a start policy and an audit anchor that do not depend on the data directory, fixed-instruction-count <code class="notranslate">Ed25519</code> signing, and errors for statements the server does not implement (it used to answer them from table <code class="notranslate">t</code>). The live <code class="notranslate">pgwire</code> path costs <code class="notranslate">13–41%</code> more instructions per session than <code class="notranslate">v0.9.5</code>. See <a href="https://github.com/paramtatv/kosha/blob/main/CHANGELOG.md">CHANGELOG.md</a>.</p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.9.7 — Closing the v0.9.6 known limits:</strong> atomic checkpoints and commits (a journal in the WAL file; the fault was reproduced on <code class="notranslate">v0.9.6</code>), <code class="notranslate">UPDATE</code>/<code class="notranslate">DELETE</code>/<code class="notranslate">WHERE</code>/select lists on dynamic tables with <code class="notranslate">tables-check</code> and <code class="notranslate">tables-repair</code>, select lists, checked <code class="notranslate">HAVING</code> and unique ids on table <code class="notranslate">t</code>, multi-statement strings as one transaction, lazy page loading, single <code class="notranslate">SELECT</code>s running side by side across sessions, idle clients kept alive, client certificates, ECDSA P-256 certificates and <code class="notranslate">SCRAM-SHA-256-PLUS</code> in the server's TLS, every engine file encrypted at rest with <code class="notranslate">tde-rekey</code> and <code class="notranslate">tde-decrypt</code>. First benchmarks on mains power since <code class="notranslate">v0.9.4</code>. See <a href="https://github.com/paramtatv/kosha/blob/main/CHANGELOG.md">CHANGELOG.md</a>.</p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.9.8 — Closing the v0.9.7 known limits:</strong> overlapping transactions under <code class="notranslate">--sessions</code> with row locks in the front end (<code class="notranslate">40P01</code>, <code class="notranslate">55P03</code>, <code class="notranslate">--serial-transactions</code>), bound parameters put in as values, the <code class="notranslate">Execute</code> messages before one <code class="notranslate">Sync</code> as one transaction, the manifest CRC checked by the server, one commit journal for every store with torn-journal crash sweeps, keys, <code class="notranslate">OR</code>/<code class="notranslate">IN</code>/<code class="notranslate">BETWEEN</code>, <code class="notranslate">ORDER BY</code>, <code class="notranslate">GROUP BY</code>, aggregates, one inner join and checked values for dynamic tables, lazy page loading in every configuration, <code class="notranslate">TLS_AES_128_GCM_SHA256</code>, certificate chains, RSA-2048 CAs and a revocation list in the server's TLS, keyed writes at <code class="notranslate">1.9×</code> the plain cost (published as <code class="notranslate">1.7×</code>; corrected in <code class="notranslate">v0.9.9</code>) with rollback detection, <code class="notranslate">kosha-serve --rekey/--decrypt/--encrypt</code>, and a server image built without unreachable routines (<code class="notranslate">898,224</code> octets). See <a href="https://github.com/paramtatv/kosha/blob/main/CHANGELOG.md">CHANGELOG.md</a>.</p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.9.9 — Closing the v0.9.8 known limits:</strong> damaged row pages refused instead of read as empty (the loss of committed rows was reproduced on <code class="notranslate">v0.9.8</code>), every commit journalled including roles, ring-fence rules and the audit log, missing or emptied recorded files and put-back directories detected at rest (<code class="notranslate">--anchor</code> records the write number), <code class="notranslate">val1 = val1 ± n</code> as a single-row write, lazy loading inside overlapping transactions and manifest rewrites without full reloads under <code class="notranslate">--sessions</code>, TLS pass-through with <code class="notranslate">--sessions</code>, P-256 at <code class="notranslate">79.6M</code> instead of <code class="notranslate">184.9M</code> instructions per client-certificate session, a hash index, <code class="notranslate">DISTINCT</code>, <code class="notranslate">HAVING</code>, <code class="notranslate">LIKE</code>, <code class="notranslate">RETURNING</code> and multi-row <code class="notranslate">INSERT</code> for dynamic tables, 16 typed parameters, casts and <code class="notranslate">\gdesc</code>. The <code class="notranslate">pgwire</code> sessions cost <code class="notranslate">1.9–3.6%</code> more instructions than in <code class="notranslate">v0.9.8</code>. See <a href="https://github.com/paramtatv/kosha/blob/main/CHANGELOG.md">CHANGELOG.md</a>.</p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.9.10 — Closing the v0.9.9 known limits:</strong> no answer before a <code class="notranslate">FATAL</code> and missing page files refused without a key, role statements inside transactions, inserts into a nearly full page and large manifests without <code class="notranslate">40001</code> under <code class="notranslate">--sessions</code>, <code class="notranslate">val2 = val2 ± n</code>, a Describe that does not run the statement, real ParameterDescription types, more casts and integer ranges, <code class="notranslate">JOIN</code> with <code class="notranslate">GROUP BY</code>/aggregates/<code class="notranslate">ORDER BY</code> on table <code class="notranslate">t</code>, expressions, <code class="notranslate">ILIKE</code>, <code class="notranslate">DEFAULT VALUES</code> and JSONB compared by value for dynamic tables, <code class="notranslate">TLS_AES_256_GCM_SHA384</code> and name constraints in the server's TLS, and keyed writes at <code class="notranslate">1.71×</code> the plain cost with a sealed journal. Server image <code class="notranslate">1,007,936</code> octets. See <a href="https://github.com/paramtatv/kosha/blob/main/CHANGELOG.md">CHANGELOG.md</a>.</p>
+</li>
+<li class="task-list-item">
+<p dir="auto"><input type="checkbox" id="" disabled="" class="task-list-item-checkbox" aria-label="Completed task" checked=""> <strong>v0.9.11 — Room in the server image:</strong> short names in the build copies (same image octets), Describe answers with its Execute's error, <code class="notranslate">DROP ROLE</code>, <code class="notranslate">val2</code> updates in overlapping transactions, weak verifiers reported at login, a loud module check in the build.</p>
+</li>
+</ul>
+<h3 id="next-v09x--v10-ga" dir="auto"><a class="hanchor" href="#next-v09x--v10-ga" aria-hidden="true">#</a>Next (<code class="notranslate">v0.9.x</code> → <code class="notranslate">v1.0 GA</code>)</h3>
+<ul dir="auto">
+<li>Writes that do not wait for each other at <code class="notranslate">COMMIT</code>, overlapping requests under TLS pass-through, RSA server keys and AES-CCM in the server's TLS, an index file that is not encrypted again on every write, put-backs detected without an <code class="notranslate">--anchor</code> record, <code class="notranslate">INSERT … SELECT</code>, subqueries, joins with table <code class="notranslate">t</code> and expressions compiled once per statement for dynamic tables, HNSW multi-layer vector graph, and unbounded multi-GB <code class="notranslate">fdatasync</code> NVMe pages (<code class="notranslate">100K</code>–<code class="notranslate">1M+</code> accounts).</li>
+</ul>
+<h3 id="join-the-ecosystem" dir="auto"><a class="hanchor" href="#join-the-ecosystem" aria-hidden="true">#</a>Join the Ecosystem</h3>
+<p dir="auto">KoshaDB is <strong>100% open source</strong> and commercial-friendly. Pairs zero-copy with <strong><a href="https://github.com/paramtatv/pravah">Pravaha</a></strong> and <strong><a href="https://github.com/paramtatv/sassembly">Sassembly</a></strong>.</p>
+</main>
+<footer class="foot">
+  <div class="wrap foot__in">
+    <span class="foot__deva">कोषDB</span>
+    <span class="foot__spacer">Part of <a href="https://paramtatv.github.io/">Paramtatv</a> · written in <a href="https://paramtatv.github.io/sassembly/">Sassembly</a> · MIT licence</span>
+    <a href="https://github.com/paramtatv/kosha" rel="noopener">GitHub</a>
+    <a href="https://discord.gg/XvYvXR8HAh" rel="noopener">Study group</a>
+  </div>
+</footer>
+</body>
+</html>

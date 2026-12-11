@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI apps and agents · KoshaDB</title>
+<meta name="description" content="KoshaDB: tables, vectors, a property graph and UTF-8 text in one engine written in Sassembly, over the PostgreSQL wire protocol.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,300;0,400;0,600;0,700;1,400&family=Tiro+Devanagari+Sanskrit&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="../assets/docs.css">
+<script src="../assets/theme.js"></script>
+
+</head>
+<body>
+<header class="masthead">
+  <div class="wrap masthead__in">
+    <a class="brand" href="../index.html"><span class="brand__deva">कोषDB</span><span class="brand__latin">KoshaDB</span></a>
+    <span class="mark" aria-hidden="true">॥</span>
+    <nav class="docnav"><a class="docnav__a" href="../index.html">Overview</a><a class="docnav__a is-on" href="../docs/index.html">Guides</a><a class="docnav__a" href="../benchmarks.html">Benchmarks</a><a class="docnav__a" href="../docs/reference.html">Reference</a></nav>
+    <span class="foot__spacer"></span>
+    <button class="themetoggle" type="button" aria-pressed="false" aria-label="Switch to dark theme">
+      <svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      <svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    </button>
+    <a class="btn btn--sm" href="https://github.com/paramtatv/kosha" rel="noopener">GitHub</a>
+  </div>
+</header>
+<main class="wrap md">
+<p dir="auto"><a target="_blank" rel="noopener noreferrer" href="../assets/readme/banner-ai.png"><img src="../assets/readme/banner-ai.png" alt="AI apps and agent memory" width="100%" style="max-width: 100%;"></a></p>
+<h1 id="ai-apps-and-agents" dir="auto"><a class="hanchor" href="#ai-apps-and-agents" aria-hidden="true">#</a>AI apps and agents</h1>
+<p dir="auto">KoshaDB keeps everything an AI application or agent needs to remember in one engine: rows for state, vectors for meaning, a graph for relationships, and text for context. All four are committed together and read over the PostgreSQL wire protocol.</p>
+<h2 id="contents" dir="auto"><a class="hanchor" href="#contents" aria-hidden="true">#</a>Contents</h2>
+<ol dir="auto">
+<li><a href="#1-vector-search">Vector search</a></li>
+<li><a href="#2-graph-queries">Graph queries</a></li>
+<li><a href="#3-graphrag-in-one-call">GraphRAG in one call</a></li>
+<li><a href="#4-agent-memory-you-can-trust">Agent memory you can trust</a></li>
+<li><a href="#5-replayable-agent-runs">Replayable agent runs</a></li>
+<li><a href="#6-one-store-per-agent">One store per agent</a></li>
+</ol>
+<h2 id="1-vector-search" dir="auto"><a class="hanchor" href="#1-vector-search" aria-hidden="true">#</a>1. Vector search</h2>
+<p dir="auto">The vector store (<code class="notranslate">src/vector_store.t1</code>) uses pgvector's operators:</p>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Operator</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code class="notranslate">&lt;-&gt;</code></td>
+<td>L2 distance (squared)</td>
+</tr>
+<tr>
+<td><code class="notranslate">&lt;=&gt;</code></td>
+<td>cosine distance, 0.0000–2.0000</td>
+</tr>
+<tr>
+<td><code class="notranslate">&lt;#&gt;</code></td>
+<td>negative inner product</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<div class="highlight highlight-source-sql" dir="auto"><pre class="notranslate"><span class="pl-k">INSERT INTO</span> vecs <span class="pl-k">VALUES</span> (<span class="pl-c1">101</span>, <span class="pl-s"><span class="pl-pds">'</span>[10, 20, 30, 40]<span class="pl-pds">'</span></span>);
+<span class="pl-k">SELECT</span> id, dist <span class="pl-k">FROM</span> vecs <span class="pl-k">ORDER BY</span> emb <span class="pl-k">&lt;=&gt;</span> <span class="pl-s"><span class="pl-pds">'</span>[11, 20, 30, 39]<span class="pl-pds">'</span></span> <span class="pl-k">LIMIT</span> <span class="pl-c1">3</span>;</pre></div>
+<p dir="auto">Top-K uses a binary max-heap (O(N log K)), and an IVFFlat index (k-means lists with <code class="notranslate">probes</code>) gives approximate search. Vectors are quantized <code class="notranslate">int16</code> values with integer arithmetic, so results are deterministic. The store holds up to 512 vectors of 32 dimensions.</p>
+<h2 id="2-graph-queries" dir="auto"><a class="hanchor" href="#2-graph-queries" aria-hidden="true">#</a>2. Graph queries</h2>
+<p dir="auto">The graph store (<code class="notranslate">src/graph_store.t1</code>) uses an O(V+E) compressed sparse row (CSR) adjacency index and Apache AGE-style Cypher:</p>
+<div class="highlight highlight-source-sql" dir="auto"><pre class="notranslate"><span class="pl-k">SELECT</span> <span class="pl-k">*</span> <span class="pl-k">FROM</span> cypher(<span class="pl-s"><span class="pl-pds">'</span>g<span class="pl-pds">'</span></span>, $$ CREATE (<span class="pl-c1">101</span>)<span class="pl-k">-</span>[:KNOWS {w: <span class="pl-c1">3</span>}]<span class="pl-k">-</span><span class="pl-k">&gt;</span>(<span class="pl-c1">102</span>) $$) <span class="pl-k">AS</span> (e agtype);
+<span class="pl-k">SELECT</span> <span class="pl-k">*</span> <span class="pl-k">FROM</span> cypher(<span class="pl-s"><span class="pl-pds">'</span>g<span class="pl-pds">'</span></span>, $$ MATCH p <span class="pl-k">=</span> shortestPath((a {id: <span class="pl-c1">101</span>})<span class="pl-k">-</span>[<span class="pl-k">*</span>]<span class="pl-k">-</span><span class="pl-k">&gt;</span>(b {id: <span class="pl-c1">103</span>})) RETURN p $$) <span class="pl-k">AS</span> (p agtype);
+<span class="pl-k">SELECT</span> <span class="pl-k">*</span> <span class="pl-k">FROM</span> cypher(<span class="pl-s"><span class="pl-pds">'</span>g<span class="pl-pds">'</span></span>, $$ MATCH p <span class="pl-k">=</span> weightedShortestPath((a {id: <span class="pl-c1">101</span>})<span class="pl-k">-</span>[<span class="pl-k">*</span>]<span class="pl-k">-</span><span class="pl-k">&gt;</span>(b {id: <span class="pl-c1">103</span>})) RETURN p $$) <span class="pl-k">AS</span> (p agtype);</pre></div>
+<p dir="auto">It supports bounded multi-hop <code class="notranslate">MATCH (a)-[:LABEL*1..H]-&gt;(b)</code>, BFS <code class="notranslate">shortestPath</code>, weighted Dijkstra and PageRank, for up to 512 vertices and 2,048 edges. In the v0.9.10 benchmark (500 vertices, 2,000 edges), graph compute took <strong>25 ms against 3,396 ms</strong> for PostgreSQL 17.12 with <code class="notranslate">WITH RECURSIVE</code>, <strong>136× faster</strong> (<a href="../benchmarks.html">BENCHMARKS.md</a> §5).</p>
+<h2 id="3-graphrag-in-one-call" dir="auto"><a class="hanchor" href="#3-graphrag-in-one-call" aria-hidden="true">#</a>3. GraphRAG in one call</h2>
+<p dir="auto"><a target="_blank" rel="noopener noreferrer" href="../assets/readme/graphrag.png"><img src="../assets/readme/graphrag.png" alt="GraphRAG flow" width="100%" style="max-width: 100%;"></a></p>
+<div class="highlight highlight-source-sql" dir="auto"><pre class="notranslate"><span class="pl-k">SELECT</span> <span class="pl-k">*</span> <span class="pl-k">FROM</span> graphrag(<span class="pl-s"><span class="pl-pds">'</span>[10, 20, 30, 40]<span class="pl-pds">'</span></span>, <span class="pl-c1">1</span>, <span class="pl-c1">2</span>);</pre></div>
+<pre class="notranslate"><code class="notranslate"> id  | val1 | name
+-----+------+-------------
+ 101 |    0 | पाणिनिः
+ 102 |    1 | अष्टाध्यायी
+ 103 |    1 | आर्यभटः
+</code></pre>
+<ol dir="auto">
+<li><strong>Seed:</strong> an exact cosine top-k search finds the closest vector (101).</li>
+<li><strong>Walk:</strong> a bounded BFS over the CSR index follows the graph <code class="notranslate">hops</code> steps (102 and 103, one hop away).</li>
+<li><strong>Context:</strong> the text store returns each vertex's UTF-8 text, Devanagari or Latin.</li>
+</ol>
+<p dir="auto">The result is ready to place in a prompt. Research finds graph retrieval strongest on multi-hop questions and vector retrieval on single-hop lookups; GraphRAG uses both.</p>
+<h2 id="4-agent-memory-you-can-trust" dir="auto"><a class="hanchor" href="#4-agent-memory-you-can-trust" aria-hidden="true">#</a>4. Agent memory you can trust</h2>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Problem</th>
+<th>What KoshaDB does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Another agent reads half of a change</td>
+<td>MVCC with snapshot isolation: every statement sees one consistent snapshot (<code class="notranslate">src/locks.t1</code>)</td>
+</tr>
+<tr>
+<td>Two agents update the same row</td>
+<td>Row locks with a wait-for-graph deadlock detector; standard error codes <code class="notranslate">40P01</code> (deadlock) and <code class="notranslate">55P03</code> (lock timeout), so clients can retry</td>
+</tr>
+<tr>
+<td>State, memory and links drift apart</td>
+<td>One commit journal, <code class="notranslate">कोषदैनिकी</code>, for rows, vectors, graph and text (since v0.9.8; every commit since v0.9.9)</td>
+</tr>
+<tr>
+<td>A wrong memory gets written back</td>
+<td>A keyed, hash-chained audit log (<code class="notranslate">audit-verify</code>, <code class="notranslate">audit-head</code>) shows which write introduced it (<a href="security-ops.html">Security Ops</a>)</td>
+</tr>
+<tr>
+<td>One agent reads another's memory</td>
+<td>Roles, per-query RBAC (<code class="notranslate">42501</code>) and tenant row-level security (<code class="notranslate">DEPT n</code>)</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<h2 id="5-replayable-agent-runs" dir="auto"><a class="hanchor" href="#5-replayable-agent-runs" aria-hidden="true">#</a>5. Replayable agent runs</h2>
+<p dir="auto">The server records each session's input as it runs (<code class="notranslate">--record-events</code>) and replays it offline with <code class="notranslate">--events</code>, bit-exact: the same retired instruction count and the same SHA-256 of what was sent.</p>
+<div class="highlight highlight-source-shell" dir="auto"><pre class="notranslate">make serve-pg PGPORT=5432     <span class="pl-c"><span class="pl-c">#</span> records data/pg.log while serving</span>
+make replay-pg                <span class="pl-c"><span class="pl-c">#</span> replays it offline</span></pre></div>
+<p dir="auto">A failing agent run becomes a file you can replay until the cause is found. See <a href="disaster-recovery.html#5-replay-any-session">Disaster recovery</a>.</p>
+<h2 id="6-one-store-per-agent" dir="auto"><a class="hanchor" href="#6-one-store-per-agent" aria-hidden="true">#</a>6. One store per agent</h2>
+<p dir="auto">Peak memory in the v0.9.10 benchmarks is <strong>5.31–5.62 MB</strong>, 11.0–12.3× less than the PostgreSQL 17.12 benchmark cluster on the same host, and the CLI image is <strong>547 KB</strong>. A store per agent, per tenant or per feature is practical.</p>
+<hr>
+<p dir="auto"><a href="index.html">Guides</a> · <a href="../index.html">README</a> · <a href="reference.html">Full reference</a></p>
+</main>
+<footer class="foot">
+  <div class="wrap foot__in">
+    <span class="foot__deva">कोषDB</span>
+    <span class="foot__spacer">Part of <a href="https://paramtatv.github.io/">Paramtatv</a> · written in <a href="https://paramtatv.github.io/sassembly/">Sassembly</a> · MIT licence</span>
+    <a href="https://github.com/paramtatv/kosha" rel="noopener">GitHub</a>
+    <a href="https://discord.gg/XvYvXR8HAh" rel="noopener">Study group</a>
+  </div>
+</footer>
+</body>
+</html>

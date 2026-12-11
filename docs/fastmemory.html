@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FastMemory graphs in KoshaDB · KoshaDB</title>
+<meta name="description" content="KoshaDB: tables, vectors, a property graph and UTF-8 text in one engine written in Sassembly, over the PostgreSQL wire protocol.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,300;0,400;0,600;0,700;1,400&family=Tiro+Devanagari+Sanskrit&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="../assets/site.css">
+<link rel="stylesheet" href="../assets/docs.css">
+<script src="../assets/theme.js"></script>
+
+</head>
+<body>
+<header class="masthead">
+  <div class="wrap masthead__in">
+    <a class="brand" href="../index.html"><span class="brand__deva">कोषDB</span><span class="brand__latin">KoshaDB</span></a>
+    <span class="mark" aria-hidden="true">॥</span>
+    <nav class="docnav"><a class="docnav__a" href="../index.html">Overview</a><a class="docnav__a is-on" href="../docs/index.html">Guides</a><a class="docnav__a" href="../benchmarks.html">Benchmarks</a><a class="docnav__a" href="../docs/reference.html">Reference</a></nav>
+    <span class="foot__spacer"></span>
+    <button class="themetoggle" type="button" aria-pressed="false" aria-label="Switch to dark theme">
+      <svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      <svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    </button>
+    <a class="btn btn--sm" href="https://github.com/paramtatv/kosha" rel="noopener">GitHub</a>
+  </div>
+</header>
+<main class="wrap md">
+<p dir="auto"><a target="_blank" rel="noopener noreferrer" href="../assets/readme/banner-fastmemory.png"><img src="../assets/readme/banner-fastmemory.png" alt="FastMemory graphs in KoshaDB" width="100%" style="max-width: 100%;"></a></p>
+<h1 id="fastmemory-graphs-in-koshadb" dir="auto"><a class="hanchor" href="#fastmemory-graphs-in-koshadb" aria-hidden="true">#</a>FastMemory graphs in KoshaDB</h1>
+<p dir="auto"><a href="https://github.com/fastbuilderai/memory">FastMemory</a> (MIT, Rust) turns knowledge written in its ATF markdown format into a topology graph: functions, the data they touch, the access role that may run them and the events they raise. It clusters the graph into communities and searches it with a typo-tolerant lexical index, with no embeddings.</p>
+<p dir="auto">KoshaDB stores that graph next to relational rows and answers SQL and Cypher over it, under one commit journal. FastMemory finds the entry point; KoshaDB supplies the structure, the access rules and a session you can replay.</p>
+<p dir="auto">All measurements on this page: FastMemory at commit <code class="notranslate">8989fa5</code>, KoshaDB v0.9.10 on an Apple M5 Max, 2026-12-11, over TCP with <code class="notranslate">psql 17.12</code>. The examples are in <a href="https://github.com/paramtatv/kosha/tree/main/examples/fastmemory"><code class="notranslate">examples/fastmemory/</code></a>.</p>
+<h2 id="contents" dir="auto"><a class="hanchor" href="#contents" aria-hidden="true">#</a>Contents</h2>
+<ol dir="auto">
+<li><a href="#1-how-the-two-fit-together">How the two fit together</a></li>
+<li><a href="#2-build-and-load">Build and load</a></li>
+<li><a href="#3-example-gauge-memory-for-a-software-factory">Example: gauge memory for a software factory</a></li>
+<li><a href="#4-example-rule-and-incident-memory-on-a-drone">Example: rule and incident memory on a drone</a></li>
+<li><a href="#5-example-a-support-agent-that-sees-only-its-role">Example: a support agent that sees only its role</a></li>
+<li><a href="#6-moving-from-postgresql--apache-age">Moving from PostgreSQL + Apache AGE</a></li>
+<li><a href="#7-design-notes-and-limits">Design notes and limits</a></li>
+</ol>
+<h2 id="1-how-the-two-fit-together" dir="auto"><a class="hanchor" href="#1-how-the-two-fit-together" aria-hidden="true">#</a>1. How the two fit together</h2>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Step</th>
+<th>Tool</th>
+<th>What happens</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Write</td>
+<td>ATF markdown</td>
+<td>One <code class="notranslate">## [ID: x]</code> section per item, with <code class="notranslate">**Action:**</code>, <code class="notranslate">**Logic:**</code>, <code class="notranslate">**Data_Connections:**</code>, <code class="notranslate">**Access:**</code> and <code class="notranslate">**Events:**</code> lines</td>
+</tr>
+<tr>
+<td>Build</td>
+<td>FastMemory</td>
+<td><code class="notranslate">ingest::ingest(Format::Atf)</code> reads the sections; edges run from each function to its data, access and event nodes; <code class="notranslate">cluster::run_louvain_inline</code> groups them into communities</td>
+</tr>
+<tr>
+<td>Recall</td>
+<td>FastMemory</td>
+<td><code class="notranslate">search::Memory</code> finds the matching items, correcting misspellings when no word matches exactly</td>
+</tr>
+<tr>
+<td>Load</td>
+<td><code class="notranslate">loader/fm2kosha.py</code></td>
+<td>Writes <code class="notranslate">fm_vertex</code> and <code class="notranslate">fm_edge</code> rows, and the data-lineage edges as <code class="notranslate">cypher('g', $$ CREATE … $$)</code></td>
+</tr>
+<tr>
+<td>Reason</td>
+<td>KoshaDB</td>
+<td>Cypher <code class="notranslate">MATCH</code>, <code class="notranslate">shortestPath</code> and <code class="notranslate">weightedShortestPath</code> over the graph; SQL joins over roles and events</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<div class="highlight highlight-source-sql" dir="auto"><pre class="notranslate"><span class="pl-k">CREATE</span> <span class="pl-k">TABLE</span> <span class="pl-en">fm_vertex</span> (vid <span class="pl-k">BIGINT</span> <span class="pl-k">PRIMARY KEY</span>, sid <span class="pl-k">TEXT</span>, kind <span class="pl-k">TEXT</span>, label <span class="pl-k">TEXT</span>, block <span class="pl-k">BIGINT</span>, meta JSONB);
+<span class="pl-k">CREATE</span> <span class="pl-k">TABLE</span> <span class="pl-en">fm_edge</span>   (src <span class="pl-k">BIGINT</span>, dst <span class="pl-k">BIGINT</span>, rel <span class="pl-k">TEXT</span>);   <span class="pl-c"><span class="pl-c">--</span> CONNECTS_TO, REQUIRES, EMITS, CONTAINS</span></pre></div>
+<p dir="auto"><code class="notranslate">sid</code> keeps FastMemory's string id (<code class="notranslate">F_G_idempotency</code>); <code class="notranslate">vid</code> is the numeric vertex id that KoshaDB's graph uses.</p>
+<h2 id="2-build-and-load" dir="auto"><a class="hanchor" href="#2-build-and-load" aria-hidden="true">#</a>2. Build and load</h2>
+<div class="highlight highlight-source-shell" dir="auto"><pre class="notranslate">make build                                   <span class="pl-c"><span class="pl-c">#</span> this repository</span>
+<span class="pl-c1">cd</span> examples/fastmemory/fm-build <span class="pl-k">&amp;&amp;</span> cargo build --release <span class="pl-k">&amp;&amp;</span> <span class="pl-c1">cd</span> ..
+./run-case.sh software-factory-gauges <span class="pl-s"><span class="pl-pds">"</span>double refund<span class="pl-pds">"</span></span> <span class="pl-s"><span class="pl-pds">"</span>refnd idempotncy<span class="pl-pds">"</span></span></pre></div>
+<p dir="auto"><code class="notranslate">fm-build</code> embeds FastMemory as a library with <code class="notranslate">default-features = false</code>: parser and clustering only, no network code. <code class="notranslate">run-case.sh</code> builds the graph and times the searches, writes the load script, starts KoshaDB on a fresh data directory, loads it, runs <code class="notranslate">cases/&lt;case&gt;.queries.sql</code> and stops the server. Results go to <code class="notranslate">cases/out/</code>. Queries name vertices as <code class="notranslate">{{F_x}}</code>, and the script replaces each with its <code class="notranslate">vid</code>.</p>
+<h2 id="3-example-gauge-memory-for-a-software-factory" dir="auto"><a class="hanchor" href="#3-example-gauge-memory-for-a-software-factory" aria-hidden="true">#</a>3. Example: gauge memory for a software factory</h2>
+<p dir="auto">A software factory scales when verification is a gauge, not a reviewer. The memory holds 12 gauges (tests, type checks, contracts, build gates), 2 human specifications, 3 escaped defects and 1 agent change: 18 ATF sections in <a href="https://github.com/paramtatv/kosha/blob/main/examples/fastmemory/cases/software-factory-gauges.atf.md"><code class="notranslate">software-factory-gauges.atf.md</code></a>.</p>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Step</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FastMemory build</td>
+<td>18 items, 108 edges, 14 communities in 0.31–0.86 ms</td>
+</tr>
+<tr>
+<td>KoshaDB load</td>
+<td>80 vertices, 174 relations, 144 lineage edges; 0.93–1.41 s over TCP, 0 errors</td>
+</tr>
+<tr>
+<td>Search <code class="notranslate">refnd idempotncy</code></td>
+<td>corrected to <code class="notranslate">idempotency</code>; top hit <code class="notranslate">G_idempotency</code>; 17.7 µs median</td>
+</tr>
+<tr>
+<td>Search <code class="notranslate">yen rounding</code></td>
+<td><code class="notranslate">D_escape_0519</code>, <code class="notranslate">G_currency_round</code>; 2.7 µs</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<div class="highlight highlight-source-sql" dir="auto"><pre class="notranslate"><span class="pl-c"><span class="pl-c">--</span> the escaped yen-rounding defect: which gauge closes it?</span>
+<span class="pl-k">SELECT</span> <span class="pl-k">*</span> <span class="pl-k">FROM</span> cypher(<span class="pl-s"><span class="pl-pds">'</span>g<span class="pl-pds">'</span></span>, $$ MATCH p <span class="pl-k">=</span> shortestPath((a {id: <span class="pl-c1">1064</span>})<span class="pl-k">-</span>[<span class="pl-k">*</span>]<span class="pl-k">-</span><span class="pl-k">&gt;</span>(b {id: <span class="pl-c1">1069</span>})) RETURN p $$) <span class="pl-k">AS</span> (p agtype);
+<span class="pl-c"><span class="pl-c">--</span>  D_escape_0519 -&gt; D_currency -&gt; G_currency_round                     0.84–0.97 ms</span>
+
+<span class="pl-c"><span class="pl-c">--</span> how much of the per-change path needs a person?</span>
+<span class="pl-k">SELECT</span> <span class="pl-c1">e</span>.<span class="pl-c1">dst</span>, <span class="pl-c1">COUNT</span>(<span class="pl-k">*</span>) <span class="pl-k">FROM</span> fm_edge e <span class="pl-k">WHERE</span> <span class="pl-c1">e</span>.<span class="pl-c1">rel</span> <span class="pl-k">=</span> <span class="pl-s"><span class="pl-pds">'</span>REQUIRES<span class="pl-pds">'</span></span> <span class="pl-k">GROUP BY</span> <span class="pl-c1">e</span>.<span class="pl-c1">dst</span>;
+<span class="pl-c"><span class="pl-c">--</span>  Role_Agent 16 · Role_Owner 2  (the specification and novel-case review)  1.23 ms</span></pre></div>
+<h2 id="4-example-rule-and-incident-memory-on-a-drone" dir="auto"><a class="hanchor" href="#4-example-rule-and-incident-memory-on-a-drone" aria-hidden="true">#</a>4. Example: rule and incident memory on a drone</h2>
+<p dir="auto">Six safety rules, four mission steps, two maintenance items and two incidents (14 sections). Searches took 1.8–2.9 µs. In KoshaDB:</p>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Query</th>
+<th>Result</th>
+<th>Time</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GPS lost: what shares its data within 2 hops?</td>
+<td>9 vertices: 4 data nodes, the geofence, low-battery and landing items, and both incidents</td>
+<td>1.60 ms</td>
+</tr>
+<tr>
+<td>Hard landing → the step it changed</td>
+<td><code class="notranslate">I_hard_landing_0422 → D_landing → S_landing</code></td>
+<td>0.77 ms</td>
+</tr>
+<tr>
+<td>Low battery → maintenance (weighted path)</td>
+<td><code class="notranslate">R_low_battery → D_reserve → M_battery_cycles</code></td>
+<td>1.21 ms</td>
+</tr>
+<tr>
+<td>Rules per role</td>
+<td>Autopilot 9 · Technician 4 · Pilot 1</td>
+<td>1.16 ms</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<p dir="auto">KoshaDB's benchmark suite measured 5.31–5.62 MB peak memory (<a href="../benchmarks.html">BENCHMARKS.md</a>, v0.9.10), which leaves room for a mission's memory on a companion computer. Measurements here were taken on a laptop.</p>
+<h2 id="5-example-a-support-agent-that-sees-only-its-role" dir="auto"><a class="hanchor" href="#5-example-a-support-agent-that-sees-only-its-role" aria-hidden="true">#</a>5. Example: a support agent that sees only its role</h2>
+<p dir="auto">Twelve policies across four roles (Support 6, Finance 4, Privacy 1, Security 1). FastMemory corrects <code class="notranslate">someone hacked my acount</code> to <code class="notranslate">account</code> and finds the takeover policy first (19.0 µs). KoshaDB expands and filters:</p>
+<div class="highlight highlight-source-sql" dir="auto"><pre class="notranslate"><span class="pl-c"><span class="pl-c">--</span> what a refund question reaches within two hops: 13 vertices, 9 of them policies   1.97 ms</span>
+<span class="pl-k">SELECT</span> <span class="pl-k">*</span> <span class="pl-k">FROM</span> cypher(<span class="pl-s"><span class="pl-pds">'</span>g<span class="pl-pds">'</span></span>, $$ MATCH (a {id: <span class="pl-c1">1062</span>})<span class="pl-k">-</span>[<span class="pl-k">*</span><span class="pl-c1">1</span>..<span class="pl-c1">2</span>]<span class="pl-k">-</span><span class="pl-k">&gt;</span>(b) RETURN b $$) <span class="pl-k">AS</span> (v agtype);
+<span class="pl-c"><span class="pl-c">--</span> policies Role_Support may read: 6; of the 9 reached, 5                      4.57 ms</span>
+<span class="pl-k">SELECT</span> <span class="pl-c1">v</span>.<span class="pl-c1">sid</span>, <span class="pl-c1">v</span>.<span class="pl-c1">label</span> <span class="pl-k">FROM</span> fm_edge e <span class="pl-k">JOIN</span> fm_vertex v <span class="pl-k">ON</span> <span class="pl-c1">v</span>.<span class="pl-c1">vid</span> <span class="pl-k">=</span> <span class="pl-c1">e</span>.<span class="pl-c1">src</span>
+ <span class="pl-k">WHERE</span> <span class="pl-c1">e</span>.<span class="pl-c1">dst</span> <span class="pl-k">=</span> <span class="pl-c1">1014</span> <span class="pl-k">AND</span> <span class="pl-c1">e</span>.<span class="pl-c1">rel</span> <span class="pl-k">=</span> <span class="pl-s"><span class="pl-pds">'</span>REQUIRES<span class="pl-pds">'</span></span>;</pre></div>
+<p dir="auto">The four finance policies stay out of a support agent's prompt. The graph shows where to hand off: <code class="notranslate">P_password_reset → D_account → P_account_takeover</code> (0.81 ms). Vertex ids depend on the load; <code class="notranslate">run-case.sh</code> resolves them from the <code class="notranslate">{{F_x}}</code> names. For a wall that the engine enforces, give vertices a department owner (<code class="notranslate">ALTER NODE &lt;id&gt; DEPT &lt;n&gt;</code>; see <a href="security-ops.html">Security Ops</a>).</p>
+<h2 id="6-moving-from-postgresql--apache-age" dir="auto"><a class="hanchor" href="#6-moving-from-postgresql--apache-age" aria-hidden="true">#</a>6. Moving from PostgreSQL + Apache AGE</h2>
+<p dir="auto">Applications that keep FastMemory graphs in PostgreSQL with Apache AGE use three operations. Each has a KoshaDB form:</p>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>PostgreSQL + AGE</th>
+<th>KoshaDB</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code class="notranslate">CREATE (n:Node {id, name, action, node_type})</code></td>
+<td>a row in <code class="notranslate">fm_vertex</code> plus a numeric vertex</td>
+</tr>
+<tr>
+<td><code class="notranslate">MATCH (a {id: $from}), (b {id: $to}) CREATE (a)-[:CONNECTS_TO]-&gt;(b)</code></td>
+<td><code class="notranslate">cypher('g', $$ CREATE (1062)-[:CONNECTS_TO {w: 1}]-&gt;(1042) $$)</code></td>
+</tr>
+<tr>
+<td>seed: <code class="notranslate">toLower(n.id) CONTAINS $q</code></td>
+<td><code class="notranslate">SELECT vid FROM fm_vertex WHERE sid ILIKE '%webhook%' OR label ILIKE '%webhook%'</code> (2.6–14.6 ms)</td>
+</tr>
+<tr>
+<td>expand: <code class="notranslate">MATCH (n)-[*1..2]-(m)</code></td>
+<td><code class="notranslate">cypher('g', $$ MATCH (a {id: 1064})-[*1..2]-&gt;(b) RETURN b $$)</code> with edges stored both ways (1.4–1.6 ms)</td>
+</tr>
+<tr>
+<td>prefix: <code class="notranslate">toLower(m.id) STARTS WITH $dep</code></td>
+<td><code class="notranslate">SELECT vid, sid FROM fm_vertex WHERE sid ILIKE 'f_g_contract%'</code> (0.9–1.2 ms)</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<h2 id="7-design-notes-and-limits" dir="auto"><a class="hanchor" href="#7-design-notes-and-limits" aria-hidden="true">#</a>7. Design notes and limits</h2>
+<ul dir="auto">
+<li><strong>Read ATF with <code class="notranslate">ingest</code>.</strong> At commit <code class="notranslate">8989fa5</code>, <code class="notranslate">parser::parse_markdown</code> reads FastMemory's entity tags such as <code class="notranslate">(Function X)</code>; <code class="notranslate">## [ID: x]</code> sections are read by <code class="notranslate">ingest::ingest(Format::Atf)</code>, which <code class="notranslate">fm-build</code> uses.</li>
+<li><strong>Keep lineage in the graph, policy in SQL.</strong> One access role shared by every function, or a shared <code class="notranslate">{Input}</code> value, joins everything within two hops. The loader writes only function-to-data edges into the graph (<code class="notranslate">--graph-rels CONNECTS_TO</code>, the default) and keeps access, event and containment edges in <code class="notranslate">fm_edge</code>, where SQL filters them. In these tests a relationship type on a variable-length <code class="notranslate">MATCH</code> did not narrow the walk, so this split is what keeps results focused.</li>
+<li><strong>Seeds:</strong> use <code class="notranslate">ILIKE</code> in <code class="notranslate">WHERE</code>; <code class="notranslate">LOWER(x) LIKE … OR …</code> is refused for dynamic tables.</li>
+<li><strong>Warm up once.</strong> The first graph query in a session took 19–26 ms; the queries after it took 0.8–2 ms.</li>
+<li><strong>Capacity:</strong> 512 vertices and 2,048 edges per graph (v0.9.10). Each example uses 64–80 vertices. Larger memories need one store per service, module or tenant.</li>
+</ul>
+<p dir="auto">Back to the <a href="index.html">guides</a> · <a href="../index.html">README</a>.</p>
+</main>
+<footer class="foot">
+  <div class="wrap foot__in">
+    <span class="foot__deva">कोषDB</span>
+    <span class="foot__spacer">Part of <a href="https://paramtatv.github.io/">Paramtatv</a> · written in <a href="https://paramtatv.github.io/sassembly/">Sassembly</a> · MIT licence</span>
+    <a href="https://github.com/paramtatv/kosha" rel="noopener">GitHub</a>
+    <a href="https://discord.gg/XvYvXR8HAh" rel="noopener">Study group</a>
+  </div>
+</footer>
+</body>
+</html>
