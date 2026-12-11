@@ -4,6 +4,29 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.13] — `CREATE ROLE` and `DROP ROLE` as in PostgreSQL
+
+### Fixed
+- **`CREATE ROLE` after 16 roles.** Once 16 role slots had ever been used, `CREATE ROLE` answered `CREATE ROLE` and made nothing: `DROP ROLE` did not free a slot, and the statement ignored the catalog's refusal. A slot emptied by `DROP ROLE` is now used again, and when all 16 slots hold roles the answer is `ERROR 54000 too many roles: at most 16`.
+- **A reused slot keeps nothing of the dropped role.** The lock, the failed-login count, the limits, the SCRAM salt, StoredKey and ServerKey, the PEM key and its version are cleared, both when a role is dropped and when its slot is taken again. A new role does not log in with the dropped role's password.
+- **`kosha auth-init` on a full catalog** printed the role count as if the role had been made. It now prints `अधिकारप्रारम्भः | 0` and exits with status 1.
+
+### Changed
+- **`CREATE ROLE` of an existing name is `ERROR 42710 role "name" already exists`**, as in PostgreSQL; it used to change that role. `ALTER ROLE` changes a role. The name in the message is folded to lower case, as PostgreSQL folds an unquoted name.
+- **`DROP ROLE` of the session's own role is `ERROR 55006 current user cannot be dropped`**, as in PostgreSQL.
+- **`DROP ROLE` switches off the ring-fence rules that name the role**, so they cannot apply to a later role of the same name. A rule for `all` stays. PostgreSQL instead refuses to drop a role that other objects depend on (`2BP01`); KoshaDB has no statement that drops a rule, so refusing would make such a role permanent.
+- Line count: `45,359` lines of `.t1` (`45,224` in `v0.9.12`).
+
+### Known limits
+- **A `COMMIT` is not flushed to the disk.** The Sassembly `v1.2.1` native runtime never calls `fsync`, `fdatasync` or `fcntl(F_FULLFSYNC)` (checked on the translated server binary: its file calls are `open`, `read`/`pread`, `write`/`pwrite`, `lseek`, `ftruncate`, `close`, `unlink`, `mkdir`). A committed transaction survives the end of the process, because the operating system holds the written data, but not a power loss or an operating-system crash. PostgreSQL flushes its WAL before it answers `COMMIT`. The crash sweeps (`tools/crash/`) end the process; they do not model a power loss.
+- **Roles:** at most 16. A ring-fence rule switched off by `DROP ROLE` still counts against the 16 rules. A session whose role is dropped and created again under the same name continues as the new role (it looks its role up by name when another process changes the catalog; read from the code, not run); in PostgreSQL the new role is a different role.
+- **Server image:** `1,012,960` octets (`1,009,544` in `v0.9.12`); the limit is about `1,016,900`, so about `3.9K` octets remain. CLI image `560,997` (`559,677`).
+
+### Verification
+- Test 69 (`r13_roles`): 16 roles, then `54000`; `42710` (also inside a transaction, which then fails until `ROLLBACK`); `55006`; two roles dropped and their slots taken again, with the old passwords refused and the dropped roles refused; a `TRUST` rule for a dropped role does not let in the next role of that name; `auth-init` on a full catalog.
+
+---
+
 ## [v0.9.12] — The Build Step in Sassembly
 
 `make build` no longer needs Python. The build step that writes the source copies the images are compiled from (routines the image never calls left out, short names with `--short-names`, the module checks) is now a Sassembly program.

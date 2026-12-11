@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>KoshaDB v0.9.12</b> · MIT licence · written in <a href="https://github.com/paramtatv/sassembly">Sassembly v1.2.1</a> ·
+  <b>KoshaDB v0.9.13</b> · MIT licence · written in <a href="https://github.com/paramtatv/sassembly">Sassembly v1.2.1</a> ·
   <a href="docs/README.md">Docs</a> · <a href="BENCHMARKS.md">Benchmarks</a> · <a href="CHANGELOG.md">Changelog</a> ·
   <a href="https://youtu.be/Y5tyoY4Mj2U">Demo video</a> · <a href="https://discord.gg/XvYvXR8HAh">Study group</a>
 </p>
@@ -57,7 +57,7 @@ All figures: KoshaDB v0.9.10 against PostgreSQL 17.12 on the same host (Apple M5
 
 <p align="center"><img src="assets/readme/architecture.png" alt="Architecture: clients, pgwire v3 server with SCRAM and TLS 1.3, engine core with MVCC and ARIES, tables, vectors, graph and text stores, one commit journal with CRC-32C" width="100%"></p>
 
-The whole engine is **45,224 lines** of Sassembly: 16 engine modules, a TLS 1.3 module, a dynamic-table SQL module and the `pgwire` v3 server. The CLI image is **547 KB**; peak memory in the benchmarks is **5.31–5.62 MB**.
+The whole engine is **45,359 lines** of Sassembly: 16 engine modules, a TLS 1.3 module, a dynamic-table SQL module and the `pgwire` v3 server. The CLI image is **547 KB**; peak memory in the benchmarks is **5.31–5.62 MB**.
 
 ## Guides
 
