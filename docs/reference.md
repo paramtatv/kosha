@@ -1,10 +1,11 @@
 > This is the full technical reference that used to be the README. Start at the [README](../README.md) for the overview.
 
-# कोषDB (KoshaDB) v0.9.13 — Unified Relational + `pgvector` + Apache AGE + Hybrid GraphRAG + Enterprise Auth (`SCRAM-SHA-256`, `Ed25519` `.pem` Keys, IPv4 Ringfencing, Tenant RLS & ChaCha20 TDE) in 100% Pure Sanskrit (Sassembly `v1.2.1`)
+# कोषDB (KoshaDB) v0.9.14 — Unified Relational + `pgvector` + Apache AGE + Hybrid GraphRAG + Enterprise Auth (`SCRAM-SHA-256`, `Ed25519` `.pem` Keys, IPv4 Ringfencing, Tenant RLS & ChaCha20 TDE) in 100% Pure Sanskrit (Sassembly `v1.2.1`)
 
 **कोषDB (`KoshaDB`)** is a **100% pure Sassembly** multi-model database engine combining **MVCC Relational Tables with Dynamic `CREATE TABLE`/`DROP TABLE` & 8 PostgreSQL Data Types (`सारणीकोषः`)**, **`pgvector`-compatible Vector Similarity & `IVFFlat` ANN (`सदिश-कोषः`)**, **Apache AGE-compatible Property Graphs & `cypher()` (`आलेख-कोषः`)**, and **Native Hybrid GraphRAG** — served live over official **`psql 17.12`** TCP (`pgwire` v3.0) with **zero Python, zero C, zero Rust runtime, zero OpenSSL, zero FPU/float dependencies** in the engine and server. (The optional host-side front end `scripts/kosha-front`, which serves several clients at once, signs client addresses and can terminate TLS, is a Python script that uses Python's `ssl` module. Since `v0.9.6` the server can also speak TLS 1.3 itself, in pure `.t1`.)
 
-With **v0.9.13**, KoshaDB spans **16 pure `.t1` engine modules, a pure `.t1` TLS 1.3 module, a dynamic-table SQL module + 1 live `pgwire` v3.0 TCP server** (`45,359` total lines compiled natively on **[Sassembly `v1.2.1`](https://github.com/paramtatv/sassembly)**):
+With **v0.9.14**, KoshaDB spans **16 pure `.t1` engine modules, a pure `.t1` TLS 1.3 module, a dynamic-table SQL module + 1 live `pgwire` v3.0 TCP server** (`45,484` total lines compiled natively on **[Sassembly `v1.2.1`](https://github.com/paramtatv/sassembly)**):
+- **New in `v0.9.14` (see [CHANGELOG.md](../CHANGELOG.md)):** commits on the disk before they are answered, under `kosha-front --sessions`: the front end flushes the commit journal and the files the server wrote, and passes on a write's answer only after that. `--durable fsync` (the default, as PostgreSQL's default), `full` (`F_FULLFSYNC`, survives a power loss on macOS; about 13× the cost of a write at one client, 4–5× below PostgreSQL's group commit at 8 clients) or `off`. A power-loss sweep (Test 70) checks every mixture of flushed and unflushed files. A server process without `--sessions`, the CLI and TLS pass-through sessions do not flush yet: they need a flush call in the Sassembly runtime.
 - **New in `v0.9.13` (see [CHANGELOG.md](../CHANGELOG.md)):** `CREATE ROLE` and `DROP ROLE` as in PostgreSQL: a dropped role's slot is used again with nothing of the old role left in it (`CREATE ROLE` after 16 roles had ever existed answered success and made nothing), `54000` when 16 roles exist, `42710` for an existing name, `55006` for dropping the session's own role; `DROP ROLE` switches off the ring-fence rules that name the role. Known limit found: a `COMMIT` is not flushed to the disk (the Sassembly runtime has no `fsync`), so it survives a process crash but not a power loss.
 - **New in `v0.9.12` (see [CHANGELOG.md](../CHANGELOG.md)):** `make build` needs no Python: the build step (`tools/build/shake.py`) is now a Sassembly program, `tools/build/shake.t1`, and writes the same copies octet for octet.
 - **New in `v0.9.11` (a small release; see [CHANGELOG.md](../CHANGELOG.md)):**
@@ -207,15 +208,15 @@ xychart-beta
 ```
 *(Lower line = KoshaDB Native `arm64`; Upper reference line = Local PostgreSQL `17.12` as measured alongside each report, `23.0–32.0 ms`)*
 
-### 3. Codebase Composition (`45,359` Lines of 100% Pure Sassembly `.t1`) & RAM Footprint
+### 3. Codebase Composition (`45,484` Lines of 100% Pure Sassembly `.t1`) & RAM Footprint
 
 ```mermaid
 pie showData
-    title KoshaDB v0.9.13 Pure Sassembly Codebase by Module (Lines)
-    "pgwire.t1 (SQL/SCRAM/PEM/Ringfence/Sessions)" : 14320
+    title KoshaDB v0.9.14 Pure Sassembly Codebase by Module (Lines)
+    "pgwire.t1 (SQL/SCRAM/PEM/Ringfence/Sessions)" : 14328
     "dyn_sql.t1 (Dynamic-Table SQL/Hash Index/Expressions)" : 6351
     "tls13.t1 (TLS 1.3/x25519/P-256/AES-GCM/X.509)" : 5861
-    "security.t1 (RBAC/RLS/Files at Rest/Journal)" : 3408
+    "security.t1 (RBAC/RLS/Files at Rest/Journal)" : 3525
     "kosha.t1 (MVCC/ARIES/CLI/TPC-B)" : 3390
     "auth_catalog.t1 (Roles/HBA/Audit/Policy)" : 2132
     "schema_catalog.t1 (CREATE TABLE/8 Types)" : 1857
@@ -279,7 +280,7 @@ Every query below is cross-checked for **exact identical integer output** agains
 
 ### Reproducing All 68 Test Groups & Head-to-Head PostgreSQL `17.12` Benchmarks
 ```bash
-make test            # Runs all 69 test groups: SCRAM/.pem/Ed25519 auth, ringfence, RLS, audit, launcher, TLS (server and front end, passed through to several sessions; AES-256-GCM and name constraints), damaged and missing pages, role statements in transactions, CREATE and DROP ROLE as in PostgreSQL, durability, overlapping transactions across sessions, files at rest, crash points and the commit journal, unsupported statements, dynamic tables, extended protocol with bound parameters, Relational, 8 PG Types, 32K Pool, pgvector, Apache AGE, GraphRAG, replay & a check for assertions that set -e ignores
+make test            # Runs all 70 test groups: SCRAM/.pem/Ed25519 auth, ringfence, RLS, audit, launcher, TLS (server and front end, passed through to several sessions; AES-256-GCM and name constraints), damaged and missing pages, role statements in transactions, CREATE and DROP ROLE as in PostgreSQL, durability, commits flushed before they are answered (a power-loss sweep), overlapping transactions across sessions, files at rest, crash points and the commit journal, unsupported statements, dynamic tables, extended protocol with bound parameters, Relational, 8 PG Types, 32K Pool, pgvector, Apache AGE, GraphRAG, replay & a check for assertions that set -e ignores
 make postgresbench   # Runs PostgresBench-style TPC-B suite (KoshaDB native + PG17 pgbench -c 1/-c 8/-c 16 + live Simple & Extended TCP)
 make bench           # Spins up ephemeral local PostgreSQL 17.12 and runs Workloads A, B (1K) & C (4K) head-to-head
 make bench-complex   # Runs all 6 verified complex analytical & OLTP/OLAP queries (Q1-Q6) vs PostgreSQL 17.12
@@ -334,6 +335,7 @@ make serve-pg PGPORT=5432                 # Terminal 1: start live pgwire v3.0 T
 # Several clients at once (single SELECTs side by side; transactions overlap with row locks, each COMMIT is
 # written one at a time; --serial-transactions for the v0.9.7 behaviour), e.g. for pgbench -c 8:
 #   scripts/kosha-serve --port 5432 --front 127.0.0.1:6432 --sessions 8
+#   (each statement is answered after its writes are flushed; add --durable full for commits that survive a power loss on macOS)
 # Change the master key, or go back to plain files (offline; see CHANGELOG.md):
 #   scripts/kosha-serve --key-file ~/kosha-keys/master.pem --rekey ~/kosha-keys/new.pem   # key kept outside ./data
 #   make cli ARGS="tde-rekey"      # new key from kosha_master.new.pem, or a secret of 32+ octets as the argument
@@ -349,7 +351,7 @@ make serve-pg PGPORT=5432                 # Terminal 1: start live pgwire v3.0 T
 #   make cli ARGS="keygen-ed bot - 2 1" && scripts/kosha-psql --key bot.pem -U bot -h 127.0.0.1 -p 5432 -d kosha
 psql -h 127.0.0.1 -p 5432 -U paramtatv -d kosha -c "SELECT * FROM graphrag('[10,20,30,40]', 1, 2);"
 make replay-pg                            # Deterministically replay the live psql session offline!
-make test && make postgresbench           # Run all 69 test groups & PostgresBench-style benchmark vs PG 17.12
+make test && make postgresbench           # Run all 70 test groups & PostgresBench-style benchmark vs PG 17.12
 ```
 
 ---
@@ -391,6 +393,7 @@ make test && make postgresbench           # Run all 69 test groups & PostgresBen
 - [x] **v0.9.12 — The build step in Sassembly:** `tools/build/shake.t1` replaces `shake.py`; `make build` needs only the Sassembly package, and gives the same images.
 
 - [x] **v0.9.13 — Roles as in PostgreSQL:** dropped roles' slots used again (wiped), `54000`, `42710`, `55006`; ring-fence rules of a dropped role switched off.
+- [x] **v0.9.14 — Commits on the disk before they are answered:** `kosha-front --durable fsync|full|off`; power-loss sweep. Still to come: the engine's own flush (Sassembly runtime call) and group commit.
 
 ### Next (`v0.9.x` → `v1.0 GA`)
 - Writes that do not wait for each other at `COMMIT`, overlapping requests under TLS pass-through, RSA server keys and AES-CCM in the server's TLS, an index file that is not encrypted again on every write, put-backs detected without an `--anchor` record, `INSERT … SELECT`, subqueries, joins with table `t` and expressions compiled once per statement for dynamic tables, HNSW multi-layer vector graph, and unbounded multi-GB `fdatasync` NVMe pages (`100K`–`1M+` accounts).

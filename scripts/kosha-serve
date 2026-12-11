@@ -87,7 +87,7 @@ set -euo pipefail
 #                            [--strict | --weak-change] [--steps N] [--loop] [--force] [--record-log]
 #                            [--front HOST:PORT [--tls-cert FILE --tls-key FILE] [--require-tls] [--sign-address]
 #                             [--sessions N] [--idle-timeout SECONDS] [--engine-tls]
-#                             [--serial-transactions] [--lock-timeout SECONDS]]
+#                             [--serial-transactions] [--lock-timeout SECONDS] [--durable fsync|full|off]]
 #                            [--tls-client-ca FILE] [--tls-client-crl FILE] [--tls-require-client-cert]
 #   --loop   serve one client after another (the server process handles one session, then exits); implied by --front
 #   --force  start even though the audit log does not match the anchor (the mismatch is still reported)
@@ -127,6 +127,7 @@ SIGN_ADDRESS=0
 SESSIONS=0
 IDLE_TIMEOUT=""
 SERIAL_TXN=0
+DURABLE=""
 LOCK_TIMEOUT=""
 ENGINE_TLS_FLAG=0
 TLS_CLIENT_CA=""
@@ -157,6 +158,7 @@ while [[ $# -gt 0 ]]; do
         --sessions)     SESSIONS="$2"; shift 2 ;;
         --idle-timeout) IDLE_TIMEOUT="$2"; shift 2 ;;
         --serial-transactions) SERIAL_TXN=1; shift ;;
+        --durable)      DURABLE="$2"; shift 2 ;;
         --lock-timeout) LOCK_TIMEOUT="$2"; shift 2 ;;
         --engine-tls)   ENGINE_TLS_FLAG=1; shift ;;
         --tls-client-ca) TLS_CLIENT_CA="$2"; shift 2 ;;
@@ -633,6 +635,7 @@ if [[ -n "$FRONT" ]]; then
     [[ -n "$KEY_FILE" ]] && FRONT_ARGS+=(--key-file "$KEY_FILE")
     [[ -n "$IDLE_TIMEOUT" ]] && FRONT_ARGS+=(--idle-timeout "$IDLE_TIMEOUT")
     [[ "$SERIAL_TXN" == "1" ]] && FRONT_ARGS+=(--serial-transactions)
+    [[ -n "$DURABLE" ]] && FRONT_ARGS+=(--durable "$DURABLE")
     [[ -n "$LOCK_TIMEOUT" ]] && FRONT_ARGS+=(--lock-timeout "$LOCK_TIMEOUT")
     if [[ "$SESSIONS" -gt 0 ]]; then
         FRONT_ARGS+=(--sessions "$SESSIONS" --pg-elf "$PG_ELF")

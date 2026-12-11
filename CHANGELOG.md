@@ -4,6 +4,42 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.14] — Commits on the Disk Before They Are Answered (`kosha-front --durable`)
+
+`v0.9.13` found that a `COMMIT` was never flushed to the disk: the Sassembly `v1.2.1` runtime has no `fsync`, so a committed transaction survived the end of a process but not a power loss. Under `kosha-front --sessions` (and so `kosha-serve --front … --sessions N`) the front end now flushes for the server, and a statement is answered only when what it wrote is on the disk.
+
+### Changed
+- **The commit journal is flushed before any file it names is written, and those files before the journal is emptied.** The server sends the front end a private message (`'f'` 1 after the journal write, `'f'` 2 before the journal is emptied) and waits for its answer; the front end `fsync`s the journal, or every file that changed, and the directory each time. A power loss can then leave a whole journal that repairs the files, or files already flushed, never a commit half on the disk.
+- **A write turn's answers are held back until its files are flushed.** Files written outside the journal (the dynamic-table store while it has up to 512 rows and 16 KiB of values) and the emptied journal are flushed before the front end passes on the `CommandComplete` and `ReadyForQuery` of that turn.
+- **`--durable fsync|full|off`** (`kosha-front`, and `kosha-serve` passes it on). `fsync` is the default: `fsync()` as PostgreSQL's default does. `full` adds `fcntl(F_FULLFSYNC)` on macOS, through the drive's own cache (PostgreSQL's `wal_sync_method = fsync_writethrough`). `off` is the behaviour before `v0.9.14`. A failed flush stops the front end (exit status 70) instead of answering the commit, as PostgreSQL stops on a failed `fsync`.
+- Messages of the client that were already sent on to the server while it waited for a flush (the rest of an extended-protocol batch after a `COMMIT`) are kept and read in order.
+
+### Known limits
+- **Only under the front end with `--sessions`.** A server process run without it (one direct connection), the CLI, and TLS pass-through sessions (`--engine-tls --sessions`, where the server reads its socket through TLS) still flush nothing. A flush call in the Sassembly runtime (requested for a later Sassembly release) would cover them.
+- Each write turn costs at least one flush, and a commit through the journal three (journal, files, then the emptied journal with the answers). Group commit (one flush for the commits of several sessions) is not done, so `--durable full` does not gain from more clients; PostgreSQL does (see Cost).
+- The power-loss sweep treats each file write as whole: old or new content. A write cut short inside a file is left to the CRC-32C of the pages and the journal's sums, as before.
+- **Server image:** `1,014,896` octets (`1,012,960` in `v0.9.13`); about `2K` octets remain below the limit. CLI image `562,445` (`560,997`).
+
+### Cost (measured `2026-12-11`)
+`pgbench -n -T 10`, 3 runs each (medians, range in brackets), through `kosha-front --sessions 8` on a 1,011-row table t, the same day as PostgreSQL `17` with the same scripts on the same table (`initdb` defaults). AC power, `powermode 0`; the load average was `4.1–5.2` from other work on the machine, so the figures are this machine on this day, not a quiet host. `upd` is `UPDATE t SET val1 = val1 + 1 WHERE id = :a` (autocommit); `txn` is `BEGIN`, an `UPDATE`, a `SELECT`, an `UPDATE` of another row, `COMMIT`; `sel` is a point `SELECT`.
+
+| TPS | `off` | `fsync` (default) | `full` | PostgreSQL default | PostgreSQL `fsync_writethrough` |
+|---|---:|---:|---:|---:|---:|
+| `upd`, 1 client | `3,718` (`3,654–3,808`) | `2,912` (`2,906–2,930`) | `247` (`246–248`) | `19,873` | `291` |
+| `upd`, 8 clients | `3,140` (`3,093–3,175`) | `3,204` (`3,167–3,211`) | `302` (`302–303`) | `71,422` | `1,239` |
+| `txn`, 1 client | `1,095` (`1,090–1,110`) | `997` (`997–1,019`) | `197` (`196–197`) | `7,893` | `250` |
+| `txn`, 8 clients | `1,709` (`1,683–1,763`) | `1,618` (`1,616–1,631`) | `255` (`255–259`) | `25,746` | `1,234` |
+| `sel`, 1 / 8 clients | `4,054` / `7,499` | `4,068` / `7,592` | `4,093` / `7,573` | `41,778` / `145,509` | `41,675` / `146,676` |
+
+- **`fsync` (the default) costs `22%` on single-statement writes at one client, `9%` on the transaction at one client, and `0–5%` at 8 clients** (where the turns, not the flushes, are the limit). Reads are unchanged. On macOS `fsync()` does not empty the drive's cache, which is also true of PostgreSQL's default; the front end's counters gave `255,619` flushes in `40.7 s`, `0.16 ms` each.
+- **`full` survives a power loss on macOS and costs about 13× at one client.** At one client it is `15–21%` below PostgreSQL with `fsync_writethrough` (`247` against `291`, `197` against `250`); at 8 clients PostgreSQL's group commit gives it `4–5×` more (`1,239` against `302`), because KoshaDB flushes each commit alone.
+- Without `--durable full`, neither KoshaDB nor PostgreSQL (with its defaults) on macOS is safe from a power loss with the drive's cache on.
+
+### Verification
+- Test 70 (`d14_durable`): the power-loss sweep (`tools/crash/powerloss.py`) builds every mixture of old and new files a power loss between two flushes can leave, over single-row, multi-row, update, delete and dynamic-table commits, and requires table t to be as at one of the two flushes; the control run without the journal flush finds torn and unreadable states (15 of 58 on the development build). A `COMMIT` inside an extended-protocol batch; `--durable fsync`, `full` and `off`.
+
+---
+
 ## [v0.9.13] — `CREATE ROLE` and `DROP ROLE` as in PostgreSQL
 
 ### Fixed

@@ -1194,6 +1194,7 @@ echo "✓ Test 30: 64-page row pool (6,000+ rows, overflow pages 8..63, manifest
 . tests/groups/x11_sessions.sh
 . tests/groups/s11_names.sh
 . tests/groups/r13_roles.sh
+. tests/groups/d14_durable.sh
 
 echo ""
-echo "ALL 69 KOSHADB v$(cat VERSION) SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"
+echo "ALL 70 KOSHADB v$(cat VERSION) SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"

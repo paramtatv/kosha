@@ -106,6 +106,7 @@ Usage: scripts/kosha-front [--listen HOST:PORT] [--backend HOST:PORT] [--tls-cer
 Start the server with `scripts/kosha-serve --loop` (or `kosha-serve --front ...`, which starts both).
 """
 import argparse
+import fcntl
 import os
 import re
 import secrets
@@ -146,8 +147,9 @@ TURN_REPORT = 2048                # other sessions are connected: table-t writes
 TURN_DEADLOCK = 4096              # the session's next statement is to fail with 40P01 (row locks, see RowLocks)
 TURN_LOCK_TIMEOUT = 8192          # ... with 55P03: it waited longer than --lock-timeout for a row
 TURN_RESIDENT = 16384             # from this BEGIN on, every page of table t stays in the process's memory
+TURN_DURABLE = 32768              # v0.9.14: ask this process to flush ('f') before and after the files of a commit
                                   # (v0.9.8; v0.9.9 sends it no more: see the server's 'l' report)
-PRIVATE_REPLIES = (b"w", b"l", b"v")  # the server's private messages to this process, kept from the client
+PRIVATE_REPLIES = (b"w", b"l", b"v", b"f")  # the server's private messages to this process, kept from the client
                                   # (v0.9.11: 'v' = the login used a password verifier below 4096 iterations)
 KEEPALIVE_EVERY = 10.0            # seconds; the machine's limit is 30
 DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
@@ -297,6 +299,85 @@ def file_store(name):
 
 CLIENT_MESSAGES = b"QPBEDCSHXFdcfp"    # what a client may send after the startup packet; our own private
                                        # messages to the server process ('r', 'k') are not among them
+
+
+class Durable:
+    """v0.9.14: flushes for a server process that has written a commit (its private message 'f'). The machine
+    has no fsync of its own, so this process does it and answers 'y'; the server process waits for that.
+    'f' 1: the journal (कोषदैनिकी) is written; nothing it names has been written yet. 'f' 2: the files the commit
+    wrote are written, and the journal is about to be emptied. Each flush takes the directory as well.
+    Files that changed are found by (inode, size, mtime) against the last flush: the directory is flat."""
+
+    def __init__(self, data, mode):
+        self.data = data
+        self.mode = mode if data else "off"
+        self.seen = {}
+        self.lock = threading.Lock()
+        self.stats = {"journal": 0, "files": 0, "fsyncs": 0, "seconds": 0.0}
+        self.snapshots = os.environ.get("KOSHA_DURABLE_SNAPSHOTS") if self.mode != "off" else None
+        self.snap_count = 0
+        if self.mode != "off":
+            self.changed()
+
+    def changed(self):
+        """The regular files whose (inode, size, mtime) differ from the last look, which is updated."""
+        out = []
+        with os.scandir(self.data) as entries:
+            for entry in entries:
+                if entry.name.startswith(".") or not entry.is_file(follow_symlinks=False):
+                    continue
+                st = entry.stat(follow_symlinks=False)
+                key = (st.st_ino, st.st_size, st.st_mtime_ns)
+                if self.seen.get(entry.name) != key:
+                    self.seen[entry.name] = key
+                    out.append(entry.name)
+        return out
+
+    def sync(self, path, directory=False):
+        fd = os.open(path, os.O_RDONLY | (getattr(os, "O_DIRECTORY", 0) if directory else 0))
+        try:
+            os.fsync(fd)
+            if self.mode == "full" and hasattr(fcntl, "F_FULLFSYNC"):
+                fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
+            self.stats["fsyncs"] += 1
+        finally:
+            os.close(fd)
+
+    def flush(self, backend, message):
+        """Flush what 'f' names, then let the process go on. A flush that fails is fatal: the commit is not
+        answered as done (PostgreSQL also stops rather than retry an fsync that failed)."""
+        kind = message[5:6]
+        started = time.time()
+        with self.lock:
+            if kind == b"\x01":
+                names = [JOURNAL_FILE]
+                self.stats["journal"] += 1
+            else:
+                names = [name for name in self.changed() if not name.endswith(".log")]
+                self.stats["files"] += 1
+            try:
+                for name in names:
+                    path = os.path.join(self.data, name)
+                    if os.path.exists(path):
+                        self.sync(path)
+                self.sync(self.data, True)
+            except OSError as err:
+                log("durable: flush of %s failed (%s); stopping: a commit cannot be answered as on the disk"
+                    % (self.data, err))
+                os._exit(70)
+            self.stats["seconds"] += time.time() - started
+            if self.snapshots:
+                # tests only (tools/crash/powerloss.py): what is on the disk at this point, file by file
+                self.snap_count += 1
+                where = os.path.join(self.snapshots, "%05d-%d" % (self.snap_count, kind[0] if kind else 0))
+                os.makedirs(where)
+                for name in os.listdir(self.data):
+                    path = os.path.join(self.data, name)
+                    if os.path.isfile(path) and not name.endswith(".log"):
+                        with open(path, "rb") as src, open(os.path.join(where, name), "wb") as dst:
+                            dst.write(src.read())
+        if backend is not None:
+            backend.sendall(b"y" + struct.pack("!I", 4))
 
 
 def reload_message(flags, pages, token=0):
@@ -867,6 +948,7 @@ class Front:
         self.locks = RowLocks()
         # transactions of different sessions overlap unless told otherwise (then: one at a time, as in v0.9.7)
         self.overlap = bool(args.sessions) and not args.exclusive_reads and not args.serial_transactions
+        self.durable = Durable(args.data if args.sessions else None, args.durable)
         self.serial = 0
         self.keyed = bool(args.key_file) or os.path.exists(os.path.join(args.data, "kosha_master.pem"))
         self.stats_written = 0.0
@@ -1036,6 +1118,7 @@ class Front:
         stats["sessions_started"] = self.serial
         stats["most_clients"] = self.most
         stats.update(self.locks.stats)
+        stats.update(("durable_" + k, int(v * 1000000) if k == "seconds" else v) for k, v in self.durable.stats.items())
         tmp = self.args.stats_file + ".tmp"
         try:
             with open(tmp, "w") as handle:
@@ -1068,7 +1151,8 @@ class Front:
         """The mode flags of a turn. With overlapping transactions the row changes are always reported: a
         transaction keeps the setting it began with, and a session that connects later must still be told
         what it wrote."""
-        return TURN_SESSIONS | (TURN_SHARED if shared else 0) | (TURN_REPORT if self.live > 1 or self.overlap else 0)
+        return (TURN_SESSIONS | (TURN_SHARED if shared else 0) | (TURN_REPORT if self.live > 1 or self.overlap else 0)
+                | (TURN_DURABLE if self.durable.mode != "off" else 0))
 
     def start_turn(self, backend, shared, state, extra=0):
         """The turn is held: tell the process what to read again and what kind of turn this is."""
@@ -1140,6 +1224,8 @@ class Front:
                         state["resident"] = message[5:6] == b"\x01"
                     elif message[:1] == b"v":
                         pass                                # v0.9.11: logged where it is first seen
+                    elif message[:1] == b"f":
+                        self.durable.flush(backend, message)
                     else:
                         client.sendall(message)          # e.g. the FATAL of a session whose role was dropped
                 if done:
@@ -1268,7 +1354,12 @@ class Front:
                         messages = from_backend.feed(data)
                         passed = b"".join(m for m in messages if m[:1] not in PRIVATE_REPLIES)
                         if passed:
-                            client.sendall(passed)
+                            if held == "w" and self.durable.mode != "off" and state["logged_in"]:
+                                # v0.9.14: a write turn's answers wait until what it wrote is on the disk (not
+                                # during the login, whose exchange needs the client's answers)
+                                state["held_out"] = state.get("held_out", b"") + passed
+                            else:
+                                client.sendall(passed)
                         for message in messages:
                             kind = message[:1]
                             if kind == b"w":
@@ -1277,6 +1368,9 @@ class Front:
                                 # v0.9.9: 1 = every page of table t is in this process's memory, 2 = lazy
                                 # loading has left pages on disk (then no statement may run without a turn)
                                 state["resident"] = message[5:6] == b"\x01"
+                            elif kind == b"f":
+                                # v0.9.14: the process waits until what its commit wrote is on the disk
+                                self.durable.flush(backend, message)
                             elif kind == b"v":
                                 # v0.9.11: the server cannot renew the verifier (SCRAM never shows it the password)
                                 name = user.decode("utf-8", "replace") if isinstance(user, bytes) else str(user)
@@ -1290,6 +1384,9 @@ class Front:
                                     # ReadyForQuery that never comes
                                     if self.args.verbose:
                                         log("session %d: the server process sent FATAL" % serial)
+                                    if state.get("held_out"):
+                                        self.durable.flush(None, b"f\0\0\0\x05\x02")
+                                        client.sendall(state.pop("held_out"))
                                     return
                             elif kind == b"Z":
                                 pending = max(pending - 1, 0)
@@ -1319,6 +1416,11 @@ class Front:
                                 if status == b"I":
                                     turn_error = False
                                     self.write_stats()
+                        if state.get("held_out") and pending == 0:
+                            # v0.9.14: every file the turn wrote outside a commit journal (a small dynamic
+                            # table, a login counter, ...) and the emptied journal, then the answers
+                            self.durable.flush(None, b"f\0\0\0\x05\x02")
+                            client.sendall(state.pop("held_out"))
                 # hand the client's messages on, as far as the turn allows
                 while waiting:
                     if not state["logged_in"] or held == "w":
@@ -2138,6 +2240,12 @@ def main():
     parser.add_argument("--serial-transactions", action="store_true",
                         help="--sessions: writes and transactions one at a time (the behaviour of v0.9.7); "
                              "single SELECTs still share the turn")
+    parser.add_argument("--durable", choices=("fsync", "full", "off"), default="fsync",
+                        help="--sessions: flush each commit to the disk before it is answered (v0.9.14). fsync: "
+                             "fsync() the journal, then the files the commit wrote, each time with the directory "
+                             "(what PostgreSQL's default does); full: also F_FULLFSYNC on macOS, through the "
+                             "drive's own cache (PostgreSQL's wal_sync_method = fsync_writethrough); off: no "
+                             "flush, as before v0.9.14 (a commit survives the end of a process, not a power loss)")
     parser.add_argument("--lock-timeout", type=float, default=60.0,
                         help="--sessions: seconds a statement waits for a row another transaction has "
                              "written before it is refused with 55P03")
