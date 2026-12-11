@@ -24,7 +24,7 @@ All measurements on this page: FastMemory at commit `8989fa5`, KoshaDB v0.9.10 o
 | Write | ATF markdown | One `## [ID: x]` section per item, with `**Action:**`, `**Logic:**`, `**Data_Connections:**`, `**Access:**` and `**Events:**` lines |
 | Build | FastMemory | `ingest::ingest(Format::Atf)` reads the sections; edges run from each function to its data, access and event nodes; `cluster::run_louvain_inline` groups them into communities |
 | Recall | FastMemory | `search::Memory` finds the matching items, correcting misspellings when no word matches exactly |
-| Load | `loader/fm2kosha.py` | Writes `fm_vertex` and `fm_edge` rows, and the data-lineage edges as `cypher('g', $$ CREATE … $$)` |
+| Load | `fm-build sql` | Writes `fm_vertex` and `fm_edge` rows, and the data-lineage edges as `cypher('g', $$ CREATE … $$)` |
 | Reason | KoshaDB | Cypher `MATCH`, `shortestPath` and `weightedShortestPath` over the graph; SQL joins over roles and events |
 
 ```sql
@@ -42,7 +42,7 @@ cd examples/fastmemory/fm-build && cargo build --release && cd ..
 ./run-case.sh software-factory-gauges "double refund" "refnd idempotncy"
 ```
 
-`fm-build` embeds FastMemory as a library with `default-features = false`: parser and clustering only, no network code. `run-case.sh` builds the graph and times the searches, writes the load script, starts KoshaDB on a fresh data directory, loads it, runs `cases/<case>.queries.sql` and stops the server. Results go to `cases/out/`. Queries name vertices as `{{F_x}}`, and the script replaces each with its `vid`.
+`fm-build` embeds FastMemory as a library with `default-features = false`: parser and clustering only, no network code. It has four subcommands: `graph` builds the FastMemory graph and times the searches, `sql` writes the KoshaDB load script, and `resolve` and `name` swap FastMemory names and vertex ids in the queries and their output. `run-case.sh` runs them in order, starts KoshaDB on a fresh data directory, loads it, runs `cases/<case>.queries.sql` and stops the server. The example needs no Python. Results go to `cases/out/`. Queries name vertices as `{{F_x}}`, and the script replaces each with its `vid`.
 
 ## 3. Example: gauge memory for a software factory
 
@@ -107,7 +107,7 @@ Applications that keep FastMemory graphs in PostgreSQL with Apache AGE use three
 ## 7. Design notes and limits
 
 - **Read ATF with `ingest`.** At commit `8989fa5`, `parser::parse_markdown` reads FastMemory's entity tags such as `(Function X)`; `## [ID: x]` sections are read by `ingest::ingest(Format::Atf)`, which `fm-build` uses.
-- **Keep lineage in the graph, policy in SQL.** One access role shared by every function, or a shared `{Input}` value, joins everything within two hops. The loader writes only function-to-data edges into the graph (`--graph-rels CONNECTS_TO`, the default) and keeps access, event and containment edges in `fm_edge`, where SQL filters them. In these tests a relationship type on a variable-length `MATCH` did not narrow the walk, so this split is what keeps results focused.
+- **Keep lineage in the graph, policy in SQL.** One access role shared by every function, or a shared `{Input}` value, joins everything within two hops. `fm-build sql` writes only function-to-data edges into the graph (`--graph-rels CONNECTS_TO`, the default) and keeps access, event and containment edges in `fm_edge`, where SQL filters them. In these tests a relationship type on a variable-length `MATCH` did not narrow the walk, so this split is what keeps results focused.
 - **Seeds:** use `ILIKE` in `WHERE`; `LOWER(x) LIKE … OR …` is refused for dynamic tables.
 - **Warm up once.** The first graph query in a session took 19–26 ms; the queries after it took 0.8–2 ms.
 - **Capacity:** 512 vertices and 2,048 edges per graph (v0.9.10). Each example uses 64–80 vertices. Larger memories need one store per service, module or tenant.
