@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # run-case.sh NAME [search query ...]
-# FastMemory (ATF -> topology JSON + SearchMemory timings) -> KoshaDB (fresh data dir) -> data/NAME.queries.sql
+# FastMemory (ATF -> topology JSON + SearchMemory timings) -> KoshaDB (fresh data dir) -> cases/NAME.queries.sql
 #
 # Needs: fm-build built (cargo build --release in fm-build/), this KoshaDB repository built (make build), psql 17. Queries may name vertices as {{F_x}}; they are replaced by KoshaDB vertex ids.
 set -euo pipefail
@@ -8,10 +8,10 @@ cd "$(dirname "$0")"
 NAME=$1; shift
 KOSHA=${KOSHA:-$(cd ../.. && pwd)}   # this repository; build it first with `make build`
 PORT=${PORT:-55432}
-OUT=data/out; mkdir -p "$OUT"
+OUT=cases/out; mkdir -p "$OUT"
 CONN="host=127.0.0.1 port=$PORT user=${KUSER:-$USER} dbname=kosha sslmode=disable"
 
-fm-build/target/release/fm-build "data/$NAME.atf.md" "$OUT/$NAME.output.json" "$@" > "$OUT/$NAME.search.tsv"
+fm-build/target/release/fm-build "cases/$NAME.atf.md" "$OUT/$NAME.output.json" "$@" > "$OUT/$NAME.search.tsv"
 python3 loader/fm2kosha.py "$OUT/$NAME.output.json" --base 1000 --ids-out "$OUT/$NAME.ids.json" > "$OUT/$NAME.sql" 2> "$OUT/$NAME.loader.txt"
 cat "$OUT/$NAME.loader.txt"
 
@@ -28,8 +28,8 @@ psqlr -q -f "$OUT/$NAME.sql" > "$OUT/$NAME.load.log" 2>&1
 python3 -c "import time; print('load wall s %.2f' % (time.time() - $t0))" | tee "$OUT/$NAME.load.time"
 echo "load errors: $(grep -ci error "$OUT/$NAME.load.log" || true)"
 
-if [ -f "data/$NAME.queries.sql" ]; then
-  python3 - "$OUT/$NAME.ids.json" "data/$NAME.queries.sql" > "$OUT/$NAME.queries.resolved.sql" <<'EOF'
+if [ -f "cases/$NAME.queries.sql" ]; then
+  python3 - "$OUT/$NAME.ids.json" "cases/$NAME.queries.sql" > "$OUT/$NAME.queries.resolved.sql" <<'EOF'
 import json, re, sys
 ids = json.load(open(sys.argv[1]))
 print("\\timing on")

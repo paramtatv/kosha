@@ -42,11 +42,11 @@ cd examples/fastmemory/fm-build && cargo build --release && cd ..
 ./run-case.sh software-factory-gauges "double refund" "refnd idempotncy"
 ```
 
-`fm-build` embeds FastMemory as a library with `default-features = false`: parser and clustering only, no network code. `run-case.sh` builds the graph and times the searches, writes the load script, starts KoshaDB on a fresh data directory, loads it, runs `data/<case>.queries.sql` and stops the server. Results go to `data/out/`. Queries name vertices as `{{F_x}}`, and the script replaces each with its `vid`.
+`fm-build` embeds FastMemory as a library with `default-features = false`: parser and clustering only, no network code. `run-case.sh` builds the graph and times the searches, writes the load script, starts KoshaDB on a fresh data directory, loads it, runs `cases/<case>.queries.sql` and stops the server. Results go to `cases/out/`. Queries name vertices as `{{F_x}}`, and the script replaces each with its `vid`.
 
 ## 3. Example: gauge memory for a software factory
 
-A software factory scales when verification is a gauge, not a reviewer. The memory holds 12 gauges (tests, type checks, contracts, build gates), 2 human specifications, 3 escaped defects and 1 agent change: 18 ATF sections in [`software-factory-gauges.atf.md`](../examples/fastmemory/data/software-factory-gauges.atf.md).
+A software factory scales when verification is a gauge, not a reviewer. The memory holds 12 gauges (tests, type checks, contracts, build gates), 2 human specifications, 3 escaped defects and 1 agent change: 18 ATF sections in [`software-factory-gauges.atf.md`](../examples/fastmemory/cases/software-factory-gauges.atf.md).
 
 | Step | Result |
 |---|---|
