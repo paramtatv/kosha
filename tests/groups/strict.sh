@@ -21,7 +21,7 @@ if [ -n "$PG_BIN" ]; then
         "SELECT * FROM t ORDER BY id;" "SELECT * FROM t LIMIT 1 OFFSET 1;"
         "DELETE FROM nosuch WHERE id = 101;" "UPDATE nosuch SET val1 = 5 WHERE id = 102;" "INSERT INTO nosuch VALUES (555, 1, 1);"
         "DELETE FROM t WHERE val1 = 24000;" "DELETE FROM t;" "UPDATE t SET val1 = 1;" "DELETE FROM t WHERE id > 102;"
-        "DELETE FROM t WHERE id = 101 OR id = 102;" "UPDATE t SET val1 = 7 WHERE id > 0;" "UPDATE t SET val2 = 9 WHERE id = 101;"
+        "DELETE FROM t WHERE id = 101 OR id = 102;" "UPDATE t SET val1 = 7 WHERE id > 0;" "UPDATE t SET val2 = val2 * 9 WHERE id = 101;"
         "INSERT INTO t VALUES (777, -5, 1);" "INSERT INTO t VALUES (1,2,3),(4,5,6);" "INSERT INTO t (id, val1, val2) VALUES (8, 8, 1);"
         "DEALLOCATE 101;"
     )

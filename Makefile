@@ -43,9 +43,12 @@ $(T1_ELF): $(T1_SRCS) tools/build/shake.py
 # The server image is built from copies of the sources in which the routines the server never calls are
 # blanked out (tools/build/shake.py): sassembly-build keeps every routine it is given and refuses an image
 # above 1 MiB of code, and the modules shared with the CLI hold routines only the CLI uses.
+# v0.9.11: --short-names gives the server's module-private routines short names in those copies. sassembly-build
+# also refuses (status 1024) when the routine names it keeps pass a size it does not report; the image itself is
+# the same octets with or without short names.
 $(PG_ELF): $(PG_SRCS) tools/build/shake.py
 	@mkdir -p build
-	python3 tools/build/shake.py --entry पोजालम् मुख्यम् --out $(PG_SHAKEN_DIR) $(PG_SRCS)
+	python3 tools/build/shake.py --short-names --entry पोजालम् मुख्यम् --out $(PG_SHAKEN_DIR) $(PG_SRCS)
 	sassembly-build --entry पोजालम् मुख्यम् -o $(PG_ELF) $(PG_SHAKEN)
 
 run: $(T1_ELF)

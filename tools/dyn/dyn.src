@@ -5870,14 +5870,21 @@ end
 
 # Describe (extended protocol) of a statement that is not run yet. Returns 2 with the RowDescription in
 # out[0..olen) when it is a SELECT on a dynamic table whose select list is valid and which this session may
-# read; any other value means "nothing to describe here" (the error, if there is one, is reported when the
-# statement is executed).
+# read; v0.9.11: 1 with the ErrorResponse in out[0..olen) when its select list or FROM is refused, 4 when
+# this session may not read the table (the caller answers 42501 without an audit entry: nothing is run);
+# 0 = nothing to describe here.
 fn desc(q[], raw[], n, at, limited, dept) pub
     onlydesc = 1
     var r = run(q, raw, n, at, limited, dept, 0)
     onlydesc = 0
     if r == 2 {
         return 2
+    }
+    if r == 1 {
+        return 1
+    }
+    if r == 4 {
+        return 4
     }
     olen = 0
     return 0

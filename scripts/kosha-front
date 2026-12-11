@@ -61,12 +61,16 @@ front end (Python standard library only) sits in front of it and adds what the m
                   it holds every page; a statement runs without a turn only in a process that does, so
                   such a statement never reads a page file; the others take a shared turn for it.
                   UPDATE t SET val1 = val1 + n | val1 - n WHERE id = k is a single-row statement too
-                  (v0.9.10: val2 = val2 + n | val2 - n as well),
+                  (v0.9.10: val2 = val2 + n | val2 - n as well; v0.9.11: val2 = n, val1 = val2 ± n,
+                  val2 = val1 ± n),
                   so a transfer needs no SELECT first (a SELECT .. without FOR UPDATE followed by an
                   UPDATE of the same row has to upgrade its lock, which draws 40P01 when two sessions
                   do it at once).
                   A session ends under the turn alone (the process writes its page summary as it
                   ends), and a FATAL from the server process ends the session at once.
+                  v0.9.11: a login whose password verifier is below 4096 iterations is logged here (the
+                  server's private message 'v'; not with --tls-passthrough). The server cannot renew such a
+                  verifier: under SCRAM it never sees the password.
                   The private messages are honoured only with a number this process writes to `.turn`
                   in the data directory at start, and a client that sends one is disconnected.
                   Idle clients stay connected: the machine ends a server process whose socket is silent
@@ -143,7 +147,8 @@ TURN_DEADLOCK = 4096              # the session's next statement is to fail with
 TURN_LOCK_TIMEOUT = 8192          # ... with 55P03: it waited longer than --lock-timeout for a row
 TURN_RESIDENT = 16384             # from this BEGIN on, every page of table t stays in the process's memory
                                   # (v0.9.8; v0.9.9 sends it no more: see the server's 'l' report)
-PRIVATE_REPLIES = (b"w", b"l")    # the server's private messages to this process, kept from the client
+PRIVATE_REPLIES = (b"w", b"l", b"v")  # the server's private messages to this process, kept from the client
+                                  # (v0.9.11: 'v' = the login used a password verifier below 4096 iterations)
 KEEPALIVE_EVERY = 10.0            # seconds; the machine's limit is 30
 DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 PAGE_PREFIX = "कोषपृष्ठम्"                  # table-t page files: this + the page number in Devanagari digits
@@ -1133,6 +1138,8 @@ class Front:
                         self.keep_written(state, message)
                     elif message[:1] == b"l":
                         state["resident"] = message[5:6] == b"\x01"
+                    elif message[:1] == b"v":
+                        pass                                # v0.9.11: logged where it is first seen
                     else:
                         client.sendall(message)          # e.g. the FATAL of a session whose role was dropped
                 if done:
@@ -1270,6 +1277,11 @@ class Front:
                                 # v0.9.9: 1 = every page of table t is in this process's memory, 2 = lazy
                                 # loading has left pages on disk (then no statement may run without a turn)
                                 state["resident"] = message[5:6] == b"\x01"
+                            elif kind == b"v":
+                                # v0.9.11: the server cannot renew the verifier (SCRAM never shows it the password)
+                                name = user.decode("utf-8", "replace") if isinstance(user, bytes) else str(user)
+                                log("session %d: role %s logged in with a password verifier below 4096 iterations "
+                                    "(fix: ALTER ROLE %s PASSWORD '...'; kosha auth-weak lists such roles)" % (serial, name, name))
                             elif kind == b"E":
                                 turn_error = True
                                 if is_fatal(message):

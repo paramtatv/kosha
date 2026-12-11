@@ -1029,7 +1029,9 @@ EXTEOF
 
     # Release labels: everything that names the current release agrees with the file VERSION
     KOSHA_VERSION="$(cat VERSION)"
-    grep -q "^# कोषDB (KoshaDB) v$KOSHA_VERSION " README.md
+    # (since the README became a landing page, the long heading is in docs/reference.md)
+    grep -q "<b>KoshaDB v$KOSHA_VERSION</b>" README.md
+    grep -q "^# कोषDB (KoshaDB) v$KOSHA_VERSION " docs/reference.md
     grep -q "^## \[v$KOSHA_VERSION\] " CHANGELOG.md
     if grep -n "KoshaDB) v[0-9]" Makefile scripts/* tests/*.sh; then false; fi
 fi
@@ -1188,6 +1190,9 @@ echo "✓ Test 30: 64-page row pool (6,000+ rows, overflow pages 8..63, manifest
 . tests/groups/f10_proto.sh
 . tests/groups/p10_perf.sh
 . tests/groups/d10_dyn.sh
+. tests/groups/e11_proto.sh
+. tests/groups/x11_sessions.sh
+. tests/groups/s11_names.sh
 
 echo ""
-echo "ALL 65 KOSHADB v$(cat VERSION) SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"
+echo "ALL 68 KOSHADB v$(cat VERSION) SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"

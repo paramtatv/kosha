@@ -1,10 +1,16 @@
 > This is the full technical reference that used to be the README. Start at the [README](../README.md) for the overview.
 
-# कोषDB (KoshaDB) v0.9.10 — Unified Relational + `pgvector` + Apache AGE + Hybrid GraphRAG + Enterprise Auth (`SCRAM-SHA-256`, `Ed25519` `.pem` Keys, IPv4 Ringfencing, Tenant RLS & ChaCha20 TDE) in 100% Pure Sanskrit (Sassembly `v1.2.1`)
+# कोषDB (KoshaDB) v0.9.11 — Unified Relational + `pgvector` + Apache AGE + Hybrid GraphRAG + Enterprise Auth (`SCRAM-SHA-256`, `Ed25519` `.pem` Keys, IPv4 Ringfencing, Tenant RLS & ChaCha20 TDE) in 100% Pure Sanskrit (Sassembly `v1.2.1`)
 
 **कोषDB (`KoshaDB`)** is a **100% pure Sassembly** multi-model database engine combining **MVCC Relational Tables with Dynamic `CREATE TABLE`/`DROP TABLE` & 8 PostgreSQL Data Types (`सारणीकोषः`)**, **`pgvector`-compatible Vector Similarity & `IVFFlat` ANN (`सदिश-कोषः`)**, **Apache AGE-compatible Property Graphs & `cypher()` (`आलेख-कोषः`)**, and **Native Hybrid GraphRAG** — served live over official **`psql 17.12`** TCP (`pgwire` v3.0) with **zero Python, zero C, zero Rust runtime, zero OpenSSL, zero FPU/float dependencies** in the engine and server. (The optional host-side front end `scripts/kosha-front`, which serves several clients at once, signs client addresses and can terminate TLS, is a Python script that uses Python's `ssl` module. Since `v0.9.6` the server can also speak TLS 1.3 itself, in pure `.t1`.)
 
-With **v0.9.10**, KoshaDB spans **16 pure `.t1` engine modules, a pure `.t1` TLS 1.3 module, a dynamic-table SQL module + 1 live `pgwire` v3.0 TCP server** (`45,098` total lines compiled natively on **[Sassembly `v1.2.1`](https://github.com/paramtatv/sassembly)**):
+With **v0.9.11**, KoshaDB spans **16 pure `.t1` engine modules, a pure `.t1` TLS 1.3 module, a dynamic-table SQL module + 1 live `pgwire` v3.0 TCP server** (`45,224` total lines compiled natively on **[Sassembly `v1.2.1`](https://github.com/paramtatv/sassembly)**):
+- **New in `v0.9.11` (a small release; see [CHANGELOG.md](../CHANGELOG.md)):**
+  - **Room in the server image:** `sassembly-build` counts the names it keeps as well as the code, and refused the server above about 1,009,500 octets. The build copies now give module-private routines, parameters and locals short names (the sources keep theirs); the image is the same octets with or without them, and the limit moves to about 1,016,900 octets.
+  - **Describe answers with its Execute's error** (`42703`, `42P01`, `0A000`, `42501`) instead of NoData, still without running the statement. `DROP ROLE` answers `DROP ROLE`, `42704` for a missing role, and takes `IF EXISTS`.
+  - **Sessions:** `UPDATE t SET val2 = n`, `val1 = val2 ± n` and `val2 = val1 ± n` inside overlapping transactions. A login with a weak password verifier is reported to the operator.
+  - **Build and benchmarks:** `shake.py` refuses a missing, duplicate or digit-named module instead of leaving it out silently; `KOSHA_BENCH_PORT_BASE` moves the benchmark ports.
+  - **Known fault:** after 16 role slots have ever been used, `CREATE ROLE` answers success but creates nothing (listed under Known limits; not fixed in this release).
 - **New in `v0.9.10` (see [CHANGELOG.md](../CHANGELOG.md) for the limits of each):**
   - **No answer before a `FATAL`:** a statement that meets a damaged page, a failed tag or a missing page file sends only `FATAL XX001`, no rows and no tag (`v0.9.9` sent, for example, `INSERT 0 1` first). Without a key, a page file that the manifest says holds rows and that is missing or shorter than 40 octets is refused by the server and the CLI; `v0.9.9` read it as an empty page and lost its rows at the next write.
   - **Role statements inside transactions:** `CREATE`/`ALTER`/`DROP ROLE` and `CREATE RINGFENCE RULE` inside `BEGIN … COMMIT|ROLLBACK` follow the transaction; the catalog is saved in the same commit as the rows (`v0.9.9`: `25001`).
@@ -48,7 +54,7 @@ With **v0.9.10**, KoshaDB spans **16 pure `.t1` engine modules, a pure `.t1` TLS
   - **8 Native PostgreSQL Data Types + SQL `NULL`** with genuine `pgwire` Type OIDs: signed **`BIGINT`/`INT` (`OID 20`)**, **`BOOLEAN` (`OID 16`)**, exact fixed-point **`NUMERIC`/`DECIMAL` (`OID 1700`, scale 4, zero float drift)**, UTF-8 **`TEXT`/`VARCHAR` (`OID 25`)**, **`TIMESTAMP`/`DATE` (`OID 1114`)**, **`UUID` (`OID 2950`)**, **`JSONB`/`JSON` (`OID 3802`, with live `->> 'key'` extraction!)**, and **`BYTEA` (`OID 17`)**.
 - **`pgvector`-Compatible Vector Engine (`src/vector_store.t1` — `सदिशकोषः`):** Up to `512` quantized `int16` vectors × `32` dimensions (zero-FPU offset-binary arithmetic), `<->` (L2 Squared), `<=>` (Cosine Distance `0.0000`–`2.0000` via deterministic integer Newton-Raphson `वर्गमूलम्`), `<#>` (Negative Inner Product), **`O(N log K)` Binary Max-Heap Top-K KNN**, and **`IVFFlat` ANN Index** (K-Means + CSR posting lists + `probes`), persisted to `कोषसदिशः` with Castagnoli CRC-32C.
 - **Apache AGE-Compatible Property Graph Engine (`src/graph_store.t1` — `आलेखकोषः`):** Up to `512` labeled vertices & `2,048` directed labeled weighted edges, **`O(V + E)` CSR Adjacency Index**, bounded multi-hop **`MATCH (a)-[:LABEL*1..H]->(b)`**, unweighted **BFS `shortestPath`**, weighted **Dijkstra Binary Min-Heap shortest path**, and fixed-point **PageRank**, persisted to `कोषआलेखः` with Castagnoli CRC-32C.
-- **Native Hybrid GraphRAG + Live Official `psql 17.12` SQL (`src/pgwire.t1` → `build/kosha_pg.elf`, `984 KB`):** Official **`psql 17.12`** executes live Simple & Extended Query (`\bind`) SQL, `CREATE TABLE` / `DROP TABLE`, `INSERT INTO vecs`, `ORDER BY emb <-> / <=> '[...]' LIMIT K`, `cypher('g', $$ CREATE / MATCH / shortestPath / weightedShortestPath $$)`, `graphrag('[...]', k, hops)` streaming UTF-8 Devanagari/ASCII text from `पाठकोषः`, PLUS full relational `JOIN`, `GROUP BY HAVING`, UTF-8 `TEXT`, and ACID `BEGIN`/`COMMIT`/`ROLLBACK` — with bit-exact offline deterministic replay (`--events`)!
+- **Native Hybrid GraphRAG + Live Official `psql 17.12` SQL (`src/pgwire.t1` → `build/kosha_pg.elf`, `986 KB`):** Official **`psql 17.12`** executes live Simple & Extended Query (`\bind`) SQL, `CREATE TABLE` / `DROP TABLE`, `INSERT INTO vecs`, `ORDER BY emb <-> / <=> '[...]' LIMIT K`, `cypher('g', $$ CREATE / MATCH / shortestPath / weightedShortestPath $$)`, `graphrag('[...]', k, hops)` streaming UTF-8 Devanagari/ASCII text from `पाठकोषः`, PLUS full relational `JOIN`, `GROUP BY HAVING`, UTF-8 `TEXT`, and ACID `BEGIN`/`COMMIT`/`ROLLBACK` — with bit-exact offline deterministic replay (`--events`)!
 - **Full Enterprise Relational Core (`32,768` MVCC rows in 64 pages, `8 KB` UTF-8 `TEXT`):** Table-Driven Castagnoli CRC-32C, Active-Page Bitmap, `O(N log N)` Shell-Sort B+Tree, Binary Min-Heap Top-K, RBAC + RLS + RFC 8439 ChaCha20 TDE, 3-node Raft failover + split-brain fencing, Replica WAL, `PITR`, `pg_stat`, Snapshot Isolation (`SI`), Row-Level Locks + WFG DFS Deadlock Detector, and 3-Pass ARIES Crash Recovery.
 
 ---
@@ -199,13 +205,13 @@ xychart-beta
 ```
 *(Lower line = KoshaDB Native `arm64`; Upper reference line = Local PostgreSQL `17.12` as measured alongside each report, `23.0–32.0 ms`)*
 
-### 3. Codebase Composition (`45,098` Lines of 100% Pure Sassembly `.t1`) & RAM Footprint
+### 3. Codebase Composition (`45,224` Lines of 100% Pure Sassembly `.t1`) & RAM Footprint
 
 ```mermaid
 pie showData
-    title KoshaDB v0.9.10 Pure Sassembly Codebase by Module (Lines)
-    "pgwire.t1 (SQL/SCRAM/PEM/Ringfence/Sessions)" : 14139
-    "dyn_sql.t1 (Dynamic-Table SQL/Hash Index/Expressions)" : 6344
+    title KoshaDB v0.9.11 Pure Sassembly Codebase by Module (Lines)
+    "pgwire.t1 (SQL/SCRAM/PEM/Ringfence/Sessions)" : 14258
+    "dyn_sql.t1 (Dynamic-Table SQL/Hash Index/Expressions)" : 6351
     "tls13.t1 (TLS 1.3/x25519/P-256/AES-GCM/X.509)" : 5861
     "security.t1 (RBAC/RLS/Files at Rest/Journal)" : 3408
     "kosha.t1 (MVCC/ARIES/CLI/TPC-B)" : 3381
@@ -244,7 +250,7 @@ The figures below were measured on `v0.9.10` (median of 3 runs per tier, `2026-1
 
 | Metric / Workload (Verified Identical Output) | कोषDB (`KoshaDB` `v0.9.10` Native `arm64`) | PostgreSQL `17.12` (Same Host) | Speedup / Delta |
 |---|---|---|---|
-| **Binary / Install Footprint** | **`547 KB` ELF64 → `12M` Mach-O** (as printed by the scripts; `984 KB` `pgwire`, which includes TLS 1.3) | **`76.7 MB`** Homebrew bottle (`3,837` files) | **`~6.4×` smaller** |
+| **Binary / Install Footprint** | **`547 KB` ELF64 → `12M` Mach-O** (as printed by the scripts; `986 KB` `pgwire`, which includes TLS 1.3) | **`76.7 MB`** Homebrew bottle (`3,837` files) | **`~6.4×` smaller** |
 | **From-Source Full Compile** | **`6.18–6.32 s`** (`18,754` lines, 16 `.t1` engine modules via Stage 1) | `~2–6 minutes` (C multi-core build) | **`~20–60×` faster** |
 | **Workload A: 2-Table MVCC + Rollback + `VACUUM` + `JOIN` + `GROUP BY` + `ORDER BY`** | **`11.5 ms`** avg (`0.22–0.23 s` / 20 cold OS runs) | **`27.5 ms`** avg (`0.54–0.57 s` / 20 runs) | **`2.39×` faster** |
 | **Workload B: `1,000` Inserts + Index + `10,000` PK Lookups + `CHECKPOINT`** | **`16.0 ms`** avg (`175,075,000` sum) | **`46.0 ms`** avg | **`2.88×` faster** |
@@ -269,9 +275,9 @@ Every query below is cross-checked for **exact identical integer output** agains
 | **Q1–Q5 Combined (`400` complex queries / run, decorrelated Q5b)** | **`9.0 ms`** (**`2.01×` faster**) | `18.10 ms` | **`18.0 ms`** | **`41.0 ms`** (**`2.28×` faster**) |
 | **Q6: Mixed OLTP+OLAP (`200` MVCC `UPDATE` + `100` `DELETE` + `VACUUM` + `JOIN`)** | — | — | **`9.0 ms`** | **`29.0 ms`** (**`3.22×` faster**) |
 
-### Reproducing All 65 Test Groups & Head-to-Head PostgreSQL `17.12` Benchmarks
+### Reproducing All 68 Test Groups & Head-to-Head PostgreSQL `17.12` Benchmarks
 ```bash
-make test            # Runs all 65 test groups: SCRAM/.pem/Ed25519 auth, ringfence, RLS, audit, launcher, TLS (server and front end, passed through to several sessions; AES-256-GCM and name constraints), damaged and missing pages, role statements in transactions, durability, overlapping transactions across sessions, files at rest, crash points and the commit journal, unsupported statements, dynamic tables, extended protocol with bound parameters, Relational, 8 PG Types, 32K Pool, pgvector, Apache AGE, GraphRAG, replay & a check for assertions that set -e ignores
+make test            # Runs all 68 test groups: SCRAM/.pem/Ed25519 auth, ringfence, RLS, audit, launcher, TLS (server and front end, passed through to several sessions; AES-256-GCM and name constraints), damaged and missing pages, role statements in transactions, durability, overlapping transactions across sessions, files at rest, crash points and the commit journal, unsupported statements, dynamic tables, extended protocol with bound parameters, Relational, 8 PG Types, 32K Pool, pgvector, Apache AGE, GraphRAG, replay & a check for assertions that set -e ignores
 make postgresbench   # Runs PostgresBench-style TPC-B suite (KoshaDB native + PG17 pgbench -c 1/-c 8/-c 16 + live Simple & Extended TCP)
 make bench           # Spins up ephemeral local PostgreSQL 17.12 and runs Workloads A, B (1K) & C (4K) head-to-head
 make bench-complex   # Runs all 6 verified complex analytical & OLTP/OLAP queries (Q1-Q6) vs PostgreSQL 17.12
@@ -341,7 +347,7 @@ make serve-pg PGPORT=5432                 # Terminal 1: start live pgwire v3.0 T
 #   make cli ARGS="keygen-ed bot - 2 1" && scripts/kosha-psql --key bot.pem -U bot -h 127.0.0.1 -p 5432 -d kosha
 psql -h 127.0.0.1 -p 5432 -U paramtatv -d kosha -c "SELECT * FROM graphrag('[10,20,30,40]', 1, 2);"
 make replay-pg                            # Deterministically replay the live psql session offline!
-make test && make postgresbench           # Run all 65 test groups & PostgresBench-style benchmark vs PG 17.12
+make test && make postgresbench           # Run all 68 test groups & PostgresBench-style benchmark vs PG 17.12
 ```
 
 ---
@@ -377,6 +383,8 @@ make test && make postgresbench           # Run all 65 test groups & PostgresBen
 - [x] **v0.9.9 — Closing the v0.9.8 known limits:** damaged row pages refused instead of read as empty (the loss of committed rows was reproduced on `v0.9.8`), every commit journalled including roles, ring-fence rules and the audit log, missing or emptied recorded files and put-back directories detected at rest (`--anchor` records the write number), `val1 = val1 ± n` as a single-row write, lazy loading inside overlapping transactions and manifest rewrites without full reloads under `--sessions`, TLS pass-through with `--sessions`, P-256 at `79.6M` instead of `184.9M` instructions per client-certificate session, a hash index, `DISTINCT`, `HAVING`, `LIKE`, `RETURNING` and multi-row `INSERT` for dynamic tables, 16 typed parameters, casts and `\gdesc`. The `pgwire` sessions cost `1.9–3.6%` more instructions than in `v0.9.8`. See [CHANGELOG.md](../CHANGELOG.md).
 
 - [x] **v0.9.10 — Closing the v0.9.9 known limits:** no answer before a `FATAL` and missing page files refused without a key, role statements inside transactions, inserts into a nearly full page and large manifests without `40001` under `--sessions`, `val2 = val2 ± n`, a Describe that does not run the statement, real ParameterDescription types, more casts and integer ranges, `JOIN` with `GROUP BY`/aggregates/`ORDER BY` on table `t`, expressions, `ILIKE`, `DEFAULT VALUES` and JSONB compared by value for dynamic tables, `TLS_AES_256_GCM_SHA384` and name constraints in the server's TLS, and keyed writes at `1.71×` the plain cost with a sealed journal. Server image `1,007,936` octets. See [CHANGELOG.md](../CHANGELOG.md).
+
+- [x] **v0.9.11 — Room in the server image:** short names in the build copies (same image octets), Describe answers with its Execute's error, `DROP ROLE`, `val2` updates in overlapping transactions, weak verifiers reported at login, a loud module check in the build.
 
 ### Next (`v0.9.x` → `v1.0 GA`)
 - Writes that do not wait for each other at `COMMIT`, overlapping requests under TLS pass-through, RSA server keys and AES-CCM in the server's TLS, an index file that is not encrypted again on every write, put-backs detected without an `--anchor` record, `INSERT … SELECT`, subqueries, joins with table `t` and expressions compiled once per statement for dynamic tables, HNSW multi-layer vector graph, and unbounded multi-GB `fdatasync` NVMe pages (`100K`–`1M+` accounts).

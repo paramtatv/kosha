@@ -66,7 +66,7 @@ measure_kosha "Graph Bench: 500V/2000E CSR + 100x 2-hop + 50x BFS/Dijk + PR" "gb
 echo ""
 echo "--- 2. Local $("$PG_BIN/postgres" --version) + pgvector 0.8.7 (Exact Cross-Check & Timing) ---"
 "$PG_BIN/initdb" -D "$BENCH_DIR/pgdata" --no-locale -E UTF8 --auth=trust >/dev/null 2>&1
-PGPORT=15545
+PGPORT=$(( ${KOSHA_BENCH_PORT_BASE:-15543} + 2 ))   # v0.9.11: overridable, see tests/bench.sh
 "$PG_BIN/pg_ctl" -D "$BENCH_DIR/pgdata" -o "-p $PGPORT -k $BENCH_DIR -c listen_addresses=127.0.0.1" -l "$BENCH_DIR/pg.log" start >/dev/null 2>&1
 PG_RUNNING=1
 "$PG_BIN/createdb" -h 127.0.0.1 -p "$PGPORT" vgdb

@@ -6328,8 +6328,9 @@
 
 ॰ Describe (extended protocol) of a statement that is not run yet. Returns 2 with the RowDescription in
 ॰ out[0..olen) when it is a SELECT on a dynamic table whose select list is valid and which this session may
-॰ read; any other value means "nothing to describe here" (the error, if there is one, is reported when the
-॰ statement is executed).
+॰ read; v0.9.11: 1 with the ErrorResponse in out[0..olen) when its select list or FROM is refused, 4 when
+॰ this session may not read the table (the caller answers 42501 without an audit entry: nothing is run);
+॰ 0 = nothing to describe here.
 सार्वजनिक वृत्तिः विवरणम् आदाय न ॱॱ अङ्कः अन्तः अ८ ऽ पकय ॱॱ अङ्कः अन्तः अ८ ऽ थ ॱॱ न६४ ऽ कब ॱॱ न६४ ऽ ढटतटबचघ ॱॱ न६४ ऽ घचधब ॱॱ न६४ ददाति न६४ आदि
     चरः अव ॱॱ न६४ भवति ० ।
     केवलविवरणम् भवति १ ।
@@ -6337,6 +6338,12 @@
     केवलविवरणम् भवति ० ।
     यदि प समम् २ आदि
         प्रत्यागमनम् २ ।
+    इति
+    यदि प समम् १ आदि
+        प्रत्यागमनम् १ ।
+    इति
+    यदि प समम् ४ आदि
+        प्रत्यागमनम् ४ ।
     इति
     उत्तरदै भवति ० ।
     प्रत्यागमनम् ० ।

@@ -5,7 +5,7 @@
 #  (b) a manifest over 1,280 octets (next transaction id above 150) is re-read alone when it changes under
 #      open transactions (v0.9.9's server read every page again instead, and open transactions got 40001)
 #  (c) UPDATE t SET val2 = val2 + n | val2 - n WHERE id = k: simple and extended protocol, 22003 out of range,
-#      val2 = n and other expressions still refused, ROLLBACK, the CLI reads the same rows; a role below ADMIN
+#      other expressions still refused (v0.9.11: val2 = n, val1 = val2 ± n, val2 = val1 ± n work), ROLLBACK, the CLI reads the same rows; a role below ADMIN
 #      cannot move a row out of its department (42501); under --sessions it is a single-row statement
 # Sourced by tests/run_tests.sh; uses TEST_DIR and PG_BIN. Ports 19150-19159.
 if [ -n "$PG_BIN" ]; then
@@ -47,13 +47,15 @@ if [ -n "$PG_BIN" ]; then
     # no page holds more than 512 rows: the CLI loads every page and counts the same rows
     [ "$(a10_count "$A10_I")" = "पङ्क्तिगणः $(echo "$A10_SUM" | cut -d'|' -f1) | योगफलम् $(echo "$A10_SUM" | cut -d'|' -f2)" ]
 
-    # --- (b) a manifest over 1,280 octets: 160 CLI writes (one transaction id each), then 3,500 rows
+    # --- (b) a manifest over 1,280 octets: 160 CLI writes (one transaction id each), then 3,900 rows (v0.9.11; was 3,500)
     A10_M="$TEST_DIR/a10_manifest"; mkdir -p "$A10_M"
     for i in $(seq 1 160); do YANTRA_STEPS=20000000 YANTRA_FILES="$A10_M" sassembly-run build/kosha_t1.elf insert $((200000 + i)) 1 1 > /dev/null 2>&1 || true; done
-    a10_cli "$A10_M" bench-ops 3500 | grep -q "निवेशाः"
+    # v0.9.11: 3,900 (with the 160 rows above about 507 in each home page), so the first few inserts bring an
+    # overflow page into use while the 7 updating clients run (see tests/groups/sessions3.sh (f))
+    a10_cli "$A10_M" bench-ops 3900 | grep -q "निवेशाः"
     [ "$(wc -c < "$A10_M/कोषसूची" | tr -d ' ')" -gt 1280 ]
     A10_BASE=$(a10_cli "$A10_M" select 0 | grep -a -o 'पङ्क्तिगणः [0-9]*' | cut -d' ' -f2)
-    [ "$A10_BASE" -ge 3660 ]
+    [ "$A10_BASE" -ge 4060 ]
     a10_front "$A10_M" 19151
     seq 100001 101500 | sed 's/.*/INSERT INTO t VALUES (&, 1, 1);/' > "$TEST_DIR/a10_manifest_ins.sql"
     printf '%s\n' '\set a random(1, 950)' '\set b :a + random(1, 50)' '\set d random(1, 5000)' 'BEGIN;' 'UPDATE t SET val1 = :d WHERE id = :a;' 'SELECT * FROM t WHERE id = :a;' 'UPDATE t SET val1 = :d WHERE id = :b;' 'COMMIT;' > "$TEST_DIR/a10_manifest.sql"
@@ -83,10 +85,11 @@ if [ -n "$PG_BIN" ]; then
     [ "$(a10_q 19152 -c "UPDATE t SET val2 = val2 + 1 WHERE id = 66999;")" = "UPDATE 0" ]
     [[ "$(a10_q 19152 -c "UPDATE t SET val2 = val2 - 11 WHERE id = 66002;")" == *"integer out of range"* ]]
     [[ "$(a10_q 19152 -c "UPDATE t SET val2 = val2 + 2147483647 WHERE id = 66002;")" == *"integer out of range"* ]]
-    # still refused: a constant, the other column, other operators
-    [[ "$(a10_q 19152 -c "UPDATE t SET val2 = 3 WHERE id = 66002;")" == *"ERROR"* ]]
-    [[ "$(a10_q 19152 -c "UPDATE t SET val2 = val1 + 1 WHERE id = 66002;")" == *"ERROR"* ]]
-    [[ "$(a10_q 19152 -c "UPDATE t SET val1 = val2 + 1 WHERE id = 66002;")" == *"ERROR"* ]]
+    # still refused: the other column without +/- n, other operators (v0.9.11 accepts val2 = n and
+    # val2 = val1 +/- n, val1 = val2 +/- n: tests/groups/x11_sessions.sh)
+    [[ "$(a10_q 19152 -c "UPDATE t SET val2 = val1 WHERE id = 66002;")" == *"ERROR"* ]]
+    [[ "$(a10_q 19152 -c "UPDATE t SET val1 = val2 WHERE id = 66002;")" == *"ERROR"* ]]
+    [[ "$(a10_q 19152 -c "UPDATE t SET val2 = val1 * 2 WHERE id = 66002;")" == *"ERROR"* ]]
     [[ "$(a10_q 19152 -c "UPDATE t SET val2 = val2 * 2 WHERE id = 66002;")" == *"ERROR"* ]]
     [ "$(a10_q 19152 -c "SELECT * FROM t WHERE id = 66002;")" = "66002|100|10" ]
     A10_OUT=$(a10_q 19152 -c "BEGIN;" -c "UPDATE t SET val2 = val2 + 7 WHERE id = 66003;" -c "SELECT val2 FROM t WHERE id = 66003;" -c "ROLLBACK;" -c "SELECT val2 FROM t WHERE id = 66003;" | tr '\n' ' ')

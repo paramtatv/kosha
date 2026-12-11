@@ -67,7 +67,7 @@ if [ -n "$PG_BIN" ]; then
     echo ""
     echo "--- 2. Local $("$PG_BIN/postgres" --version) (Exact Result Cross-Check + Pure In-Engine & End-to-End Timing) ---"
     "$PG_BIN/initdb" -D "$BENCH_DIR/pgdata" --no-locale -E UTF8 --auth=trust >/dev/null 2>&1
-    PGPORT=15544
+    PGPORT=$(( ${KOSHA_BENCH_PORT_BASE:-15543} + 1 ))   # v0.9.11: overridable, see tests/bench.sh
     "$PG_BIN/pg_ctl" -D "$BENCH_DIR/pgdata" -o "-p $PGPORT -k $BENCH_DIR -c listen_addresses=127.0.0.1" -l "$BENCH_DIR/pg.log" start >/dev/null 2>&1
     PG_RUNNING=1
     "$PG_BIN/createdb" -h 127.0.0.1 -p "$PGPORT" cbench

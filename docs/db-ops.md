@@ -81,7 +81,7 @@ These sizes suit stores that sit close to the application: one per agent, tenant
 ```bash
 make cli ARGS="tables-check"      # inspect the dynamic-table store
 make cli ARGS="tables-repair"     # salvage a damaged dynamic-table store
-make test                         # all 65 test groups
+make test                         # all 68 test groups
 make postgresbench                # TPC-B: KoshaDB and PostgreSQL 17.12 pgbench
 make bench                        # relational workloads A, B (1K) and C (4K)
 make bench-complex                # analytical and mixed queries Q1–Q6

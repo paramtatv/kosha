@@ -330,7 +330,7 @@ ready I
 tag ALTER ROLE
 err 42P01 relation does not exist
 ready I
-tag DROP TABLE
+tag DROP ROLE
 err 42P01 relation does not exist
 ready I
 tag BEGIN

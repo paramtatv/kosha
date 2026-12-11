@@ -90,7 +90,7 @@ END {
 echo ""
 echo "--- TIER 1B: Official PostgreSQL 17.12 pgbench (TPC-B -M prepared, Scale 1 & Scale 10) ---"
 "$PG_BIN/initdb" -D "$BENCH_DIR/pgdata" --no-locale -E UTF8 --auth=trust >/dev/null 2>&1
-PGPORT=15548
+PGPORT=$(( ${KOSHA_BENCH_PORT_BASE:-15543} + 5 ))   # v0.9.11: overridable, see tests/bench.sh
 "$PG_BIN/pg_ctl" -D "$BENCH_DIR/pgdata" -o "-p $PGPORT -k $BENCH_DIR -c listen_addresses=127.0.0.1 -c shared_buffers=256MB -c max_connections=100" -l "$BENCH_DIR/pg.log" start >/dev/null 2>&1
 PG_RUNNING=1
 "$PG_BIN/createdb" -h 127.0.0.1 -p "$PGPORT" pgbenchdb
@@ -186,11 +186,14 @@ run_kosha_wire() {
     echo "$t"
 }
 
-T_K_WIRE=$(run_kosha_wire 15449 "$WIRE_SQL" "kwire50")
+# KoshaDB wire ports: 15449-15451, or KOSHA_BENCH_PORT_BASE + 6..8
+KWIRE_PORT=15449
+if [ -n "${KOSHA_BENCH_PORT_BASE:-}" ]; then KWIRE_PORT=$((KOSHA_BENCH_PORT_BASE + 6)); fi
+T_K_WIRE=$(run_kosha_wire "$KWIRE_PORT" "$WIRE_SQL" "kwire50")
 K50_STEPS=$(awk '/^steps:/{print $2}' "$BENCH_DIR/kwire50.err")
-T_K_500=$(run_kosha_wire 15450 "$WIRE500_SQL" "kwire500")
+T_K_500=$(run_kosha_wire "$((KWIRE_PORT + 1))" "$WIRE500_SQL" "kwire500")
 K500_STEPS=$(awk '/^steps:/{print $2}' "$BENCH_DIR/kwire500.err")
-T_K_EXT=$(run_kosha_wire 15451 "$WIRE_EXT_SQL" "kwireext")
+T_K_EXT=$(run_kosha_wire "$((KWIRE_PORT + 2))" "$WIRE_EXT_SQL" "kwireext")
 KEXT_STEPS=$(awk '/^steps:/{print $2}' "$BENCH_DIR/kwireext.err")
 
 awk -v tpg="$T_PG_WIRE" -v tk="$T_K_WIRE" -v s50="$K50_STEPS" \

@@ -28,15 +28,23 @@ echo ""
 echo "--- 1. Native Stage 1 15-Module Compile (sassembly-build) ---"
 # v0.9.9: as `make build` does, the image is compiled from copies without the routines the CLI never calls
 # (tools/build/shake.py); the timed step is the compile itself
-python3 tools/build/shake.py --entry कोषः मुख्यम् --out build/t1_src $ENGINE_SRCS > /dev/null
+# v0.9.11: compiled into a temporary directory; the benchmark no longer rewrites build/kosha_t1.elf or
+# build/t1_src (it runs the image `make build` made, and says so when that image is not the one the sources give)
+BUILD_TMP=$(mktemp -d "${TMPDIR:-/tmp}/kosha_bench_build.XXXXXX")
+python3 tools/build/shake.py --entry कोषः मुख्यम् --out "$BUILD_TMP/t1_src" $ENGINE_SRCS > /dev/null 2>&1
 ENGINE_SHAKEN=""
-for f in $ENGINE_SRCS; do ENGINE_SHAKEN="$ENGINE_SHAKEN build/t1_src/$(basename "$f")"; done
-BUILD_OUT=$(/usr/bin/time -p sassembly-build --entry कोषः मुख्यम् -o build/kosha_t1.elf $ENGINE_SHAKEN 2>&1) || {
+for f in $ENGINE_SRCS; do ENGINE_SHAKEN="$ENGINE_SHAKEN $BUILD_TMP/t1_src/$(basename "$f")"; done
+BUILD_OUT=$(/usr/bin/time -p sassembly-build --entry कोषः मुख्यम् -o "$BUILD_TMP/kosha_t1.elf" $ENGINE_SHAKEN 2>&1) || {
     echo "bench: sassembly-build failed. Its output:" >&2
     echo "$BUILD_OUT" >&2
+    rm -rf "$BUILD_TMP"
     exit 1
 }
 grep -E "^(real|user|sys)" <<< "$BUILD_OUT"
+if ! cmp -s "$BUILD_TMP/kosha_t1.elf" build/kosha_t1.elf; then
+    echo "bench: note: build/kosha_t1.elf differs from what the sources compile to (run make build); measuring build/kosha_t1.elf"
+fi
+rm -rf "$BUILD_TMP"
 
 BENCH_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kosha_v07_pgbench.XXXXXX")
 PG_RUNNING=0
@@ -106,9 +114,10 @@ if [ -n "$PG_BIN" ]; then
     echo "--- 3. Local $("$PG_BIN/postgres" --version) (Same Apple Silicon Host, Dedicated Ephemeral Cluster) ---"
     "$PG_BIN/initdb" -D "$BENCH_DIR/pgdata" --no-locale -E UTF8 --auth=trust > "$BENCH_DIR/initdb.out" 2>&1 || {
         echo "bench: initdb failed:" >&2; cat "$BENCH_DIR/initdb.out" >&2; exit 1; }
-    PGPORT=15543
-    # the port is fixed: a PostgreSQL left over from an interrupted run, or a second benchmark running at the
-    # same time, makes this start fail (seen as a bare "Error 1" before v0.9.8)
+    # v0.9.11: KOSHA_BENCH_PORT_BASE moves every benchmark port (bench.sh base+0, bench_complex.sh +1,
+    # bench_vec_graph.sh +2, postgresbench.sh +5 and +6..+8); unset, the ports are those of earlier releases.
+    # A PostgreSQL left over from an interrupted run, or a second benchmark on the same port, makes this start fail.
+    PGPORT=$(( ${KOSHA_BENCH_PORT_BASE:-15543} + 0 ))
     "$PG_BIN/pg_ctl" -D "$BENCH_DIR/pgdata" -o "-p $PGPORT -k $BENCH_DIR -c listen_addresses=127.0.0.1" -l "$BENCH_DIR/pg.log" start > "$BENCH_DIR/pg_ctl.out" 2>&1 || {
         echo "bench: the PostgreSQL cluster did not start on port $PGPORT (is another one using it?):" >&2
         cat "$BENCH_DIR/pg_ctl.out" "$BENCH_DIR/pg.log" >&2 2>/dev/null || true
