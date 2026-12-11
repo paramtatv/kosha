@@ -1,0 +1,96 @@
+<img src="../assets/readme/banner-dbops.png" alt="DB Ops" width="100%">
+
+# DB Ops
+
+How to run KoshaDB day to day: building, serving, several clients, transactions and locks, errors, checks, tests and benchmarks.
+
+## Contents
+1. [Build and start](#1-build-and-start)
+2. [Serving several clients](#2-serving-several-clients)
+3. [Transactions, MVCC and locks](#3-transactions-mvcc-and-locks)
+4. [Error codes you will see](#4-error-codes-you-will-see)
+5. [SQL you can use](#5-sql-you-can-use)
+6. [Capacity](#6-capacity)
+7. [Checks, tests and benchmarks](#7-checks-tests-and-benchmarks)
+
+## 1. Build and start
+
+```bash
+make build                     # CLI (kosha_t1.elf) and pgwire server (kosha_pg.elf); the build step needs python3
+make run                       # create the CRC-32C database in ./data
+make serve-pg PGPORT=5432      # serve one session (and record it for replay)
+scripts/kosha-serve --port 5432 --loop    # keep accepting sessions
+```
+
+The Sassembly machine has no clock, entropy source or file access outside its data directory. The launcher (`scripts/kosha-serve`) supplies them: it creates `.entropy` once, rewrites `.clock` every second, and hands a master key in through the machine's input window when you pass `--key-file`.
+
+## 2. Serving several clients
+
+```bash
+scripts/kosha-serve --port 5432 --front 127.0.0.1:6432 --sessions 8     # e.g. for pgbench -c 8
+```
+
+- With `--front`, a front end (`scripts/kosha-front`) accepts clients and runs up to N sessions.
+- Single `SELECT`s run side by side. Transactions overlap, single-row statements on table `t` take row locks in the front end, and each `COMMIT` is written one at a time.
+- `--serial-transactions` restores the older one-transaction-at-a-time behaviour.
+- TLS can be passed through to several sessions with `--engine-tls --sessions N`.
+
+## 3. Transactions, MVCC and locks
+
+- **MVCC and snapshot isolation:** each statement sees a consistent snapshot; readers do not block writers.
+- **Row locks and deadlocks:** a wait-for-graph detector (`src/locks.t1`) finds cycles and aborts one transaction. Since v0.9.9, `UPDATE t SET val1 = val1 + n` takes its row lock at once; in an 8-session transfer test this cut deadlocks from 2,802 to 260 and raised commits from 54.2/s to 185.9/s.
+- **Commits:** every commit goes through one journal, `कोषदैनिकी`, so all the files it changes are written together ([Disaster recovery](disaster-recovery.md)).
+- **Recovery:** 3-pass ARIES (analysis, redo, undo) in `src/kosha.t1`.
+
+## 4. Error codes you will see
+
+KoshaDB uses PostgreSQL's SQLSTATE codes, so client retry logic carries over:
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `40P01` | deadlock detected | retry the transaction |
+| `55P03` | lock not available (timeout) | retry later |
+| `40001` | serialization failure | retry the transaction |
+| `42501` | insufficient privilege (RBAC) | check the role's grants |
+| `XX001` | damaged data: a page, tag or manifest failed its check | stop and restore; see [Disaster recovery](disaster-recovery.md) |
+| `22003` | numeric value out of range | fix the value |
+
+## 5. SQL you can use
+
+- **Types:** `BIGINT`/`INT`, `BOOLEAN`, `NUMERIC`/`DECIMAL` (scale 4), `TEXT`/`VARCHAR`, `TIMESTAMP`/`DATE`, `UUID`, `JSONB`/`JSON` (with `->>`), `BYTEA`, and `NULL`, with real PostgreSQL type OIDs.
+- **Tables:** `CREATE TABLE`/`DROP TABLE` with `PRIMARY KEY`, `UNIQUE` (hash index) and `NOT NULL`; multi-row and column-list `INSERT`, `INSERT … DEFAULT VALUES`, `UPDATE`, `DELETE` and `RETURNING`.
+- **Queries:** `WHERE` with `AND`/`OR`/`NOT`/`IN`/`BETWEEN`/`LIKE`/`ILIKE`, expressions and `COALESCE`/`LOWER`/`UPPER`/`LENGTH`, `DISTINCT`, `GROUP BY`, `HAVING`, aggregates, `ORDER BY`/`LIMIT`/`OFFSET`, one inner join, and `->>` on JSONB.
+- **Protocol:** simple and extended query (Parse, Bind, Describe, Execute, Close, Sync) with up to 16 parameters, parameter types from Parse, common casts and psql `\gdesc`.
+
+The [full reference](reference.md) and [CHANGELOG.md](../CHANGELOG.md) list everything, with the exact limits of each release.
+
+## 6. Capacity
+
+| Store | Capacity |
+|---|---|
+| Relational pool (table `t`) | 32,768 MVCC rows in 64 pages, held in memory |
+| Dynamic tables | 32,768 rows / 4 MB in total |
+| Vectors | 512 vectors × 32 dimensions |
+| Graph | 512 vertices, 2,048 edges |
+| Text | 8 KB UTF-8 values |
+
+These sizes suit stores that sit close to the application: one per agent, tenant, device or feature.
+
+## 7. Checks, tests and benchmarks
+
+```bash
+make cli ARGS="tables-check"      # inspect the dynamic-table store
+make cli ARGS="tables-repair"     # salvage a damaged dynamic-table store
+make test                         # all 65 test groups
+make postgresbench                # TPC-B: KoshaDB and PostgreSQL 17.12 pgbench
+make bench                        # relational workloads A, B (1K) and C (4K)
+make bench-complex                # analytical and mixed queries Q1–Q6
+make bench-vec-graph              # vector 500×16d and graph 500V/2,000E
+```
+
+<img src="../assets/readme/benchmarks.png" alt="Benchmarks" width="100%">
+
+Results, methods and the full comparison with PostgreSQL 17.12, including where PostgreSQL leads, are in [BENCHMARKS.md](../BENCHMARKS.md).
+
+---
+[Guides](README.md) · [README](../README.md) · [Full reference](reference.md)
