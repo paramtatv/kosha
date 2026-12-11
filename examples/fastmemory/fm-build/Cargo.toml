@@ -1,0 +1,10 @@
+[package]
+name = "fm-build"
+version = "0.1.0"
+edition = "2021"
+
+# FastMemory embedded as a library: parser + clustering only, no network code.
+# The measurements in this folder used this exact commit (built from a local checkout of it).
+[dependencies]
+fastmemory = { git = "https://github.com/fastbuilderai/memory", rev = "8989fa5c4fbd454baa5128ff42d680212f0d5668", default-features = false }
+serde_json = "1"

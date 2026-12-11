@@ -134,3 +134,4 @@ if __name__ == "__main__":
     banner("banner-security", "DOCS · SECURITY OPS", "Security, <i>built in</i>", "SCRAM, Ed25519 keys, TLS 1.3, ChaCha20 at rest, RLS, ring-fence, audit.", "⚿")
     banner("banner-dbops", "DOCS · DB OPS", "Running KoshaDB <i>day to day</i>", "Sessions, locks, MVCC, checkpoints, table checks, benchmarks.", "⋈")
     banner("banner-dr", "DOCS · DISASTER RECOVERY", "Survive the <i>bad day</i>", "One journal, CRC-32C, crash sweeps, anchors, Raft failover and PITR.", "↺")
+    banner("banner-fastmemory", "DOCS · FASTMEMORY", "FastMemory graphs in <i>KoshaDB</i>", "Typo-tolerant recall, then SQL and Cypher structure in one engine.", "⌘")

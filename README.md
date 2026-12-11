@@ -67,6 +67,7 @@ The whole engine is **45,224 lines** of Sassembly: 16 engine modules, a TLS 1.3 
 | [Security Ops](docs/security-ops.md) | SCRAM-SHA-256, Ed25519 keys, TLS 1.3, ChaCha20 at rest, key rotation, roles, ring-fence rules, tenant RLS, hash-chained audit |
 | [DB Ops](docs/db-ops.md) | Running the server, sessions and the front end, MVCC and locks, error codes, checks, tests and benchmarks |
 | [Disaster recovery](docs/disaster-recovery.md) | The commit journal, CRC-32C, crash sweeps, damaged-page refusal, rollback anchors, replay, Raft failover and PITR |
+| [FastMemory graphs](docs/fastmemory.md) | Load FastMemory topology graphs and query them with SQL and Cypher, with three measured examples |
 | [Full reference](docs/reference.md) | The complete technical reference: every feature, release notes summary, mapping to Postgres, pgvector and AGE |
 
 ## The Sanskrit stack
