@@ -4,6 +4,7 @@
 
 T1_SRCS  := src/crc32c.t1 src/crypto.t1 src/ed25519.t1 src/btree.t1 src/locks.t1 src/security.t1 src/tde_admin.t1 src/auth_catalog.t1 src/ha_raft.t1 src/complex_bench.t1 src/text_store.t1 src/vector_store.t1 src/graph_store.t1 src/schema_catalog.t1 src/dyn_admin.t1 src/kosha.t1
 T1_ELF   := build/kosha_t1.elf
+SHAKE_ELF := build/shake.elf
 T1_SHAKEN_DIR := build/t1_src
 T1_SHAKEN := $(addprefix $(T1_SHAKEN_DIR)/,$(notdir $(T1_SRCS)))
 PG_SRCS  := src/crc32c.t1 src/crypto.t1 src/ed25519.t1 src/tls13.t1 src/security.t1 src/auth_catalog.t1 src/text_store.t1 src/vector_store.t1 src/graph_store.t1 src/schema_catalog.t1 src/dyn_sql.t1 src/pgwire.t1
@@ -32,23 +33,30 @@ all: build
 
 build: $(T1_ELF) $(PG_ELF)
 
-# v0.9.9: the CLI image is built the same way (tools/build/shake.py), without the routines only the server
-# calls. sassembly-run translates the image into the native Mach-O binary it caches in ~/.cache/sassembly-native
-# (about 21 octets of native code per octet of image), and every CLI start maps that binary.
-$(T1_ELF): $(T1_SRCS) tools/build/shake.py
+# The build step (tools/build/shake, a Sassembly program: tools/build/shake.t1 -> build/shake.elf) writes copies of
+# the sources without the routines the image never calls. build/shake.elf is committed, so a build needs only the
+# Sassembly package; it is rebuilt here when tools/build/shake.t1 changes.
+$(SHAKE_ELF): tools/build/shake.t1
 	@mkdir -p build
-	python3 tools/build/shake.py --entry कोषः मुख्यम् --out $(T1_SHAKEN_DIR) $(T1_SRCS)
+	sassembly-build --entry झटकः मुख्यम् -o $(SHAKE_ELF) tools/build/shake.t1
+
+# v0.9.9: the CLI image is built the same way, without the routines only the server calls. sassembly-run
+# translates the image into the native Mach-O binary it caches in ~/.cache/sassembly-native (about 21 octets of
+# native code per octet of image), and every CLI start maps that binary.
+$(T1_ELF): $(T1_SRCS) $(SHAKE_ELF) tools/build/shake
+	@mkdir -p build
+	tools/build/shake --entry कोषः मुख्यम् --out $(T1_SHAKEN_DIR) $(T1_SRCS)
 	sassembly-build --entry कोषः मुख्यम् -o $(T1_ELF) $(T1_SHAKEN)
 
 # The server image is built from copies of the sources in which the routines the server never calls are
-# blanked out (tools/build/shake.py): sassembly-build keeps every routine it is given and refuses an image
+# blanked out (tools/build/shake): sassembly-build keeps every routine it is given and refuses an image
 # above 1 MiB of code, and the modules shared with the CLI hold routines only the CLI uses.
 # v0.9.11: --short-names gives the server's module-private routines short names in those copies. sassembly-build
 # also refuses (status 1024) when the routine names it keeps pass a size it does not report; the image itself is
 # the same octets with or without short names.
-$(PG_ELF): $(PG_SRCS) tools/build/shake.py
+$(PG_ELF): $(PG_SRCS) $(SHAKE_ELF) tools/build/shake
 	@mkdir -p build
-	python3 tools/build/shake.py --short-names --entry पोजालम् मुख्यम् --out $(PG_SHAKEN_DIR) $(PG_SRCS)
+	tools/build/shake --short-names --entry पोजालम् मुख्यम् --out $(PG_SHAKEN_DIR) $(PG_SRCS)
 	sassembly-build --entry पोजालम् मुख्यम् -o $(PG_ELF) $(PG_SHAKEN)
 
 run: $(T1_ELF)

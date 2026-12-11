@@ -27,11 +27,11 @@ echo "Stage 1 ELF64    : $(wc -c < build/kosha_t1.elf | tr -d ' ') bytes (engine
 echo ""
 echo "--- 1. Native Stage 1 15-Module Compile (sassembly-build) ---"
 # v0.9.9: as `make build` does, the image is compiled from copies without the routines the CLI never calls
-# (tools/build/shake.py); the timed step is the compile itself
+# (tools/build/shake); the timed step is the compile itself
 # v0.9.11: compiled into a temporary directory; the benchmark no longer rewrites build/kosha_t1.elf or
 # build/t1_src (it runs the image `make build` made, and says so when that image is not the one the sources give)
 BUILD_TMP=$(mktemp -d "${TMPDIR:-/tmp}/kosha_bench_build.XXXXXX")
-python3 tools/build/shake.py --entry कोषः मुख्यम् --out "$BUILD_TMP/t1_src" $ENGINE_SRCS > /dev/null 2>&1
+tools/build/shake --entry कोषः मुख्यम् --out "$BUILD_TMP/t1_src" $ENGINE_SRCS > /dev/null 2>&1
 ENGINE_SHAKEN=""
 for f in $ENGINE_SRCS; do ENGINE_SHAKEN="$ENGINE_SHAKEN $BUILD_TMP/t1_src/$(basename "$f")"; done
 BUILD_OUT=$(/usr/bin/time -p sassembly-build --entry कोषः मुख्यम् -o "$BUILD_TMP/kosha_t1.elf" $ENGINE_SHAKEN 2>&1) || {

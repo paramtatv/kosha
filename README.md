@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>KoshaDB v0.9.11</b> · MIT licence · written in <a href="https://github.com/paramtatv/sassembly">Sassembly v1.2.1</a> ·
+  <b>KoshaDB v0.9.12</b> · MIT licence · written in <a href="https://github.com/paramtatv/sassembly">Sassembly v1.2.1</a> ·
   <a href="docs/README.md">Docs</a> · <a href="BENCHMARKS.md">Benchmarks</a> · <a href="CHANGELOG.md">Changelog</a> ·
   <a href="https://youtu.be/Y5tyoY4Mj2U">Demo video</a> · <a href="https://discord.gg/XvYvXR8HAh">Study group</a>
 </p>
@@ -16,7 +16,7 @@
 
 ## Quickstart
 
-You need the [Sassembly v1.2.1 native package](https://github.com/paramtatv/sassembly#install) for your platform and `python3` for the build step.
+You need the [Sassembly v1.2.1 native package](https://github.com/paramtatv/sassembly#install) for your platform. Nothing else is needed to build: the build step (`tools/build/shake`) is itself a Sassembly program. The optional front end `scripts/kosha-front` and the test suite use `python3`.
 
 ```bash
 make build                                   # compile the CLI and the pgwire server

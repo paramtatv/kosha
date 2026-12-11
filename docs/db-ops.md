@@ -16,7 +16,7 @@ How to run KoshaDB day to day: building, serving, several clients, transactions 
 ## 1. Build and start
 
 ```bash
-make build                     # CLI (kosha_t1.elf) and pgwire server (kosha_pg.elf); the build step needs python3
+make build                     # CLI (kosha_t1.elf) and pgwire server (kosha_pg.elf); needs only the Sassembly package
 make run                       # create the CRC-32C database in ./data
 make serve-pg PGPORT=5432      # serve one session (and record it for replay)
 scripts/kosha-serve --port 5432 --loop    # keep accepting sessions

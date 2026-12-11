@@ -1,5 +1,5 @@
 # Test group "s11_names" (v0.9.11): short names in the build copies change nothing in the image.
-# tools/build/shake.py --short-names gives module-private routines, parameters and locals short names in the
+# tools/build/shake --short-names gives module-private routines, parameters and locals short names in the
 # copies sassembly-build compiles (it refuses the server image when the names it keeps pass a size it does not
 # report). The CLI image is built from the same sources with and without short names: the two images must be
 # the same octets, and quoted text (उक्तम् ... इति), comments and the originals must keep their names.
@@ -10,8 +10,8 @@ mkdir -p "$S11_D"
 S11_SRCS=(src/crc32c.t1 src/crypto.t1 src/ed25519.t1 src/btree.t1 src/locks.t1 src/security.t1 src/tde_admin.t1
     src/auth_catalog.t1 src/ha_raft.t1 src/complex_bench.t1 src/text_store.t1 src/vector_store.t1 src/graph_store.t1
     src/schema_catalog.t1 src/dyn_admin.t1 src/kosha.t1)
-python3 tools/build/shake.py --entry कोषः मुख्यम् --out "$S11_D/long" "${S11_SRCS[@]}" 2> "$S11_D/long.err"
-python3 tools/build/shake.py --short-names --entry कोषः मुख्यम् --out "$S11_D/short" "${S11_SRCS[@]}" 2> "$S11_D/short.err"
+tools/build/shake --entry कोषः मुख्यम् --out "$S11_D/long" "${S11_SRCS[@]}" 2> "$S11_D/long.err"
+tools/build/shake --short-names --entry कोषः मुख्यम् --out "$S11_D/short" "${S11_SRCS[@]}" 2> "$S11_D/short.err"
 grep -q "short names for [1-9][0-9]* routines and [1-9][0-9]* parameters/locals" "$S11_D/short.err"
 S11_LONG=(); S11_SHORT=()
 for s11_f in "${S11_SRCS[@]}"; do
@@ -46,4 +46,9 @@ sassembly-build --entry कोषः मुख्यम् -o "$S11_D/short.elf"
 cmp "$S11_D/long.elf" "$S11_D/short.elf"
 # the server image of this tree is built with short names (Makefile) and is the committed one
 grep -q -- '--short-names --entry पोजालम् मुख्यम्' Makefile
-echo "✓ Test 68 (s11_names): the CLI image built with and without short names is the same octets ($(wc -c < "$S11_D/short.elf" | tr -d ' ') octets); quoted text and comments keep their words; the server is built with short names"
+# the build step is a Sassembly program: the committed build/shake.elf is what tools/build/shake.t1 compiles to,
+# and the build calls no Python
+sassembly-build --entry झटकः मुख्यम् -o "$S11_D/shake.elf" tools/build/shake.t1 2> "$S11_D/shake.build"
+cmp "$S11_D/shake.elf" build/shake.elf
+if grep -n 'python' Makefile; then echo "FAIL: the Makefile calls Python"; exit 1; fi
+echo "✓ Test 68 (s11_names): the CLI image built with and without short names is the same octets ($(wc -c < "$S11_D/short.elf" | tr -d ' ') octets); quoted text and comments keep their words; the server is built with short names; build/shake.elf matches tools/build/shake.t1 and the build calls no Python"

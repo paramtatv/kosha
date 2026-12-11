@@ -2,14 +2,14 @@
 # sassembly-build v1.2.1 refuses an image above 1 MiB (status 1024; the largest accepted in measurement was
 # 1,047,213 octets, the smallest refused 1,049,437) and keeps every routine it is given. The Makefile
 # therefore builds the server from copies of the sources without the routines the server never calls
-# (tools/build/shake.py). This group checks that step and warns early when the image nears the limit.
+# (tools/build/shake, a Sassembly program). This group checks that step and warns early when the image nears the limit.
 IMG_SRCS=$(sed -n 's/^PG_SRCS  *:= *//p' Makefile)
 [ -n "$IMG_SRCS" ]
 IMG_D="$TEST_DIR/img_src"
 # shellcheck disable=SC2086
-python3 tools/build/shake.py --entry पोजालम् मुख्यम् --out "$IMG_D" $IMG_SRCS 2> "$TEST_DIR/img_shake.err"
+tools/build/shake --entry पोजालम् मुख्यम् --out "$IMG_D" $IMG_SRCS 2> "$TEST_DIR/img_shake.err"
 grep -q "routines (.*lines) not reached" "$TEST_DIR/img_shake.err"
-IMG_DROPPED=$(sed -n 's/^shake.py: \([0-9]*\) routines.*/\1/p' "$TEST_DIR/img_shake.err")
+IMG_DROPPED=$(sed -n 's/^shake: \([0-9]*\) routines.*/\1/p' "$TEST_DIR/img_shake.err")
 [ "$IMG_DROPPED" -gt 0 ]
 for f in $IMG_SRCS; do
     # same number of lines, so compiler messages point at the right line of the real source

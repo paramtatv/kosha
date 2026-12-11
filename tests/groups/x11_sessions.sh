@@ -1,6 +1,6 @@
 # Test group "x11_sessions" (v0.9.11): table t expressions under kosha-front --sessions, weak password verifiers
 # reported at login, and the build checks.
-#  (a) tools/build/shake.py refuses, before writing anything, a module whose name has an ASCII digit
+#  (a) the build step (tools/build/shake) refuses, before writing anything, a module whose name has an ASCII digit
 #      (sassembly-build would leave it out of the image) and an import of a module that is not in the input
 #  (b) UPDATE t SET val2 = n, val1 = val2 ± n, val2 = val1 ± n WHERE id = k: simple and extended protocol,
 #      22003, ROLLBACK, val1 = val2 (no ± n) and other operators still refused, the CLI reads the same rows
@@ -12,23 +12,23 @@
 #  (f) the benchmark scripts take KOSHA_BENCH_PORT_BASE and do not compile into build/
 # Sourced by tests/run_tests.sh; uses TEST_DIR and PG_BIN. Ports 19610-19619.
 
-# --- (a) the module list given to shake.py
+# --- (a) the module list given to the build step
 X11_M="$TEST_DIR/x11_mods"; mkdir -p "$X11_M"
 printf 'मण्डलम् खम्1 ॥\n\nसार्वजनिक वृत्तिः सप्त ददाति न६४ आदि\n    प्रत्यागमनम् ७ ।\nइति\n' > "$X11_M/b.t1"
 printf 'मण्डलम् मुख्यः ॥\nआयातः खम्1 ।\n\nसार्वजनिक वृत्तिः मुख्यम् ददाति न६४ आदि\n    प्रत्यागमनम् खम्1ॱसप्त ।\nइति\n' > "$X11_M/a.t1"
-if python3 tools/build/shake.py --entry मुख्यः मुख्यम् --out "$X11_M/out" "$X11_M/a.t1" "$X11_M/b.t1" > "$TEST_DIR/x11_shake.out" 2>&1; then
-    echo "FAIL: shake.py accepted a module whose name has an ASCII digit"; exit 1
+if tools/build/shake --entry मुख्यः मुख्यम् --out "$X11_M/out" "$X11_M/a.t1" "$X11_M/b.t1" > "$TEST_DIR/x11_shake.out" 2>&1; then
+    echo "FAIL: the build step accepted a module whose name has an ASCII digit"; exit 1
 fi
 grep -q "module name खम्1 contains an ASCII digit" "$TEST_DIR/x11_shake.out"
 [ ! -e "$X11_M/out" ]
 # the server's own list without one of its modules: the missing import is named
-if python3 tools/build/shake.py --entry पोजालम् मुख्यम् --list src/crc32c.t1 src/pgwire.t1 > "$TEST_DIR/x11_shake2.out" 2>&1; then
-    echo "FAIL: shake.py accepted a module list without the modules pgwire.t1 imports"; exit 1
+if tools/build/shake --entry पोजालम् मुख्यम् --list src/crc32c.t1 src/pgwire.t1 > "$TEST_DIR/x11_shake2.out" 2>&1; then
+    echo "FAIL: the build step accepted a module list without the modules pgwire.t1 imports"; exit 1
 fi
 grep -q "imports सुरक्षा, which is not in the build input" "$TEST_DIR/x11_shake2.out"
 # with Devanagari digits the same two modules are accepted
 sed 's/खम्1/खम्१/g' "$X11_M/b.t1" > "$X11_M/d.t1"; sed 's/खम्1/खम्१/g' "$X11_M/a.t1" > "$X11_M/c.t1"
-python3 tools/build/shake.py --entry मुख्यः मुख्यम् --out "$X11_M/out2" "$X11_M/c.t1" "$X11_M/d.t1" 2> /dev/null
+tools/build/shake --entry मुख्यः मुख्यम् --out "$X11_M/out2" "$X11_M/c.t1" "$X11_M/d.t1" 2> /dev/null
 [ -s "$X11_M/out2/c.t1" ]
 
 # --- (f) benchmark scripts: ports overridable, no compile into build/
@@ -116,4 +116,4 @@ if [ -n "$PG_BIN" ]; then
     if grep -q "role dana logged in" "$TEST_DIR/x11_front_19612.err"; then false; fi
     x11_stop
 fi
-echo "✓ Test 67 (x11_sessions): shake.py refuses a module name with an ASCII digit and a missing import; UPDATE t SET val2 = n, val1 = val2 ± n, val2 = val1 ± n (simple & extended, 22003, ROLLBACK, 8 overlapping clients keep val1 = val2 + 1, department rule 42501); weak-verifier logins logged by the front end; benchmark ports overridable verified!"
+echo "✓ Test 67 (x11_sessions): the build step refuses a module name with an ASCII digit and a missing import; UPDATE t SET val2 = n, val1 = val2 ± n, val2 = val1 ± n (simple & extended, 22003, ROLLBACK, 8 overlapping clients keep val1 = val2 + 1, department rule 42501); weak-verifier logins logged by the front end; benchmark ports overridable verified!"

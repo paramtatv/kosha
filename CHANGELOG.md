@@ -4,6 +4,24 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.12] — The Build Step in Sassembly
+
+`make build` no longer needs Python. The build step that writes the source copies the images are compiled from (routines the image never calls left out, short names with `--short-names`, the module checks) is now a Sassembly program.
+
+### Changed
+- `tools/build/shake.py` is replaced by `tools/build/shake.t1`, compiled to `build/shake.elf` (68,368 octets, committed; the Makefile rebuilds it when the source changes) and run by the shell wrapper `tools/build/shake` with the same options: `--entry MODULE ROUTINE`, `--out DIR`, `--list`, `--short-names`.
+- Its messages start with `shake:` instead of `shake.py:`. The summary and the refusals go to standard error and the `--list` output to standard output, as before.
+- The image runs under `YANTRA_FILES=/` so that the paths given on the command line work as they do in a shell; the wrapper passes the working directory with `--root`. A source file larger than 8 MiB is refused with "cannot read" (the largest source, `src/pgwire.t1`, is about 1.1 MB).
+- A refused run (a module problem or a missing entry) leaves no output directory behind, as before.
+
+### Verification
+- The copies are octet for octet those `shake.py` wrote: the server sources with `--short-names` (35 routines left out, 543 routines and 1,197 parameters/locals renamed), the CLI sources with and without `--short-names`, both `--list` outputs, and six other entry routines chosen at random with `--short-names`. The refusals give the same messages for an ASCII digit in a module name, a missing import, a first line without `मण्डलम्`, a routine without a closing `इति`, a module given twice and an unknown entry. A copy whose text did not change is not written again.
+- The server and CLI images built through the new step are the committed ones (`1,009,544` and `559,677` octets).
+- Test 68 also checks that `build/shake.elf` is what `tools/build/shake.t1` compiles to and that the Makefile calls no Python.
+- Not changed: the optional front end `scripts/kosha-front`, the test suite and its helpers (`tools/crash`, `tools/sessions`, `tools/tde`, `tools/proto`, `tools/tests`) and the source generators (`tools/tls`, `tools/ed25519`, `tools/dyn`) are still Python. They are not part of `make build`. (`tools/build/acc.py`, `tools/build/pack.py` and `tools/readme/render.py` were removed from `main` before this release.)
+
+---
+
 ## [v0.9.11] — Room in the Server Image (Short Names in the Build Copies), Describe Answers with the Execute's Error, `DROP ROLE`, `val2` Updates in Overlapping Transactions, a Loud Build Check
 
 A small release. Two pieces of the planned work are in it; the rest waits for room in the server image (see *Known limits*).

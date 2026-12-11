@@ -1,10 +1,11 @@
 > This is the full technical reference that used to be the README. Start at the [README](../README.md) for the overview.
 
-# कोषDB (KoshaDB) v0.9.11 — Unified Relational + `pgvector` + Apache AGE + Hybrid GraphRAG + Enterprise Auth (`SCRAM-SHA-256`, `Ed25519` `.pem` Keys, IPv4 Ringfencing, Tenant RLS & ChaCha20 TDE) in 100% Pure Sanskrit (Sassembly `v1.2.1`)
+# कोषDB (KoshaDB) v0.9.12 — Unified Relational + `pgvector` + Apache AGE + Hybrid GraphRAG + Enterprise Auth (`SCRAM-SHA-256`, `Ed25519` `.pem` Keys, IPv4 Ringfencing, Tenant RLS & ChaCha20 TDE) in 100% Pure Sanskrit (Sassembly `v1.2.1`)
 
 **कोषDB (`KoshaDB`)** is a **100% pure Sassembly** multi-model database engine combining **MVCC Relational Tables with Dynamic `CREATE TABLE`/`DROP TABLE` & 8 PostgreSQL Data Types (`सारणीकोषः`)**, **`pgvector`-compatible Vector Similarity & `IVFFlat` ANN (`सदिश-कोषः`)**, **Apache AGE-compatible Property Graphs & `cypher()` (`आलेख-कोषः`)**, and **Native Hybrid GraphRAG** — served live over official **`psql 17.12`** TCP (`pgwire` v3.0) with **zero Python, zero C, zero Rust runtime, zero OpenSSL, zero FPU/float dependencies** in the engine and server. (The optional host-side front end `scripts/kosha-front`, which serves several clients at once, signs client addresses and can terminate TLS, is a Python script that uses Python's `ssl` module. Since `v0.9.6` the server can also speak TLS 1.3 itself, in pure `.t1`.)
 
-With **v0.9.11**, KoshaDB spans **16 pure `.t1` engine modules, a pure `.t1` TLS 1.3 module, a dynamic-table SQL module + 1 live `pgwire` v3.0 TCP server** (`45,224` total lines compiled natively on **[Sassembly `v1.2.1`](https://github.com/paramtatv/sassembly)**):
+With **v0.9.12**, KoshaDB spans **16 pure `.t1` engine modules, a pure `.t1` TLS 1.3 module, a dynamic-table SQL module + 1 live `pgwire` v3.0 TCP server** (`45,224` total lines compiled natively on **[Sassembly `v1.2.1`](https://github.com/paramtatv/sassembly)**):
+- **New in `v0.9.12` (see [CHANGELOG.md](../CHANGELOG.md)):** `make build` needs no Python: the build step (`tools/build/shake.py`) is now a Sassembly program, `tools/build/shake.t1`, and writes the same copies octet for octet.
 - **New in `v0.9.11` (a small release; see [CHANGELOG.md](../CHANGELOG.md)):**
   - **Room in the server image:** `sassembly-build` counts the names it keeps as well as the code, and refused the server above about 1,009,500 octets. The build copies now give module-private routines, parameters and locals short names (the sources keep theirs); the image is the same octets with or without them, and the limit moves to about 1,016,900 octets.
   - **Describe answers with its Execute's error** (`42703`, `42P01`, `0A000`, `42501`) instead of NoData, still without running the statement. `DROP ROLE` answers `DROP ROLE`, `42704` for a missing role, and takes `IF EXISTS`.
@@ -209,7 +210,7 @@ xychart-beta
 
 ```mermaid
 pie showData
-    title KoshaDB v0.9.11 Pure Sassembly Codebase by Module (Lines)
+    title KoshaDB v0.9.12 Pure Sassembly Codebase by Module (Lines)
     "pgwire.t1 (SQL/SCRAM/PEM/Ringfence/Sessions)" : 14258
     "dyn_sql.t1 (Dynamic-Table SQL/Hash Index/Expressions)" : 6351
     "tls13.t1 (TLS 1.3/x25519/P-256/AES-GCM/X.509)" : 5861
@@ -312,7 +313,7 @@ make bench-vec-graph # Runs 500x16d Vector (L2/Cosine/IVFFlat) & 500V/2000E Grap
 ## Quickstart (Sassembly `v1.2.1` Native + Live `psql` Server)
 
 ```bash
-make build                                # Compile kosha_t1.elf (16 modules) & kosha_pg.elf (pgwire v3.0 + TLS 1.3; the build step needs python3)
+make build                                # Compile kosha_t1.elf (16 modules) & kosha_pg.elf (pgwire v3.0 + TLS 1.3; needs only the Sassembly package)
 make run                                  # Initialize 8-page CRC-32C DB in ./data
 make cli ARGS="tset 101 पाणिनि"            # Store variable-length UTF-8 Devanagari TEXT with CRC-32C
 make cli ARGS="vset 101 10,20,30,40"      # Store quantized vector embedding (`कोषसदिशः` CRC-32C)
@@ -385,6 +386,8 @@ make test && make postgresbench           # Run all 68 test groups & PostgresBen
 - [x] **v0.9.10 — Closing the v0.9.9 known limits:** no answer before a `FATAL` and missing page files refused without a key, role statements inside transactions, inserts into a nearly full page and large manifests without `40001` under `--sessions`, `val2 = val2 ± n`, a Describe that does not run the statement, real ParameterDescription types, more casts and integer ranges, `JOIN` with `GROUP BY`/aggregates/`ORDER BY` on table `t`, expressions, `ILIKE`, `DEFAULT VALUES` and JSONB compared by value for dynamic tables, `TLS_AES_256_GCM_SHA384` and name constraints in the server's TLS, and keyed writes at `1.71×` the plain cost with a sealed journal. Server image `1,007,936` octets. See [CHANGELOG.md](../CHANGELOG.md).
 
 - [x] **v0.9.11 — Room in the server image:** short names in the build copies (same image octets), Describe answers with its Execute's error, `DROP ROLE`, `val2` updates in overlapping transactions, weak verifiers reported at login, a loud module check in the build.
+
+- [x] **v0.9.12 — The build step in Sassembly:** `tools/build/shake.t1` replaces `shake.py`; `make build` needs only the Sassembly package, and gives the same images.
 
 ### Next (`v0.9.x` → `v1.0 GA`)
 - Writes that do not wait for each other at `COMMIT`, overlapping requests under TLS pass-through, RSA server keys and AES-CCM in the server's TLS, an index file that is not encrypted again on every write, put-backs detected without an `--anchor` record, `INSERT … SELECT`, subqueries, joins with table `t` and expressions compiled once per statement for dynamic tables, HNSW multi-layer vector graph, and unbounded multi-GB `fdatasync` NVMe pages (`100K`–`1M+` accounts).

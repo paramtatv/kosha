@@ -1,0 +1,26 @@
+#!/bin/sh
+# tools/build/shake - run the build step (build/shake.elf, from tools/build/shake.t1) the way a shell tool runs.
+# The image reads and writes files under YANTRA_FILES=/ and joins relative paths to the working directory
+# (--root). The summary goes to standard error, as compiler messages do; --list output to standard output.
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+ELF=${SHAKE_ELF:-$HERE/../../build/shake.elf}
+LIST=0; OUT=
+prev=
+for a in "$@"; do
+    [ "$a" = --list ] && LIST=1
+    [ "$prev" = --out ] && OUT=$a
+    prev=$a
+done
+MADE=
+if [ -n "$OUT" ] && [ ! -d "$OUT" ]; then mkdir -p "$OUT" && MADE=$OUT; fi
+ROOT=$(pwd -P); ROOT=${ROOT#/}
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/shake.XXXXXX") || exit 1
+YANTRA_STEPS=${SHAKE_STEPS:-100000000000} YANTRA_FILES=/ sassembly-run "$ELF" --root "$ROOT" "$@" > "$TMP/out" 2> "$TMP/err"
+rc=$?
+if [ "$LIST" = 1 ] && [ $rc = 0 ]; then cat "$TMP/out"; else cat "$TMP/out" >&2; fi
+grep -v -e '^args: ' -e '^halt: ' "$TMP/err" >&2
+rm -rf "$TMP"
+# a refused run writes nothing: not even the directory it was to write into
+if [ $rc != 0 ] && [ -n "$MADE" ]; then rmdir "$MADE" 2>/dev/null; fi
+exit $rc
