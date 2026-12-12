@@ -301,19 +301,36 @@ CLIENT_MESSAGES = b"QPBEDCSHXFdcfp"    # what a client may send after the startu
                                        # messages to the server process ('r', 'k') are not among them
 
 
+# v0.9.15: macOS: fsync() and then a barrier on the drive. What was written before it reaches the medium
+# before what is written after it; it does not wait for the drive's cache to be emptied (F_FULLFSYNC does).
+F_BARRIERFSYNC = getattr(fcntl, "F_BARRIERFSYNC", 85 if sys.platform == "darwin" else None)
+
+
 class Durable:
     """v0.9.14: flushes for a server process that has written a commit (its private message 'f'). The machine
     has no fsync of its own, so this process does it and answers 'y'; the server process waits for that.
     'f' 1: the journal (कोषदैनिकी) is written; nothing it names has been written yet. 'f' 2: the files the commit
     wrote are written, and the journal is about to be emptied. Each flush takes the directory as well.
-    Files that changed are found by (inode, size, mtime) against the last flush: the directory is flat."""
+    Files that changed are found by (inode, size, mtime) against the last flush: the directory is flat.
+
+    v0.9.15, group commit: the flushes inside a turn only keep the order (journal before the files, the files
+    before the journal is emptied); under `full` they end with F_BARRIERFSYNC instead of F_FULLFSYNC. What makes
+    a commit durable is the group flush: a write turn takes a mark as it ends (mark()), and every answer waits
+    (wait()) until the marks it could have seen are flushed. The first session to wait flushes for all marks
+    taken so far, with one F_FULLFSYNC; the sessions that arrive meanwhile wait for it or for the next one."""
 
     def __init__(self, data, mode):
         self.data = data
         self.mode = mode if data else "off"
         self.seen = {}
-        self.lock = threading.Lock()
-        self.stats = {"journal": 0, "files": 0, "fsyncs": 0, "seconds": 0.0}
+        self.lock = threading.Lock()           # the look at the files and their fsyncs
+        self.cond = threading.Condition()      # the marks
+        self.written = 0                       # marks taken
+        self.done = 0                          # marks whose writes are on the disk
+        self.leading = False                   # a group flush is under way
+        self.unordered = False                 # a flush in a turn left writes in the drive's cache
+        self.stats = {"journal": 0, "files": 0, "fsyncs": 0, "seconds": 0.0, "marks": 0, "groups": 0,
+                      "full_flushes": 0}
         self.snapshots = os.environ.get("KOSHA_DURABLE_SNAPSHOTS") if self.mode != "off" else None
         self.snap_count = 0
         if self.mode != "off":
@@ -333,15 +350,37 @@ class Durable:
                     out.append(entry.name)
         return out
 
-    def sync(self, path, directory=False):
+    def sync(self, path, directory=False, how=None):
+        """fsync(); how = "barrier" or "full" adds the macOS call after it (elsewhere fsync() is enough)."""
         fd = os.open(path, os.O_RDONLY | (getattr(os, "O_DIRECTORY", 0) if directory else 0))
         try:
             os.fsync(fd)
-            if self.mode == "full" and hasattr(fcntl, "F_FULLFSYNC"):
+            if how == "barrier" and F_BARRIERFSYNC:
+                try:
+                    fcntl.fcntl(fd, F_BARRIERFSYNC)
+                except OSError:
+                    how = "full"               # a file system without barriers
+            if how == "full" and hasattr(fcntl, "F_FULLFSYNC"):
                 fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
             self.stats["fsyncs"] += 1
         finally:
             os.close(fd)
+
+    def failed(self, err):
+        log("durable: flush of %s failed (%s); stopping: a commit cannot be answered as on the disk"
+            % (self.data, err))
+        os._exit(70)
+
+    def snapshot(self, kind):
+        """tests only (tools/crash/powerloss.py): what is on the disk at this point, file by file"""
+        self.snap_count += 1
+        where = os.path.join(self.snapshots, "%05d-%d" % (self.snap_count, kind))
+        os.makedirs(where)
+        for name in os.listdir(self.data):
+            path = os.path.join(self.data, name)
+            if os.path.isfile(path) and not name.endswith(".log"):
+                with open(path, "rb") as src, open(os.path.join(where, name), "wb") as dst:
+                    dst.write(src.read())
 
     def flush(self, backend, message):
         """Flush what 'f' names, then let the process go on. A flush that fails is fatal: the commit is not
@@ -360,24 +399,74 @@ class Durable:
                     path = os.path.join(self.data, name)
                     if os.path.exists(path):
                         self.sync(path)
-                self.sync(self.data, True)
+                # the order is kept; the group flush (wait) empties the drive's cache
+                self.sync(self.data, True, "barrier" if self.mode == "full" else None)
             except OSError as err:
-                log("durable: flush of %s failed (%s); stopping: a commit cannot be answered as on the disk"
-                    % (self.data, err))
-                os._exit(70)
+                self.failed(err)
+            if self.mode == "full":
+                self.unordered = True
             self.stats["seconds"] += time.time() - started
             if self.snapshots:
-                # tests only (tools/crash/powerloss.py): what is on the disk at this point, file by file
-                self.snap_count += 1
-                where = os.path.join(self.snapshots, "%05d-%d" % (self.snap_count, kind[0] if kind else 0))
-                os.makedirs(where)
-                for name in os.listdir(self.data):
-                    path = os.path.join(self.data, name)
-                    if os.path.isfile(path) and not name.endswith(".log"):
-                        with open(path, "rb") as src, open(os.path.join(where, name), "wb") as dst:
-                            dst.write(src.read())
+                self.snapshot(kind[0] if kind else 0)
         if backend is not None:
             backend.sendall(b"y" + struct.pack("!I", 4))
+
+    def mark(self):
+        """Everything written so far must be on the disk before what depends on it is answered. Taken by a
+        write turn before it ends (the turn held alone), so a later turn sees the mark with the writes."""
+        with self.cond:
+            self.written += 1
+            self.stats["marks"] += 1
+            return self.written
+
+    def wait(self, point):
+        """Return once the writes before mark `point` are on the disk."""
+        if self.mode == "off" or point <= self.done:
+            return
+        with self.cond:
+            while True:
+                if self.done >= point:
+                    return
+                if not self.leading:
+                    break
+                self.cond.wait()
+            self.leading = True
+            target = self.written
+        try:
+            self.flush_group()
+        finally:
+            with self.cond:
+                self.done = max(self.done, target)
+                self.leading = False
+                self.cond.notify_all()
+
+    def flush_group(self):
+        """Every file changed since the last look (a small dynamic table, a login counter, the emptied
+        journal, ...), the directory, and then one F_FULLFSYNC for all of it and for the flushes in turns."""
+        started = time.time()
+        with self.lock:
+            names = [name for name in self.changed() if not name.endswith(".log")]
+            try:
+                for name in names:
+                    path = os.path.join(self.data, name)
+                    if os.path.exists(path):
+                        self.sync(path)
+                full = self.mode == "full" and (names or self.unordered)
+                self.unordered = False
+                self.sync(self.data, True)
+            except OSError as err:
+                self.failed(err)
+            self.stats["groups"] += 1
+        if full:
+            try:
+                self.sync(self.data, True, "full")
+            except OSError as err:
+                self.failed(err)
+            self.stats["full_flushes"] += 1
+        self.stats["seconds"] += time.time() - started
+        if self.snapshots:
+            with self.lock:
+                self.snapshot(2)
 
 
 def reload_message(flags, pages, token=0):
@@ -1157,6 +1246,8 @@ class Front:
     def start_turn(self, backend, shared, state, extra=0):
         """The turn is held: tell the process what to read again and what kind of turn this is."""
         flags, pages, changes = state["seen"].behind(self.turns.stores, not self.args.no_row_changes)
+        # v0.9.15: what this turn reads may come from any write turn ended so far: its answers wait for them
+        state["need"] = self.durable.written
         # every write turn handed out so far has ended (or is this one): the process is now up to date
         state["synced"] = self.turns.writes
         mode = self.turn_mode(shared)
@@ -1184,6 +1275,9 @@ class Front:
         flags, pages = self.turns.stores.scan()
         self.turns.stores.note(pages, state.pop("written", None))
         state["seen"].wrote(self.turns.stores, flags, pages)
+        if self.durable.mode != "off":
+            # v0.9.15: before the turn passes on, so a session that reads these writes waits for them as well
+            state["end_mark"] = self.durable.mark()
         self.turns.release(False)
 
     @staticmethod
@@ -1359,6 +1453,9 @@ class Front:
                                 # during the login, whose exchange needs the client's answers)
                                 state["held_out"] = state.get("held_out", b"") + passed
                             else:
+                                if state["logged_in"]:
+                                    # v0.9.15: nothing read from a commit is shown before that commit is on the disk
+                                    self.durable.wait(state.get("need", 0))
                                 client.sendall(passed)
                         for message in messages:
                             kind = message[:1]
@@ -1385,7 +1482,7 @@ class Front:
                                     if self.args.verbose:
                                         log("session %d: the server process sent FATAL" % serial)
                                     if state.get("held_out"):
-                                        self.durable.flush(None, b"f\0\0\0\x05\x02")
+                                        self.durable.wait(self.durable.mark())
                                         client.sendall(state.pop("held_out"))
                                     return
                             elif kind == b"Z":
@@ -1418,8 +1515,12 @@ class Front:
                                     self.write_stats()
                         if state.get("held_out") and pending == 0:
                             # v0.9.14: every file the turn wrote outside a commit journal (a small dynamic
-                            # table, a login counter, ...) and the emptied journal, then the answers
-                            self.durable.flush(None, b"f\0\0\0\x05\x02")
+                            # table, a login counter, ...) and the emptied journal, then the answers.
+                            # v0.9.15: a turn that has ended took its mark as it ended and waits outside the
+                            # turn, in a group with the other sessions; one still held (a transaction that
+                            # runs alone) takes a mark now.
+                            point = state.pop("end_mark") if held is None and "end_mark" in state else self.durable.mark()
+                            self.durable.wait(point)
                             client.sendall(state.pop("held_out"))
                 # hand the client's messages on, as far as the turn allows
                 while waiting:
@@ -2075,6 +2176,8 @@ class Front:
     def start_turn_tls(self, backend, state):
         """As start_turn, the private messages in records of type 251."""
         flags, pages, changes = state["seen"].behind(self.turns.stores, not self.args.no_row_changes)
+        # v0.9.15: what this turn reads may come from any write turn ended so far: its answers wait for them
+        state["need"] = self.durable.written
         state["synced"] = self.turns.writes
         mode = TURN_SESSIONS | TURN_REPORT
         out = b""
@@ -2243,8 +2346,9 @@ def main():
     parser.add_argument("--durable", choices=("fsync", "full", "off"), default="fsync",
                         help="--sessions: flush each commit to the disk before it is answered (v0.9.14). fsync: "
                              "fsync() the journal, then the files the commit wrote, each time with the directory "
-                             "(what PostgreSQL's default does); full: also F_FULLFSYNC on macOS, through the "
-                             "drive's own cache (PostgreSQL's wal_sync_method = fsync_writethrough); off: no "
+                             "(what PostgreSQL's default does); full: on macOS F_BARRIERFSYNC inside the commit and "
+                             "one F_FULLFSYNC, through the drive's own cache, before the answer (v0.9.15; "
+                             "PostgreSQL's wal_sync_method = fsync_writethrough); off: no "
                              "flush, as before v0.9.14 (a commit survives the end of a process, not a power loss)")
     parser.add_argument("--lock-timeout", type=float, default=60.0,
                         help="--sessions: seconds a statement waits for a row another transaction has "

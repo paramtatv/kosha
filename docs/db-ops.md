@@ -34,7 +34,7 @@ scripts/kosha-serve --port 5432 --front 127.0.0.1:6432 --sessions 8     # e.g. f
 - Single `SELECT`s run side by side. Transactions overlap, single-row statements on table `t` take row locks in the front end, and each `COMMIT` is written one at a time.
 - `--serial-transactions` restores the older one-transaction-at-a-time behaviour.
 - TLS can be passed through to several sessions with `--engine-tls --sessions N`.
-- **Flushing to the disk (`--durable`, since v0.9.14):** with `--sessions`, a statement is answered only after what it wrote has been flushed. `fsync` is the default and, like PostgreSQL's default on macOS, does not empty the drive's own cache. Use `--durable full` (`F_FULLFSYNC`) for commits that survive a power loss; it costs about 6× on one-row writes at one client (see the v0.9.14 CHANGELOG). `off` flushes nothing. A server process without `--sessions`, the CLI and TLS pass-through sessions do not flush yet.
+- **Flushing to the disk (`--durable`, since v0.9.14):** with `--sessions`, a statement is answered only after what it wrote has been flushed. `fsync` is the default and, like PostgreSQL's default on macOS, does not empty the drive's own cache. Use `--durable full` for commits that survive a power loss: since v0.9.15 each commit makes one `F_FULLFSYNC` (and two `F_BARRIERFSYNC` that keep its writes in order); it costs about 2.5× on one-row writes at one client (see the v0.9.15 CHANGELOG). Every answer, reads included, waits until the commits it could have seen are flushed. `off` flushes nothing. A server process without `--sessions`, the CLI and TLS pass-through sessions do not flush yet.
 
 ## 3. Transactions, MVCC and locks
 

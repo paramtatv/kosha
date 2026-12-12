@@ -1,5 +1,7 @@
 # कोषDB (KoshaDB) `v0.9.10` vs. PostgreSQL `17.12` — PostgresBench-Style Performance Report
 
+> **`v0.9.15`:** section 3.3 (writes flushed to the disk, `v0.9.14` and `v0.9.15`) and its scorecard row are new; everything else is the `v0.9.10` report.
+
 > **Methodology Reference:** Modeled after ClickHouse's open-source [**PostgresBench**](https://clickhouse.com/blog/postgresbench) philosophy — **100% reproducible scripts, real local PostgreSQL `17.12` + `pgbench` on matched hardware, exact result cross-verification, tail latencies (`P50`/`P95`/`P99`), and full disclosure of every architectural boundary and trade-off.**
 
 ---
@@ -31,8 +33,8 @@ flowchart LR
 | **Relational Scale C (`4,000` inserts + index + `20,000` PK lookups + `CHECKPOINT`)** | **`26.0 ms`** avg (`800,150,000` sum; `25.0–26.0 ms` over 3 runs) | `51.0 ms` avg (`51.0–52.0 ms`) | **KoshaDB (`1.96×` faster)** |
 | **Complex Analytical SQL `Q1–Q5` (`400` complex queries/run)** | **`18.0 ms`** E2E (**`9.0 ms`** compute) | `41.0 ms` E2E (`18.10 ms` compute) | **KoshaDB (`2.28×` E2E / `2.01×` compute)** |
 | **Mixed OLTP+OLAP `Q6` (`200` `UPDATE` + `100` `DELETE` + `VACUUM` + `JOIN`)** | **`9.0 ms`** | `29.0 ms` | **KoshaDB (`3.22×` faster)** |
-| **Vector Similarity & ANN (`500×16d`: `50×` L2 + `50×` Cos + Index + `50×` KNN)** | **`24.0 ms`** E2E (**`19.0 ms`** compute; L2²=`20,799,129`) | `60.75 ms` compute (C `cube` + SQL Cos + GiST; L2²=`20,799,129`) | **KoshaDB (`3.20×` faster compute)** |
-| **Property Graph (`500V/2,000E`: CSR + `100×` 2-hop + `50×` BFS + `50×` Dijk + PR)** | **`30.0 ms`** E2E (**`25.0 ms`** compute; `1,691` / `249`) | `3,396.00 ms` (`WITH RECURSIVE` 2-hop + BFS alone; `1,691` / `249`) | **KoshaDB (`136×` faster compute)** |
+| **Vector Similarity & ANN (`500×16d`: `50×` L2 + `50×` Cos + Index + `50×` KNN)** | **`24.0 ms`** E2E (**`19.0 ms`** compute; L2²=`20,799,129`) | `60.75 ms` compute (C `cube` + SQL Cos + GiST, because `pgvector` is not installed on this host; L2²=`20,799,129`) | **KoshaDB (`3.20×` faster compute)** |
+| **Property Graph (`500V/2,000E`: CSR + `100×` 2-hop + `50×` BFS + `50×` Dijk + PR)** | **`30.0 ms`** E2E (**`25.0 ms`** compute; `1,691` / `249`) | `3,396.00 ms` (plain SQL `WITH RECURSIVE` with no visited set, not Apache AGE: 2-hop `7.49 ms` + BFS `3,388.63 ms`; `1,691` / `249`) | **KoshaDB (`136×` faster compute)** |
 | **Active Memory Footprint (RSS)** | **`5.31–5.62 MB`** peak RSS (`1.67 MB` footprint) | `61.81 MB` (`make postgresbench`) / `65.53 MB` (`make bench`) benchmark cluster RSS: postmaster and its children, counted this way since `v0.9.10` | **KoshaDB (`11.0–12.3×` less RAM)** |
 | **Deterministic TCP Replay (`--events`)** | **Built-in (bit-exact retired steps & SHA-256)** | Not supported | **KoshaDB (Native)** |
 
@@ -165,6 +167,27 @@ xychart-beta
 
 *(The hot row serialises the TPC-B-like transactions, so overlap gains `5–11%` there; without it the gain is `18–24%` over serial mode. At one client overlap is about `10%` below serial mode, because every `BEGIN` after a `COMMIT` takes a turn; in `v0.9.9` such a `BEGIN` takes no turn, and the CHANGELOG gives the remaining gap as `6–9%`. A transfer checker ran 7 runs (`436 s`) on the merge branch with 0 failures; with a master key it saw 7 serialization failures (`40001`) in 1,156 commits, which a client must retry, as with PostgreSQL. 100 and 250 simultaneous `psql` clients were all served in `4.6–5.1 s` and `11.3–12.4 s`, as in `v0.9.7`.)*
 
+### 3.3 Writes Flushed to the Disk (`kosha-front --durable`, `v0.9.14` and `v0.9.15`, measured `2026-12-12`)
+
+**Added with `v0.9.15`; the rest of this report is the `v0.9.10` report and was not re-measured.** `pgbench -n -T 10`, 3 runs each (medians, range in brackets), through `kosha-front --sessions 8`, on table `t` filled with ids 1–1,000 (each run checks that an `UPDATE` reports `UPDATE 1`; a new data directory has ids 101–103 only, and the cost table first published with `v0.9.14` was measured on such a directory, where almost every `UPDATE` wrote nothing). PostgreSQL `17.12`, `initdb` defaults, the same scripts on a 1,011-row table, the same day. AC power, `powermode 0`; load average `3.2–6.4` for the `v0.9.14` columns and PostgreSQL, up to `8.2` for the `v0.9.15` columns.
+
+- `upd`: `UPDATE t SET val1 = val1 + 1 WHERE id = :a` (autocommit).
+- `txn`: `BEGIN`, an `UPDATE`, a `SELECT`, an `UPDATE` of another row, `COMMIT`.
+- `sel`: a point `SELECT`.
+- `off` flushes nothing; `fsync` (the default) is `fsync()`, which on macOS does not empty the drive's cache (nor does PostgreSQL's default); `full` survives a power loss: `v0.9.14` made three `F_FULLFSYNC` per commit, `v0.9.15` makes two `F_BARRIERFSYNC` (order only) and one `F_FULLFSYNC`.
+
+| TPS | `off` (`v0.9.14`) | `fsync` `v0.9.14` / `v0.9.15` | `full` `v0.9.14` | `full` `v0.9.15` | PostgreSQL default | PostgreSQL `fsync_writethrough` |
+|---|---:|---:|---:|---:|---:|---:|
+| `upd`, 1 client | `401` (`400–421`) | `349` / `334` | `69` | **`131`** (`130–131`) | `19,528` | `286` |
+| `upd`, 8 clients | `339` (`338–352`) | `317` / `290` | `61` | **`153`** (`152–154`) | `69,801` | `1,246` |
+| `txn`, 1 client | `168` (`167–168`) | `160` / `145` | `56` | **`91`** (`88–92`) | `7,814` | `250` |
+| `txn`, 8 clients | `190` (`182–192`) | `185` / `163` | `62` | **`126`** (`124–129`) | `26,115` | `1,243` |
+| `sel`, 1 / 8 clients | `2,602` / `5,193` | `2,658` / `5,366` · `2,204` / `4,710` | `2,657` / `5,376` | `2,601` / `4,761` | `41,156` / `143,459` | `40,618` / `142,050` |
+
+*(**Writes are limited by the server, not by the flush:** with `off` a one-row `UPDATE` runs at about `400 TPS`, about 50× below PostgreSQL's default. **`full` in `v0.9.15` is about 2× below PostgreSQL with `fsync_writethrough` at one client and about 8× below at 8 clients:** PostgreSQL flushes the commits of several sessions together (a commit appends to its WAL), while KoshaDB writes pages in place inside each commit and orders them with barriers, and on macOS a barrier waits for an `F_FULLFSYNC` under way, so each commit gets its own (`14,283` commits, `14,283` full flushes at 8 clients). The `v0.9.15` `fsync` figures are `4–18%` below `v0.9.14`'s; the machine was busier, and reads now wait for the commits they see to be flushed; the two were not separated.)*
+
+**Power-loss sweep (Test 70, `tools/crash/powerloss.py`):** at every flush the front end keeps a copy of the data directory; every mixture of old and new files a power loss between two flushes can leave must open and show table `t` as at one of the two flushes. On the `v0.9.15` build: `23` flushes, `24` states checked, `0` failed. The control run, which drops the journal flush as if the server did not wait for it, must find torn states: `66` states, `16` failed (`15` of `58` on the `v0.9.14` development build). A write cut short inside a file is not modelled; it is left to the pages' CRC-32C and the journal's sums.
+
 ---
 
 ## 4. Tier 2 & 3 — Relational Scale & Complex SQL Analytics (`make bench` & `make bench-complex`)
@@ -286,10 +309,11 @@ xychart-beta
 | **Cold Boot & Single-Process Latency** | **Wins (`11.5 ms` cold OS + CRC-32C; `10.0 ms` in `v0.9.9`, `9.5 ms` in `v0.9.8`, `9.0 ms` in `v0.9.7`, `7.5 ms` in the `v0.9.4` report, all on mains)** | `27.5 ms` warm client round-trip (`25.0 ms` in `v0.9.9`, `26.0 ms` in `v0.9.8`, `24.0 ms` in `v0.9.7`, `23.0 ms` in the `v0.9.4` report) |
 | **RAM & Binary Footprint** | **Wins (`5.31 MB` RSS, `547 KB` ELF64 / `12M` Mach-O, `6.18–6.32 s` build)** | `61.81–65.53 MB` RSS for the benchmark cluster (counted for that cluster only since `v0.9.10`), `76.7 MB` bottle, multi-minute build |
 | **Embedded In-Process Throughput & Analytics** | **Wins (`2.0×–3.2×` faster end to end; `5.0M TPS` batch)**; PostgreSQL is level on the single `Q4` Top-20 query | General-purpose client/server overhead |
-| **Property Graph Traversal (BFS/Dijkstra/PageRank)** | **Wins (`136×` faster via native `O(V+E)` CSR)** | `WITH RECURSIVE` explores exponential paths without visited bitset |
+| **Property Graph Traversal (BFS/Dijkstra/PageRank)** | **Wins (`136×` faster via native `O(V+E)` CSR)** against SQL `WITH RECURSIVE` with no visited set (not Apache AGE, which was not measured) | `WITH RECURSIVE` explores exponential paths without visited bitset |
 | **Deterministic Replay & Zero Dependencies** | **Wins (`--events` bit-exact replay; zero C/Python/OpenSSL)** | Non-deterministic multi-process server |
 | **Live TCP Wire Throughput (`psql` / `pgbench`)** | `250–820 TPS` for one client (`yantra-run` VM; wall time varies run to run; the sessions cost `2.0–2.7%` more instructions than in `v0.9.8`) | **Wins (`1,667–21,465 TPS` native C TCP)** |
 | **High Concurrency (`-c 16` to `-c 256` clients)** | Several sessions through `kosha-front --sessions`: single `SELECT`s run side by side (about `6,000 TPS` at 8 clients) and transactions overlap with row locks, each `COMMIT` written one at a time (about `68 TPS` TPC-B-like, `152 TPS` without a hot row, at 8 clients); measured on the `v0.9.8` merge branch, not on this build (section 3); `val1 = val1 ± n` takes the row lock at once since `v0.9.9`, `val2 = val2 ± n` since `v0.9.10` | **Wins (`21,465 TPS` at `-c 16`, scales to `256+` clients)** |
+| **Commits That Survive a Power Loss** (section 3.3, `v0.9.15`) | `131 TPS` one-row writes at one client, `153` at 8 (`kosha-front --durable full`, each commit flushed alone); a server process without `--sessions`, the CLI and TLS pass-through sessions flush nothing | **Wins (`286` / `1,246 TPS` with `fsync_writethrough`; group commit)** |
 | **Dataset Scale (`100 GB–500 GB` Disk-Bound)** | `32,768` rows in table `t` and `32,768` rows / `4 MB` across dynamic tables, all held in memory; `512` vectors, `512V/2,048E` graph | **Wins (unbounded multi-TB 8 KB `fdatasync` NVMe pages)** |
 | **Full ANSI SQL Cost-Based Optimizer & Data Types** | 8 PG Types + `NULL` + `CREATE TABLE` with keys and a hash index, `INSERT` (multi-row, column list, `DEFAULT VALUES`)/`UPDATE`/`DELETE` with `RETURNING`, expressions, `WHERE` with `LIKE`/`ILIKE` and `->>`, `ORDER BY`, `DISTINCT`, `GROUP BY`, `HAVING`, aggregates and one inner join + `JSONB` compared by value + Extended Query with up to 16 typed parameters, ParameterDescription, casts and `\gdesc`; a fixed set of statement forms, and an error for anything else | **Wins (40+ types, arbitrary CTEs, window functions, SQL:2023)** |
 | **Authentication & Session Security** | `SCRAM-SHA-256` and `-PLUS`, `.pem` tokens (HMAC or `Ed25519`), signed-proxy ringfence, dept RLS, hash-chained audit, start policy, TLS 1.3 in the server (three cipher suites, `Ed25519` or ECDSA P-256 certificates, client certificates with up to two intermediate CAs, name constraints and a revocation list) or at the front end, every engine file encrypted at rest with rollback detection (also of missing or emptied files and, with `--anchor`, of a whole directory put back) and a master key that can be rotated; damaged and missing pages refused before any answer | **Wins on breadth (more cipher suites and key types, CRL/OCSP, GSS/LDAP, mature tooling)** |

@@ -62,5 +62,33 @@ D14_EOF
         D14_J=$(grep '^durable_journal ' "$D14_D/$D14_MODE/.stats" | cut -d' ' -f2)
         if [ "$D14_MODE" = off ]; then [ "$D14_J" = 0 ]; else [ "$D14_J" -ge 2 ]; fi
     done
+
+    # 4. (v0.9.15) 8 clients, 20 one-row commits each, under --durable full: every commit is counted, and
+    #    there is at most one F_FULLFSYNC per commit (v0.9.14 made three). On macOS a barrier waits for an
+    #    F_FULLFSYNC under way, so the commits of several sessions are seldom flushed together.
+    mkdir -p "$D14_D/group"
+    YANTRA_STEPS=20000000000 YANTRA_FILES="$D14_D/group" sassembly-run build/kosha_t1.elf > /dev/null 2>&1
+    : > "$D14_D/front_19743.err"
+    ./scripts/kosha-front --listen "127.0.0.1:19743" --sessions 8 --data "$D14_D/group" --stats-file "$D14_D/group/.stats" \
+        --durable full > /dev/null 2> "$D14_D/front_19743.err" &
+    D14_FRONT=$!
+    for _ in $(seq 1 200); do grep -q "kosha-front: listening" "$D14_D/front_19743.err" 2>/dev/null && break; sleep 0.05; done
+    D14_CONN="host=127.0.0.1 port=19743 user=x dbname=kosha sslmode=disable"
+    D14_V0=$("$PG_BIN/psql" "$D14_CONN" -Atc "SELECT SUM(val1) FROM t;")
+    : > "$D14_D/g.sql"
+    for _ in $(seq 1 20); do echo "UPDATE t SET val1 = val1 + 1 WHERE id = 102;" >> "$D14_D/g.sql"; done
+    D14_PIDS=""
+    for c in 1 2 3 4 5 6 7 8; do
+        "$PG_BIN/psql" "$D14_CONN" -At -v ON_ERROR_STOP=1 -f "$D14_D/g.sql" > "$D14_D/g_$c.out" 2>&1 &
+        D14_PIDS="$D14_PIDS $!"
+    done
+    for p in $D14_PIDS; do wait "$p"; done
+    D14_V1=$("$PG_BIN/psql" "$D14_CONN" -Atc "SELECT SUM(val1) FROM t;")
+    sleep 0.6
+    d14_stop
+    [ "$D14_V1" = "$((D14_V0 + 160))" ]
+    D14_FULL=$(grep '^durable_full_flushes ' "$D14_D/group/.stats" | cut -d' ' -f2)
+    [ "$D14_FULL" -gt 0 ]
+    [ "$D14_FULL" -le 160 ]
 fi
 echo "✓ Test 70 (d14_durable): power-loss sweep (every mixture of flushed and unflushed files opens as one of two flushed states; the control without the journal flush finds torn states); a COMMIT inside an extended-protocol batch keeps the messages after it in order; --durable fsync, full and off"

@@ -4,6 +4,40 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.15] — One Full Flush per Commit; Reads Wait for the Commits They See (`kosha-front --durable`)
+
+`v0.9.14` made each commit under `--durable full` wait for three `F_FULLFSYNC` calls, and released the turn of a write before its last flush, so another session could read a commit that was not yet on the disk. Only `scripts/kosha-front` changes: the server and CLI images are the same octets as in `v0.9.14`.
+
+### Changed
+- **The flushes inside a commit keep its order; one flush at the end makes it durable.** Under `full`, the journal flush (`'f'` 1) and the flush of the files before the journal is emptied (`'f'` 2) now end with `F_BARRIERFSYNC` (0.2–0.3 ms on this machine): what was written before it reaches the medium before what is written after it, which is all a power loss needs to leave either a whole journal or files already flushed. The commit is made durable by one `F_FULLFSYNC` (about 3 ms) after the turn ends. On a file system without barriers `F_FULLFSYNC` is used in their place. `fsync` mode is unchanged apart from the order below.
+- **No answer is passed on before the commits it could have seen are flushed.** A write turn takes a mark before it hands the turn on; every answer of a later turn (a read included) and of a statement run without a turn waits until that mark is flushed. The first session to wait flushes for every mark taken so far; the others wait for that flush. Before, a session could read a commit that a power loss would then remove.
+- A transaction that runs alone takes a mark for each answer it passes on; the group flush does no `F_FULLFSYNC` when no file changed and no barrier was issued since the last one, so `SELECT`s inside it cost no flush.
+- `--stats-file` gains `durable_marks`, `durable_groups` (group flushes) and `durable_full_flushes`; `durable_files` now counts only the flushes inside commits.
+
+### Known limits
+- **Commits of several sessions are not flushed together on macOS.** A barrier issued while an `F_FULLFSYNC` is under way waits for it (measured: `0.18 ms` alone, `3.8 ms` during one), so the next commit cannot finish its writes during the flush of the last one, and each commit gets its own `F_FULLFSYNC` (8 clients: `14,283` commits, `14,283` full flushes). PostgreSQL groups commits because a commit only appends to its WAL; KoshaDB writes the pages in place inside the commit, which needs the barriers. Grouping needs a journal that commits append to, with the pages written later.
+- As in `v0.9.14`: a server process without `--sessions`, the CLI and TLS pass-through sessions flush nothing.
+
+### Cost (measured `2026-12-12`)
+`pgbench -n -T 10`, 3 runs each (medians, range in brackets), through `kosha-front --sessions 8` on table t with ids 1–1,000, the workloads of the corrected `v0.9.14` table. AC power, `powermode 0`; the load average reached `8.2` from other work on the machine (`3.2–6.4` for the `v0.9.14` figures), so the machine was busier than for the `v0.9.14` column.
+
+| TPS | `full`, `v0.9.14` | `full`, `v0.9.15` | `fsync`, `v0.9.14` | `fsync`, `v0.9.15` | PostgreSQL `fsync_writethrough` |
+|---|---:|---:|---:|---:|---:|
+| `upd`, 1 client | `69` | `131` (`130–131`) | `349` | `334` (`309–338`) | `286` |
+| `upd`, 8 clients | `61` | `153` (`152–154`) | `317` | `290` (`283–311`) | `1,246` |
+| `txn`, 1 client | `56` | `91` (`88–92`) | `160` | `145` (`137–146`) | `250` |
+| `txn`, 8 clients | `62` | `126` (`124–129`) | `185` | `163` (`160–172`) | `1,243` |
+| `sel`, 1 / 8 clients | `2,657` / `5,376` | `2,601` / `4,761` | `2,658` / `5,366` | `2,204` / `4,710` | `40,618` / `142,050` |
+
+- **`full`: about 1.9× faster at one client and 2.5× at 8**; at one client it is about 2× below PostgreSQL with `fsync_writethrough`, at 8 clients about 8× below.
+- **`fsync` measured `4–18%` lower.** The machine was busier during this run, and reads may now wait for a flush; the two were not separated. Not re-measured on a quiet machine.
+- [BENCHMARKS.md](./BENCHMARKS.md) gains section 3.3 with these figures, the corrected `v0.9.14` ones and `--durable off`, and a scorecard row; the rest of that report is still the `v0.9.10` one.
+
+### Verification
+- Test 70 (`d14_durable`) gains a fourth part: 8 clients make 20 one-row commits each under `--durable full`; every commit is counted and there is at most one `F_FULLFSYNC` per commit. The power-loss sweep passes with the barriers in place (it takes the state at each flush, barrier or full, as a point a power loss can return to).
+
+---
+
 ## [v0.9.14] — Commits on the Disk Before They Are Answered (`kosha-front --durable`)
 
 `v0.9.13` found that a `COMMIT` was never flushed to the disk: the Sassembly `v1.2.1` runtime has no `fsync`, so a committed transaction survived the end of a process but not a power loss. Under `kosha-front --sessions` (and so `kosha-serve --front … --sessions N`) the front end now flushes for the server, and a statement is answered only when what it wrote is on the disk.
