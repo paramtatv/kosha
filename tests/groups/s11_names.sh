@@ -1,8 +1,8 @@
 # Test group "s11_names" (v0.9.11): short names in the build copies change nothing in the image.
-# tools/build/shake --short-names gives module-private routines, parameters and locals, and (v0.9.19) the globals
-# no other module names, short names in the copies sassembly-build compiles (it refuses the server image when the
-# names it keeps pass a size it does not report). The CLI image is built from the same sources with and without
-# short names: the two images must be the same octets, and
+# tools/build/shake --short-names gives module-private routines, parameters and locals, and (v0.9.19, v0.9.20)
+# the globals no other module uses bare, with their मण्डलॱनाम uses, short names in the copies sassembly-build
+# compiles (it refuses the server image when the names it keeps pass a size it does not report). The CLI image
+# is built from the same sources with and without short names: the two images must be the same octets, and
 # quoted text (उक्तम् ... इति), comments and the originals must keep their names.
 # Sourced by tests/run_tests.sh; uses TEST_DIR. No TCP ports.
 

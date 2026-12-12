@@ -4,6 +4,45 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.20] — Room in the Server Image: Short Names for Globals Other Modules Name Qualified
+
+`v0.9.19` left the globals that another module names as `मण्डलॱनाम` with their long names. This release renames them as well, in the global's own module and in every qualified use. The sources keep their names and the image does not change.
+
+### Changed
+- **`tools/build/shake --short-names` renames a global's qualified uses with it.** In every module, a word `<module>ॱ<name>` that names the renamed global becomes `<module>ॱ<short name>`.
+- A qualified use no longer keeps a global's long name. A global keeps its name only when:
+  - another module uses the same word bare;
+  - the word is spelled like a language word;
+  - the short name would not be shorter.
+- A qualified word whose module part names another module (`अष्टकॱमुद्रणम्`, for example) is not changed.
+- The globals of all modules are renamed before any copy is written, because the short name of a global can appear in another module's copy.
+- For the server: 539 globals renamed (462 in `v0.9.19`); 547 routines and 1,201 parameters/locals as before.
+- `build/shake.elf` is rebuilt (`73,784` octets).
+
+### Room in the image (measured `2026-12-12`, filler statements in the server's entry routine until status `1024`)
+
+| Build copies | Largest image built | First refused at about |
+|---|---:|---:|
+| `v0.9.18` | `1,018,152` | `1,018,250` |
+| `v0.9.19` | `1,019,952` | `1,020,000` |
+| `v0.9.20` | `1,020,656` | `1,020,736` |
+
+That is about `700` octets more than `v0.9.19`. The server image is `1,015,048` octets, so about `5.6K` octets of room remain.
+
+### Known limits
+- **Three public globals keep their names** because other modules use the same word bare:
+  - `अधिकारकोषःॱभूमिकाविभागः` (also used in `सुरक्षा`);
+  - `गतिकपृच्छाॱपरिवर्तितम्` (a word in four modules);
+  - `गतिकपृच्छाॱफलगणः` (also a global of `सदिशकोषः`).
+- New global names are 4 letters (12 octets).
+
+### Verification
+- `build/kosha_pg.elf` and `build/kosha_t1.elf` are the same octets as in `v0.9.19`.
+- In the server's build copies, every qualified use of a global from the input modules has a short name except the three above.
+- The full suite passes (`ALL 71`).
+
+---
+
 ## [v0.9.19] — Room in the Server Image: Short Names for Globals in the Build Copies
 
 The next changes to commits (smaller pages, or a journal that commits append to) need room in the server image. `sassembly-build` counts the names it keeps as well as the code. This release gives globals short names in the copies the server is built from, as `v0.9.11` did for routines, parameters and locals. The sources keep their names and the image does not change.

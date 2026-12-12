@@ -53,7 +53,8 @@ $(T1_ELF): $(T1_SRCS) $(SHAKE_ELF) tools/build/shake
 # above 1 MiB of code, and the modules shared with the CLI hold routines only the CLI uses.
 # v0.9.11: --short-names gives the server's module-private routines short names in those copies. sassembly-build
 # also refuses (status 1024) when the routine names it keeps pass a size it does not report; the image itself is
-# the same octets with or without short names. v0.9.19: globals no other module names get short names too.
+# the same octets with or without short names. v0.9.19: globals no other module uses bare get short names too;
+# v0.9.20: with their qualified uses (मण्डलॱनाम) in every module.
 $(PG_ELF): $(PG_SRCS) $(SHAKE_ELF) tools/build/shake
 	@mkdir -p build
 	tools/build/shake --short-names --entry पोजालम् मुख्यम् --out $(PG_SHAKEN_DIR) $(PG_SRCS)
