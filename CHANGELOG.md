@@ -4,6 +4,40 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.19] — Room in the Server Image: Short Names for Globals in the Build Copies
+
+The next changes to commits (smaller pages, or a journal that commits append to) need room in the server image. `sassembly-build` counts the names it keeps as well as the code. This release gives globals short names in the copies the server is built from, as `v0.9.11` did for routines, parameters and locals. The sources keep their names and the image does not change.
+
+### Changed
+- **`tools/build/shake --short-names` also renames module-level globals** (`चरः NAME` and `सार्वजनिक चरः NAME`) in the build copies, when:
+  - no other module uses the name, bare or as `मण्डलॱनाम`. A qualified use blocks the rename even from the global's own module;
+  - the name is not spelled like a language word;
+  - the new name is shorter.
+- New names are `षग` or `षघ` and two letters. They are checked against every word of the input, so no new name is spelled like an existing word. As before, quoted text (`उक्तम् … इति`) and comments are not changed.
+- For the server: 462 globals renamed; 547 routines and 1,201 parameters/locals as before. The build step's message ends with `, N globals`.
+- `build/shake.elf` is rebuilt (`73,648` octets).
+
+### Room in the image (measured `2026-12-12`)
+Filler statements were added to the server's entry routine until `sassembly-build` refused the image (status `1024`).
+
+| Build copies | Largest image built | First refused at about |
+|---|---:|---:|
+| `v0.9.18` (routines, parameters, locals) | `1,018,152` | `1,018,250` |
+| `v0.9.19` (and globals) | `1,019,952` | `1,020,000` |
+
+That is about `1.8K` octets more. The `v0.9.18` notes estimated `3K`, and that estimate was wrong. The server image is `1,015,048` octets, so about `4.9K` octets of room remain (about `3.1K` before).
+
+### Known limits
+- **The 82 public globals that other modules name qualified keep their names** (about `2.4K` octets of names). Shortening them needs the same rename in every module that names them.
+- New global names are 4 letters (12 octets). Shorter names would free a little more.
+
+### Verification
+- `build/kosha_pg.elf` and `build/kosha_t1.elf` are the same octets as in `v0.9.18`.
+- Test 68 (`s11_names`) also requires that globals were renamed. It builds the CLI image with and without short names and checks that the two are the same octets.
+- The full suite passes (`ALL 71`).
+
+---
+
 ## [v0.9.18] — What a Commit Costs, Measured; One Pass over the Table per Page Write
 
 A profile of one-row writes found where the time goes. This release removes one of the two passes over table `t` that every page write made, and records what was measured and what was tried and not adopted. The page files are the same octets as before; only the server image changes (`1,015,048` octets, `+152`). The CLI image is unchanged.
@@ -34,7 +68,7 @@ The `upd` ranges overlap; the `txn` gain is outside the spread of the runs.
 - **A faster CRC-32C for page writes.** Measured costs in the VM: a call about `30` instructions, a read from a table about `25`, an inline XOR about `5`. Four octets per step through calls cost more than the octet loop (`553K` instructions per write); taking the CRC from the values as they are written saved `1%` in a loop (`+920` octets of image) and did not fit in the image unrolled (status `1024`).
 
 ### Known limits
-- **Commits cost in proportion to the table, not to the change.** Fewer octets per commit needs smaller pages (the overflow pages 8–63 used from the start, a change of the file layout) or a journal that commits append to with pages written later. Both need room in the server image: an image of `1,017,072` octets still built, and the exact limit is not known (status `1024` above it); the global-name renaming that would free about `3K` comes first.
+- **Commits cost in proportion to the table, not to the change.** Fewer octets per commit needs smaller pages (the overflow pages 8–63 used from the start, a change of the file layout) or a journal that commits append to with pages written later. Both need room in the server image: an image of `1,017,072` octets still built, and the exact limit is not known (status `1024` above it); the global-name renaming that would free about `3K` comes first (`v0.9.19`: it freed about `1.8K`, and the limit was measured at about `1,018,200` octets before it).
 - The front end makes `open` calls on every commit even with `--durable off`; not yet looked at.
 
 ### Verification

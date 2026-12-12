@@ -1,8 +1,9 @@
 # Test group "s11_names" (v0.9.11): short names in the build copies change nothing in the image.
-# tools/build/shake --short-names gives module-private routines, parameters and locals short names in the
-# copies sassembly-build compiles (it refuses the server image when the names it keeps pass a size it does not
-# report). The CLI image is built from the same sources with and without short names: the two images must be
-# the same octets, and quoted text (उक्तम् ... इति), comments and the originals must keep their names.
+# tools/build/shake --short-names gives module-private routines, parameters and locals, and (v0.9.19) the globals
+# no other module names, short names in the copies sassembly-build compiles (it refuses the server image when the
+# names it keeps pass a size it does not report). The CLI image is built from the same sources with and without
+# short names: the two images must be the same octets, and
+# quoted text (उक्तम् ... इति), comments and the originals must keep their names.
 # Sourced by tests/run_tests.sh; uses TEST_DIR. No TCP ports.
 
 S11_D="$TEST_DIR/s11_names"
@@ -12,7 +13,7 @@ S11_SRCS=(src/crc32c.t1 src/crypto.t1 src/ed25519.t1 src/btree.t1 src/locks.t1 s
     src/schema_catalog.t1 src/dyn_admin.t1 src/kosha.t1)
 tools/build/shake --entry कोषः मुख्यम् --out "$S11_D/long" "${S11_SRCS[@]}" 2> "$S11_D/long.err"
 tools/build/shake --short-names --entry कोषः मुख्यम् --out "$S11_D/short" "${S11_SRCS[@]}" 2> "$S11_D/short.err"
-grep -q "short names for [1-9][0-9]* routines and [1-9][0-9]* parameters/locals" "$S11_D/short.err"
+grep -q "short names for [1-9][0-9]* routines and [1-9][0-9]* parameters/locals, [1-9][0-9]* globals" "$S11_D/short.err"
 S11_LONG=(); S11_SHORT=()
 for s11_f in "${S11_SRCS[@]}"; do
     S11_LONG+=("$S11_D/long/$(basename "$s11_f")"); S11_SHORT+=("$S11_D/short/$(basename "$s11_f")")
