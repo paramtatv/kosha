@@ -20,19 +20,22 @@ All notable changes to **KoshaDB** are documented in this file.
 - The power-loss sweep treats each file write as whole: old or new content. A write cut short inside a file is left to the CRC-32C of the pages and the journal's sums, as before.
 - **Server image:** `1,014,896` octets (`1,012,960` in `v0.9.13`); about `2K` octets remain below the limit. CLI image `562,445` (`560,997`).
 
-### Cost (measured `2026-12-11`)
-`pgbench -n -T 10`, 3 runs each (medians, range in brackets), through `kosha-front --sessions 8` on a 1,011-row table t, the same day as PostgreSQL `17` with the same scripts on the same table (`initdb` defaults). AC power, `powermode 0`; the load average was `4.1–5.2` from other work on the machine, so the figures are this machine on this day, not a quiet host. `upd` is `UPDATE t SET val1 = val1 + 1 WHERE id = :a` (autocommit); `txn` is `BEGIN`, an `UPDATE`, a `SELECT`, an `UPDATE` of another row, `COMMIT`; `sel` is a point `SELECT`.
+### Cost (measured `2026-12-12`; corrected after the release)
+**The table first published with `v0.9.14` was wrong.** It was measured on a new data directory whose table t has only ids 101–103, so almost every `UPDATE` matched no row and wrote nothing; it showed `3,718 TPS` for `upd` at one client and "about 13×" for `full`. The figures below are measured on a table t filled with ids 1–1,000 (each run checked that an `UPDATE` reports `UPDATE 1`).
+
+`pgbench -n -T 10`, 3 runs each (medians, range in brackets), through `kosha-front --sessions 8`, the same day as PostgreSQL `17` with the same scripts on a 1,011-row table (`initdb` defaults). AC power, `powermode 0`; the load average was `3.2–6.4` from other work on the machine, so the figures are this machine on this day, not a quiet host. `upd` is `UPDATE t SET val1 = val1 + 1 WHERE id = :a` (autocommit, `a` in 1–1,000); `txn` is `BEGIN`, an `UPDATE`, a `SELECT`, an `UPDATE` of another row, `COMMIT`; `sel` is a point `SELECT`.
 
 | TPS | `off` | `fsync` (default) | `full` | PostgreSQL default | PostgreSQL `fsync_writethrough` |
 |---|---:|---:|---:|---:|---:|
-| `upd`, 1 client | `3,718` (`3,654–3,808`) | `2,912` (`2,906–2,930`) | `247` (`246–248`) | `19,873` | `291` |
-| `upd`, 8 clients | `3,140` (`3,093–3,175`) | `3,204` (`3,167–3,211`) | `302` (`302–303`) | `71,422` | `1,239` |
-| `txn`, 1 client | `1,095` (`1,090–1,110`) | `997` (`997–1,019`) | `197` (`196–197`) | `7,893` | `250` |
-| `txn`, 8 clients | `1,709` (`1,683–1,763`) | `1,618` (`1,616–1,631`) | `255` (`255–259`) | `25,746` | `1,234` |
-| `sel`, 1 / 8 clients | `4,054` / `7,499` | `4,068` / `7,592` | `4,093` / `7,573` | `41,778` / `145,509` | `41,675` / `146,676` |
+| `upd`, 1 client | `401` (`400–421`) | `349` (`339–354`) | `69` (`69–69`) | `19,528` | `286` |
+| `upd`, 8 clients | `339` (`338–352`) | `317` (`306–321`) | `61` (`60–61`) | `69,801` | `1,246` |
+| `txn`, 1 client | `168` (`167–168`) | `160` (`156–160`) | `56` (`55–56`) | `7,814` | `250` |
+| `txn`, 8 clients | `190` (`182–192`) | `185` (`185–186`) | `62` (`60–62`) | `26,115` | `1,243` |
+| `sel`, 1 / 8 clients | `2,602` / `5,193` | `2,658` / `5,366` | `2,657` / `5,376` | `41,156` / `143,459` | `40,618` / `142,050` |
 
-- **`fsync` (the default) costs `22%` on single-statement writes at one client, `9%` on the transaction at one client, and `0–5%` at 8 clients** (where the turns, not the flushes, are the limit). Reads are unchanged. On macOS `fsync()` does not empty the drive's cache, which is also true of PostgreSQL's default; the front end's counters gave `255,619` flushes in `40.7 s`, `0.16 ms` each.
-- **`full` survives a power loss on macOS and costs about 13× at one client.** At one client it is `15–21%` below PostgreSQL with `fsync_writethrough` (`247` against `291`, `197` against `250`); at 8 clients PostgreSQL's group commit gives it `4–5×` more (`1,239` against `302`), because KoshaDB flushes each commit alone.
+- **Writes are limited by the server, not by the flush:** with `off`, a one-row `UPDATE` runs at about `400 TPS`, about 50× below PostgreSQL's default.
+- **`fsync` (the default) costs `13%` on single-statement writes at one client, `5%` on the transaction, and `3–6%` at 8 clients.** Reads are unchanged. On macOS `fsync()` does not empty the drive's cache, which is also true of PostgreSQL's default; the front end's counters gave `210,032` `fsync` calls in `15.3 s`, `0.07 ms` each.
+- **`full` survives a power loss on macOS and costs about 6× on single-statement writes and 3× on the transaction at one client.** At one client it is about 4× below PostgreSQL with `fsync_writethrough` (`69` against `286`, `56` against `250`); at 8 clients about 20× below (`61` against `1,246`), because KoshaDB flushes each commit alone and PostgreSQL's group commit flushes several at once.
 - Without `--durable full`, neither KoshaDB nor PostgreSQL (with its defaults) on macOS is safe from a power loss with the drive's cache on.
 
 ### Verification
