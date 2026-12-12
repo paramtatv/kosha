@@ -1,6 +1,6 @@
 # कोषDB (KoshaDB) `v0.9.10` vs. PostgreSQL `17.12` — PostgresBench-Style Performance Report
 
-> **`v0.9.15`:** section 3.3 (writes flushed to the disk, `v0.9.14` and `v0.9.15`) and its scorecard row are new; everything else is the `v0.9.10` report.
+> **`v0.9.16`:** section 3.3 (writes flushed to the disk, `v0.9.14` and `v0.9.15`, and the `v0.9.16` front end against `v0.9.15`) and its scorecard row are new; everything else is the `v0.9.10` report.
 
 > **Methodology Reference:** Modeled after ClickHouse's open-source [**PostgresBench**](https://clickhouse.com/blog/postgresbench) philosophy — **100% reproducible scripts, real local PostgreSQL `17.12` + `pgbench` on matched hardware, exact result cross-verification, tail latencies (`P50`/`P95`/`P99`), and full disclosure of every architectural boundary and trade-off.**
 
@@ -185,6 +185,19 @@ xychart-beta
 | `sel`, 1 / 8 clients | `2,602` / `5,193` | `2,658` / `5,366` · `2,204` / `4,710` | `2,657` / `5,376` | `2,601` / `4,761` | `41,156` / `143,459` | `40,618` / `142,050` |
 
 *(**Writes are limited by the server, not by the flush:** with `off` a one-row `UPDATE` runs at about `400 TPS`, about 50× below PostgreSQL's default. **`full` in `v0.9.15` is about 2× below PostgreSQL with `fsync_writethrough` at one client and about 8× below at 8 clients:** PostgreSQL flushes the commits of several sessions together (a commit appends to its WAL), while KoshaDB writes pages in place inside each commit and orders them with barriers, and on macOS a barrier waits for an `F_FULLFSYNC` under way, so each commit gets its own (`14,283` commits, `14,283` full flushes at 8 clients). The `v0.9.15` `fsync` figures are `4–18%` below `v0.9.14`'s; the machine was busier, and reads now wait for the commits they see to be flushed; the two were not separated.)*
+
+**`v0.9.16` front end against `v0.9.15` (measured `2026-12-12`).** `v0.9.16` checks every `Query` and `Parse` in the front end and answers some statements itself; the server image is unchanged. Same scripts and table, `--durable fsync`, `--sessions 8`, the two front ends taking turns (3 rounds, a new copy of the data directory each time; load average `5.9–8.0`). Medians, range in brackets:
+
+| TPS | `v0.9.15` | `v0.9.16` | Change |
+|---|---:|---:|---:|
+| `upd`, 1 client | `328` (`317–345`) | `327` (`323–340`) | `−0.4%` |
+| `upd`, 8 clients | `303` (`288–324`) | `309` (`298–310`) | `+1.8%` |
+| `txn`, 1 client | `149` (`147–153`) | `155` (`151–156`) | `+3.8%` |
+| `txn`, 8 clients | `179` (`171–179`) | `179` (`176–180`) | `0.0%` |
+| `sel`, 1 client | `2,621` (`2,341–2,656`) | `2,550` (`2,526–2,725`) | `−2.7%` |
+| `sel`, 8 clients | `5,302` (`4,884–5,318`) | `5,627` (`5,617–6,396`) | `+6.1%` |
+
+*(The write and one-client figures differ by less than the spread of the runs. Reads at 8 clients were higher with `v0.9.16` in each of the three rounds (`+6%` median); `v0.9.16` only adds work per message, so this is not explained and is read as no slowdown, not as a gain. `--durable full` was not re-measured for `v0.9.16`.)*
 
 **Power-loss sweep (Test 70, `tools/crash/powerloss.py`):** at every flush the front end keeps a copy of the data directory; every mixture of old and new files a power loss between two flushes can leave must open and show table `t` as at one of the two flushes. On the `v0.9.15` build: `23` flushes, `24` states checked, `0` failed. The control run, which drops the journal flush as if the server did not wait for it, must find torn states: `66` states, `16` failed (`15` of `58` on the `v0.9.14` development build). A write cut short inside a file is not modelled; it is left to the pages' CRC-32C and the journal's sums.
 
