@@ -93,10 +93,11 @@ PY
 2000" ]; then false; fi
     lz_one "$LZ_S" -c "SELECT COUNT(*), SUM(val1) FROM t;"
     if [ "$(lz_sum "$LZ_S")" != "पङ्क्तिगणः $(cut -d'|' -f1 <<< "$LZ_OUT") | योगफलम् $(cut -d'|' -f2 <<< "$LZ_OUT")" ]; then false; fi
-    # a small table gets no summary file
+    # a small table with no rows past page 7 gets no summary file (id 64 is on page 0 under both
+    # placements, so the UPDATE does not move it; v0.9.22: a moved row would put the table on pages 8..63)
     LZ_T="$TEST_DIR/lz_tiny"; mkdir -p "$LZ_T"
     lz_cli "$LZ_T" bench-ops 500 | grep -q "निवेशाः 500 "
-    lz_one "$LZ_T" -c "SELECT COUNT(*) FROM t;" -c "UPDATE t SET val1 = 1 WHERE id = 100;"
+    lz_one "$LZ_T" -c "SELECT COUNT(*) FROM t;" -c "UPDATE t SET val1 = 1 WHERE id = 64;"
     lz_one "$LZ_T" -c "SELECT COUNT(*) FROM t;"
     if [ "$LZ_OUT" != "500" ]; then false; fi
     if [ -e "$LZ_T/कोषपृष्ठसार" ]; then false; fi

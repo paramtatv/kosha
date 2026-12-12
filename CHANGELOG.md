@@ -4,6 +4,49 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.22] — Existing Rows Move to 64 Pages
+
+`v0.9.21` placed new rows of table `t` on 64 pages, but rows of older directories stayed on pages 0–7, where each commit rewrites an eighth of the table. The server now moves such a row to its 64-page place the first time it updates it.
+
+### Changed
+- **An `UPDATE` through the server moves a row that is not on page `id mod 64` to that page** (`src/pgwire.t1`, `पंक्तिगृहगमनम्`), if the page has room (512 rows).
+  - It is called from the four `UPDATE` paths of table `t`, after the row is changed.
+  - Under lazy loading the target page is loaded first.
+  - Other sessions are told of the move as a delete from the old page and an insert on the new one (row-change records 3 and 1), so their copies stay right.
+  - Both pages are written in the same commit. The file format does not change: page files list their own rows, and the CLI finds a moved row on its new page.
+- Server image `1,016,560` octets (`+1,728`). About `4.1K` octets of room are left.
+
+### Cost (measured `2026-12-12`)
+VM instructions per statement, direct connection, a CLI-filled directory (rows on page `id mod 8`):
+
+| Statement | `v0.9.21` | `v0.9.22` |
+|---|---:|---:|
+| first `UPDATE` of an old row (it moves) | `480K` | `706K` |
+| later `UPDATE`s of that row | `483K` | `90K` |
+
+After every row has been updated once, `pgbench` through `kosha-front --sessions 8 --durable off` runs `upd` at `654` TPS (1 client) and `512` (8 clients), the same as a directory filled by `v0.9.21`.
+
+### Known limits
+- **Only rows that are updated move.** Rows that are only read or never touched stay on pages 0–7.
+- The CLI's own inserts still use `id mod 8`.
+- **A small table gets a page-summary file once a row is on pages 8–63.** That rule dates from when such pages meant more than 4,096 rows. `v0.9.21` already does this for small tables its server fills; now a CLI-filled table does too, after its first moved row.
+- The commit that moves a row writes two pages and the manifest, so under `--durable full` it is journaled and takes two flushes instead of one.
+- `--durable fsync` and `full` TPS were not measured again.
+
+### Tests
+- New group `m22_move` (Test 72):
+  - In a CLI-filled directory, `UPDATE`s through the server move rows 201 and 250 to pages 9 and 58. The CLI finds them there with the new values, the old page is one row (40 octets) smaller and the row count is unchanged.
+  - 4 `pgbench` clients under `kosha-front --sessions 4` keep the sum exact while rows move (3,523 transactions, sum `+3,523`), and pages 0–7 shrink.
+- `lazy2`: the check that a small table gets no summary file updates id 64, which is on page 0 under both placements.
+- `tools/crash/sweep_pg.py`, `single-file` scenario: row 102 is moved by the preparing statement, so the stopped commit still changes one file.
+- `d14_durable`: row 102 is moved before the 160 counted commits. The limit is 162 flushes: two for the moving commit and at most one for each of the others.
+
+### Verification
+- The full suite passes (`ALL 72`).
+- 8 sessions on a CLI-filled directory of 1,000 rows: `upd` 5,400 transactions, sum `+5,400`; `txn` 3,759 transactions, sum unchanged; 0 failed.
+
+---
+
 ## [v0.9.21] — Smaller Pages for Commits: Table `t` on 64 Pages; the Front End Measures the File Clock
 
 A commit rewrites the page that holds a changed row, and until this release table `t` was kept on 8 pages, so each page held an eighth of the table. The server now places new rows on 64 pages. The front end no longer reads again every file written in the last 2 seconds at every turn; it measures how fine the file clock is and uses a window of a few ticks. Together: about `1.6×` the TPS of `v0.9.20` for one-row `UPDATE`s and `1.6–1.8×` for transactions.

@@ -63,7 +63,7 @@ D14_EOF
         if [ "$D14_MODE" = off ]; then [ "$D14_J" = 0 ]; else [ "$D14_J" -ge 2 ]; fi
     done
 
-    # 4. (v0.9.15) 8 clients, 20 one-row commits each, under --durable full: every commit is counted, and
+    # 4. (v0.9.15) 8 clients, 20 one-row commits each (and one before them), under --durable full: every commit is counted, and
     #    there is at most one F_FULLFSYNC per commit (v0.9.14 made three). On macOS a barrier waits for an
     #    F_FULLFSYNC under way, so the commits of several sessions are seldom flushed together.
     mkdir -p "$D14_D/group"
@@ -74,6 +74,9 @@ D14_EOF
     D14_FRONT=$!
     for _ in $(seq 1 200); do grep -q "kosha-front: listening" "$D14_D/front_19743.err" 2>/dev/null && break; sleep 0.05; done
     D14_CONN="host=127.0.0.1 port=19743 user=x dbname=kosha sslmode=disable"
+    # v0.9.22: this first UPDATE moves row 102 from page 6 to page 38 (a commit of two pages and the
+    # manifest, journaled: two flushes); the 160 one-row commits after it make at most one each
+    "$PG_BIN/psql" "$D14_CONN" -Atqc "UPDATE t SET val1 = val1 + 0 WHERE id = 102;"
     D14_V0=$("$PG_BIN/psql" "$D14_CONN" -Atc "SELECT SUM(val1) FROM t;")
     : > "$D14_D/g.sql"
     for _ in $(seq 1 20); do echo "UPDATE t SET val1 = val1 + 1 WHERE id = 102;" >> "$D14_D/g.sql"; done
@@ -89,6 +92,6 @@ D14_EOF
     [ "$D14_V1" = "$((D14_V0 + 160))" ]
     D14_FULL=$(grep '^durable_full_flushes ' "$D14_D/group/.stats" | cut -d' ' -f2)
     [ "$D14_FULL" -gt 0 ]
-    [ "$D14_FULL" -le 160 ]
+    [ "$D14_FULL" -le 162 ]
 fi
 echo "✓ Test 70 (d14_durable): power-loss sweep (every mixture of flushed and unflushed files opens as one of two flushed states; the control without the journal flush finds torn states); a COMMIT inside an extended-protocol batch keeps the messages after it in order; --durable fsync, full and off"
