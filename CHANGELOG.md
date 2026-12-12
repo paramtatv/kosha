@@ -4,6 +4,44 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.18] — What a Commit Costs, Measured; One Pass over the Table per Page Write
+
+A profile of one-row writes found where the time goes. This release removes one of the two passes over table `t` that every page write made, and records what was measured and what was tried and not adopted. The page files are the same octets as before; only the server image changes (`1,015,048` octets, `+152`). The CLI image is unchanged.
+
+### Measured (`2026-12-12`, 1,000-row table `t`, one client, `--durable off`)
+- **A one-row `UPDATE` took `2.63 ms`:** the server's VM `1.37 ms` interpreting, `0.33 ms` in file system calls (mostly `open` and `close`), `0.1 ms` sending, and `0.8 ms` waiting for the next message (the round trip through `kosha-front` and the client); the front end used `0.44 ms` of CPU.
+- **A commit costs about 485 VM instructions per row of table `t`, whatever it changed.** The table is spread over 8 page files, and a commit rewrites the whole page that holds a changed row and computes its CRC-32C (about `56` instructions per octet). One-row `UPDATE`, `INSERT` and `DELETE` each cost about `530K` instructions on 1,000 rows and `2.1M` on 4,000 rows; ten `UPDATE`s in one transaction cost about the same as one. Writing the file itself is cheap.
+- **Finding a row by `id` scans the table:** about `36` instructions per row on the `SELECT * … WHERE id = n` and `UPDATE` paths, about `130` on the general `SELECT` path (`SELECT val1 FROM t WHERE id = n`: `150K` on 1,000 rows).
+- **`ROLLBACK` reads the whole store again** (`3.25M` instructions on 1,000 rows).
+- The number of past transactions does not matter: a 1,000-row table filled in one transaction costs the same as one filled in 1,000.
+
+### Changed
+- **A page write finds the rows of its page in one pass over the row arrays instead of two** (`src/pgwire.t1`, the page writer). VM instructions per one-row write: `530K` → `483K` on 1,000 rows, `2.09M` → `1.90M` on 4,000 (`−9%`).
+
+### Cost (measured `2026-12-12`)
+`pgbench -n -T 10`, 3 rounds, `v0.9.17` and `v0.9.18` servers taking turns, through `kosha-front --sessions 8 --durable off` on table `t` with ids 1–1,000 (every run checked `UPDATE 1`); load average `5.4–7.1`. Medians, range in brackets:
+
+| TPS | `v0.9.17` | `v0.9.18` | Change |
+|---|---:|---:|---:|
+| `upd`, 1 client | `406` (`390–407`) | `421` (`395–442`) | `+3.6%` |
+| `upd`, 8 clients | `338` (`335–342`) | `344` (`339–358`) | `+1.8%` |
+| `txn`, 1 client | `160` (`160–169`) | `168` (`166–176`) | `+4.8%` |
+| `txn`, 8 clients | `189` (`178–193`) | `196` (`194–201`) | `+3.7%` |
+
+The `upd` ranges overlap; the `txn` gain is outside the spread of the runs.
+
+### Tried and not adopted
+- **A faster CRC-32C for page writes.** Measured costs in the VM: a call about `30` instructions, a read from a table about `25`, an inline XOR about `5`. Four octets per step through calls cost more than the octet loop (`553K` instructions per write); taking the CRC from the values as they are written saved `1%` in a loop (`+920` octets of image) and did not fit in the image unrolled (status `1024`).
+
+### Known limits
+- **Commits cost in proportion to the table, not to the change.** Fewer octets per commit needs smaller pages (the overflow pages 8–63 used from the start, a change of the file layout) or a journal that commits append to with pages written later. Both need room in the server image: an image of `1,017,072` octets still built, and the exact limit is not known (status `1024` above it); the global-name renaming that would free about `3K` comes first.
+- The front end makes `open` calls on every commit even with `--durable off`; not yet looked at.
+
+### Verification
+- The page files written by the `v0.9.17` and `v0.9.18` servers for the same statements (`UPDATE`, `INSERT`, `DELETE`, a multi-statement transaction) are identical on tables of 3, 250, 1,000 and 4,000 rows, and the `v0.9.17` server reads the new pages. The full suite passes (`ALL 71`).
+
+---
+
 ## [v0.9.17] — Column Types the Server Would Not Keep, Refused in the Front End (`kosha-front --sessions`)
 
 **Earlier releases accepted column types they did not keep as declared, without an error.** The server reads a column type by its first one or two letters and keeps no size or precision. Measured on `v0.9.16`: `SMALLINT` stored `99999` and `INTEGER` stored `3000000000` (both are kept as `BIGINT`); `VARCHAR(3)` and `CHAR(3)` stored `'abcdef'`, and `CHAR` was not padded; `NUMERIC(4,1)` stored `12345.67` (shown as `12345.6700`); `REAL` and `DOUBLE PRECISION` rounded `1.23456789` to `1.2346`; `DATE`, `TIME` and `TIMESTAMPTZ` were stored as `TIMESTAMP`; `INTERVAL` and `INET` as integers; `SERIAL` generated no values; any other name became `TEXT`. `CREATE TABLE IF NOT EXISTS tc (…)` made a table named `if`; `CREATE TEMP TABLE` and `CREATE UNLOGGED TABLE` made nothing and answered `CREATE TABLE`; `CREATE TABLE … AS SELECT` made a table with no columns. Every `ALTER TABLE` other than `… DEPT <n>` (`ADD COLUMN`, `RENAME`, …) was answered `SET` and did nothing, and `ALTER INDEX`, `ALTER SEQUENCE`, `ALTER USER` and `ALTER ROLE … WITH PASSWORD` were answered `ALTER ROLE` and did nothing (the password was not changed). This release refuses these in `scripts/kosha-front` under `--sessions` only; **a direct connection to the server, the CLI and TLS pass-through sessions behave as before.** The server and CLI images are the same octets as in `v0.9.16`.
