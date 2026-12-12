@@ -48,7 +48,9 @@ b10_serve "$B10_DIR/base" "$B10_DIR/warm.txt" "$B10_DIR/warm.out" 19280
 grep -qx "row 1|10015|2" "$B10_DIR/warm.out"
 b10_flip "$B10_DIR/base/$B10_PAGE"
 B10_N=0
-for B10_Q in 'Q SELECT * FROM t WHERE id = 5999;' 'Q INSERT INTO t VALUES (7001, 1, 1);' 'Q SELECT COUNT(*) FROM t;' \
+# v0.9.21: the INSERT is of a key page 11 may hold (5999), so its uniqueness check reads page 11; a new row
+# such as 7001 goes to page id mod 64 and no longer needs page 11 at all
+for B10_Q in 'Q SELECT * FROM t WHERE id = 5999;' 'Q INSERT INTO t VALUES (5999, 1, 1);' 'Q SELECT COUNT(*) FROM t;' \
              'Q DELETE FROM t WHERE id = 5999;' 'Q SELECT 1; SELECT * FROM t WHERE id > 5990;' \
              'XS ["SELECT * FROM t WHERE id = $1", "5999"]'; do
     B10_N=$((B10_N + 1))

@@ -167,7 +167,7 @@ xychart-beta
 
 *(The hot row serialises the TPC-B-like transactions, so overlap gains `5–11%` there; without it the gain is `18–24%` over serial mode. At one client overlap is about `10%` below serial mode, because every `BEGIN` after a `COMMIT` takes a turn; in `v0.9.9` such a `BEGIN` takes no turn, and the CHANGELOG gives the remaining gap as `6–9%`. A transfer checker ran 7 runs (`436 s`) on the merge branch with 0 failures; with a master key it saw 7 serialization failures (`40001`) in 1,156 commits, which a client must retry, as with PostgreSQL. 100 and 250 simultaneous `psql` clients were all served in `4.6–5.1 s` and `11.3–12.4 s`, as in `v0.9.7`.)*
 
-### 3.3 Writes Flushed to the Disk (`kosha-front --durable`, `v0.9.14` and `v0.9.15`, measured `2026-12-12`)
+### 3.3 Writes Flushed to the Disk (`kosha-front --durable`, `v0.9.14` to `v0.9.21`, measured `2026-12-12`)
 
 **Added with `v0.9.15`; the rest of this report is the `v0.9.10` report and was not re-measured.** `pgbench -n -T 10`, 3 runs each (medians, range in brackets), through `kosha-front --sessions 8`, on table `t` filled with ids 1–1,000 (each run checks that an `UPDATE` reports `UPDATE 1`; a new data directory has ids 101–103 only, and the cost table first published with `v0.9.14` was measured on such a directory, where almost every `UPDATE` wrote nothing). PostgreSQL `17.12`, `initdb` defaults, the same scripts on a 1,011-row table, the same day. AC power, `powermode 0`; load average `3.2–6.4` for the `v0.9.14` columns and PostgreSQL, up to `8.2` for the `v0.9.15` columns.
 
@@ -198,6 +198,17 @@ xychart-beta
 | `sel`, 8 clients | `5,302` (`4,884–5,318`) | `5,627` (`5,617–6,396`) | `+6.1%` |
 
 *(The write and one-client figures differ by less than the spread of the runs. Reads at 8 clients were higher with `v0.9.16` in each of the three rounds (`+6%` median); `v0.9.16` only adds work per message, so this is not explained and is read as no slowdown, not as a gain. `--durable full` was not re-measured for `v0.9.16`.)*
+
+**`v0.9.21` against `v0.9.20` (measured `2026-12-12`).** `v0.9.21` places new rows of table `t` on 64 pages instead of 8, so a commit rewrites about 1/64 of the table. Its front end compares by content only the files changed within a few ticks of the measured file clock (10 ms here), not all files changed in the last 2 s. Same scripts, `--durable off`, `--sessions 8`; each version filled ids 1–1,000 through its own server and ran with its own front end; 3 rounds, taking turns, load average 5–6.
+
+| TPS | `v0.9.20` | `v0.9.21` | Change |
+|---|---:|---:|---:|
+| `upd`, 1 client | `415` (`412–427`) | `653` (`602–655`) | `+57%` |
+| `upd`, 8 clients | `355` (`334–355`) | `500` (`478–514`) | `+41%` |
+| `txn`, 1 client | `169` (`166–174`) | `269` (`257–276`) | `+59%` |
+| `txn`, 8 clients | `195` (`193–200`) | `346` (`335–348`) | `+77%` |
+
+*(The 64 pages alone, with the `v0.9.20` front end, were slower for one-row `UPDATE`s (`378` against `430` TPS at one client): that front end opened and checksummed every page file written in the last 2 s at every turn. Directories written before `v0.9.21` keep their rows on pages 0–7 and keep the `v0.9.20` cost for those rows. `--durable fsync` and `full` were not measured again; a commit still writes one page file.)*
 
 **Power-loss sweep (Test 70, `tools/crash/powerloss.py`):** at every flush the front end keeps a copy of the data directory; every mixture of old and new files a power loss between two flushes can leave must open and show table `t` as at one of the two flushes. On the `v0.9.15` build: `23` flushes, `24` states checked, `0` failed. The control run, which drops the journal flush as if the server did not wait for it, must find torn states: `66` states, `16` failed (`15` of `58` on the `v0.9.14` development build). A write cut short inside a file is not modelled; it is left to the pages' CRC-32C and the journal's sums.
 

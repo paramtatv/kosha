@@ -4,6 +4,62 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.21] — Smaller Pages for Commits: Table `t` on 64 Pages; the Front End Measures the File Clock
+
+A commit rewrites the page that holds a changed row, and until this release table `t` was kept on 8 pages, so each page held an eighth of the table. The server now places new rows on 64 pages. The front end no longer reads again every file written in the last 2 seconds at every turn; it measures how fine the file clock is and uses a window of a few ticks. Together: about `1.6×` the TPS of `v0.9.20` for one-row `UPDATE`s and `1.6–1.8×` for transactions.
+
+### Changed
+- **The server places a new row of table `t` on page `id mod 64`, or the next page with room** (`src/pgwire.t1`, `पंक्तिस्थापनम्`). Up to `v0.9.20` it used page `id mod 8`, and pages 8–63 only once those were full.
+  - The file format does not change. Every page file holds the rows that are on it, so `v0.9.20` and the CLI read directories this server writes, and this server reads old directories.
+  - The CLI still places rows by `id mod 8`.
+- **VM instructions per statement**, direct connection, table `t` with ids 1–1,000 (or 1–4,000) inserted through the server:
+
+| Statement | `v0.9.20` | `v0.9.21` |
+|---|---:|---:|
+| one-row `UPDATE`, 1,000 rows | `483K` | `136K` (`3.6×` fewer) |
+| one-row `UPDATE`, 4,000 rows | `1.90M` | `0.50M` (`3.8×` fewer) |
+| one-row `INSERT`, 1,000 rows | `460K` | `115K` |
+| point `SELECT`; `COUNT(*)` | `45K`; `130K` | the same |
+| session start, 1,000 rows | `3.34M` | `4.12M` (`+0.78M`) |
+| session start, 4,000 rows | `13.8M` | `14.6M` (`+0.71M`) |
+
+- **`kosha-front` measures the file clock of the data directory at start** (`racy_window`).
+  - It writes a probe file (`.front-clock.tmp`, removed again) for up to 0.3 s and reads its modification times back.
+  - A file changed within 4 steps of that clock (at least 10 ms, plus the largest gap seen between a file time and the system clock) is still compared by content at the next look.
+  - On a coarse clock (fewer than 4 different times, or a step of 1 s or more) the window stays 2 s, as before.
+  - On the test machine (APFS) the steps are 4–15 µs and the window is 10 ms. The start log says which: `files changed in the last 10 ms are compared by content at the next look (file clock fine)`.
+  - Up to `v0.9.20` every file changed in the last 2 s was opened, read and checksummed at every look. With 64 page files written in turn this was most of the cost of a one-row commit. Measured with `sample`: the front end spent 3× as long in `open`, and the 64-page server alone ran one-row `UPDATE`s at `378` TPS against `430` for `v0.9.20`.
+- `.gitattributes`: the scripts under `tools/` (test, crash-sweep and code generators, Python) are left out of GitHub's language statistics. `scripts/kosha-front` still counts.
+- Server image `1,014,832` octets (`−216`).
+
+### Cost (measured `2026-12-12`)
+`pgbench -n -T 10`, 3 rounds, `v0.9.20` and `v0.9.21` (each with its own server and front end) taking turns, through `kosha-front --sessions 8 --durable off`. Table `t` held ids 1–1,000, inserted through that version's server; every run checked `UPDATE 1`. Load average 5–6.
+
+| TPS | `v0.9.20` | `v0.9.21` | Change |
+|---|---:|---:|---:|
+| `upd`, 1 client | `415` (`412–427`) | `653` (`602–655`) | `+57%` |
+| `upd`, 8 clients | `355` (`334–355`) | `500` (`478–514`) | `+41%` |
+| `txn`, 1 client | `169` (`166–174`) | `269` (`257–276`) | `+59%` |
+| `txn`, 8 clients | `195` (`193–200`) | `346` (`335–348`) | `+77%` |
+
+The ranges do not overlap. `--durable fsync` and `full` were not measured again. A commit still writes one page file, so the number of flushes is the same.
+
+### Known limits
+- **Existing directories keep their rows where they are.** Rows on pages 0–7 stay there, and `UPDATE`s of them cost what they did in `v0.9.20`. Only rows inserted by this server are spread over 64 pages. Moving old rows needs a pass that moves row versions, row-change lists and checksums between pages; it is not written.
+- **A session start costs about `0.75M` more instructions**, because 64 page files are looked at instead of 8. Under the front end a server process pays it once. A direct connection pays it at every connection (about 2 ms).
+- The CLI's own inserts still use `id mod 8`.
+
+### Tests
+- Test 30 and the `tde` group expected a row inserted by the server on page 11 or 8. It is now on page 25 (7001 mod 64) or 9 (5001 mod 64).
+- In `verify3` and `b10_correct` an `INSERT` of a new id no longer needs the damaged page 11, so it is written. The statements are now an `UPDATE` of id 5999 and an `INSERT` of id 5999, which must read page 11. The checks that a damaged page sends nothing and writes nothing are unchanged.
+- The `sessions` group checks the new start line and that the probe file is gone.
+
+### Verification
+- The full suite passes (`ALL 71`).
+- The `v0.9.20` server reads and updates a directory of 1,000 rows written by this server: the same `COUNT(*)` and `SUM`, and rows on pages 39 and 52 found and updated.
+
+---
+
 ## [v0.9.20] — Room in the Server Image: Short Names for Globals Other Modules Name Qualified
 
 `v0.9.19` left the globals that another module names as `मण्डलॱनाम` with their long names. This release renames them as well, in the global's own module and in every qualified use. The sources keep their names and the image does not change.

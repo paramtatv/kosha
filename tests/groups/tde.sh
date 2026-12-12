@@ -141,7 +141,7 @@ if [ -n "$PG_BIN" ]; then
     echo "$TDE_PG2" | grep -qx "101|0"
     echo "$TDE_PG2" | grep -qx "102|1|7"
     echo "$TDE_PG2" | grep -qx "9001|1234605616436508552|3"
-    tde_has "$TDE_DIR" "वृक्षप्राप्तम् 7001 | पृष्ठम् 11 | मानम् 777 " find 7001
+    tde_has "$TDE_DIR" "वृक्षप्राप्तम् 7001 | पृष्ठम् 25 | मानम् 777 " find 7001   # v0.9.21: the server's row is on page id mod 64
     tde_has "$TDE_DIR" "वृक्षकुञ्ज्यः 6002 " status
 fi
 

@@ -2,3 +2,6 @@
 *.t1  linguist-language=Assembly
 *.sas linguist-language=Assembly
 build/** linguist-generated
+# Test, crash-sweep and code-generator scripts (Python) are tools, not the database: left out of the
+# language statistics. scripts/kosha-front, the front end the server needs for --sessions, still counts.
+tools/** linguist-vendored

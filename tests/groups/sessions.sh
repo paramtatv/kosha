@@ -138,6 +138,10 @@ if [ -n "$PG_BIN" ]; then
     MS_SERVE=$!
     for _ in $(seq 1 200); do grep -q "kosha-front: listening" "$TEST_DIR/ms_serve.err" 2>/dev/null && break; sleep 0.05; done
     grep -q "up to 3 sessions at once" "$TEST_DIR/ms_serve.out"
+    # v0.9.21: the front end measured the file clock of the data directory and removed its probe file
+    for _ in $(seq 1 100); do grep -q "are compared by content at the next look" "$TEST_DIR/ms_serve.err" && break; sleep 0.05; done
+    grep -q "files changed in the last [0-9]* ms are compared by content at the next look (file clock \(fine\|coarse\))" "$TEST_DIR/ms_serve.err"
+    [ ! -e "$MS_SEC/.front-clock.tmp" ]
     MS_L="host=127.0.0.1 port=15795 user=paramtatv dbname=kosha sslmode=disable"
     printf 'SELECT current_user;\n\\! sleep 1\nINSERT INTO t VALUES (961, 1, 0);\n' > "$TEST_DIR/ms_l1.sql"
     PGPASSWORD=secret123 "$PG_BIN/psql" "$MS_L" -At -f "$TEST_DIR/ms_l1.sql" > "$TEST_DIR/ms_l1.out" 2>&1 &

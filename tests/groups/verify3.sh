@@ -57,7 +57,9 @@ printf 'Q SELECT * FROM t WHERE id = 1;\n' > "$V3_DIR/warm.txt"
 v3_serve "$V3_DIR/mid" "$V3_DIR/warm.txt" "$V3_DIR/warm.out"
 grep -qx "row 1|10015|2" "$V3_DIR/warm.out"
 [ -s "$V3_DIR/mid/कोषपृष्ठसार" ]
-printf 'Q SELECT * FROM t WHERE id = 1;\nW 3\nQ INSERT INTO t VALUES (7001, 1, 1);\nQ SELECT COUNT(*) FROM t;\n' > "$V3_DIR/s2.txt"
+# v0.9.21: the write is an UPDATE of a row on page 11; a new row such as 7001 now goes to page id mod 64
+# and would be written without reading page 11
+printf 'Q SELECT * FROM t WHERE id = 1;\nW 3\nQ UPDATE t SET val1 = 1 WHERE id = 5999;\nQ SELECT COUNT(*) FROM t;\n' > "$V3_DIR/s2.txt"
 : > "$V3_DIR/mid.err"
 YANTRA_STEPS=4000000000 yantra-run --files "$V3_DIR/mid" --record-events "$V3_DIR/srv.log" --listen "127.0.0.1:18791" build/kosha_pg.elf > /dev/null 2> "$V3_DIR/mid.err" &
 V3_PID=$!

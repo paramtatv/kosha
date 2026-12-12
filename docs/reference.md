@@ -1,10 +1,11 @@
 > This is the full technical reference that used to be the README. Start at the [README](../README.md) for the overview.
 
-# कोषDB (KoshaDB) v0.9.20 — Unified Relational + `pgvector` + Apache AGE + Hybrid GraphRAG + Enterprise Auth (`SCRAM-SHA-256`, `Ed25519` `.pem` Keys, IPv4 Ringfencing, Tenant RLS & ChaCha20 TDE) in 100% Pure Sanskrit (Sassembly `v1.2.1`)
+# कोषDB (KoshaDB) v0.9.21 — Unified Relational + `pgvector` + Apache AGE + Hybrid GraphRAG + Enterprise Auth (`SCRAM-SHA-256`, `Ed25519` `.pem` Keys, IPv4 Ringfencing, Tenant RLS & ChaCha20 TDE) in 100% Pure Sanskrit (Sassembly `v1.2.1`)
 
 **कोषDB (`KoshaDB`)** is a **100% pure Sassembly** multi-model database engine combining **MVCC Relational Tables with Dynamic `CREATE TABLE`/`DROP TABLE` & 8 PostgreSQL Data Types (`सारणीकोषः`)**, **`pgvector`-compatible Vector Similarity & `IVFFlat` ANN (`सदिश-कोषः`)**, **Apache AGE-compatible Property Graphs & `cypher()` (`आलेख-कोषः`)**, and **Native Hybrid GraphRAG** — served live over official **`psql 17.12`** TCP (`pgwire` v3.0) with **zero Python, zero C, zero Rust runtime, zero OpenSSL, zero FPU/float dependencies** in the engine and server. (The optional host-side front end `scripts/kosha-front`, which serves several clients at once, signs client addresses and can terminate TLS, is a Python script that uses Python's `ssl` module. Since `v0.9.6` the server can also speak TLS 1.3 itself, in pure `.t1`.)
 
-With **v0.9.20**, KoshaDB spans **16 pure `.t1` engine modules, a pure `.t1` TLS 1.3 module, a dynamic-table SQL module + 1 live `pgwire` v3.0 TCP server** (`45,484` total lines compiled natively on **[Sassembly `v1.2.1`](https://github.com/paramtatv/sassembly)**):
+With **v0.9.21**, KoshaDB spans **16 pure `.t1` engine modules, a pure `.t1` TLS 1.3 module, a dynamic-table SQL module + 1 live `pgwire` v3.0 TCP server** (`45,484` total lines compiled natively on **[Sassembly `v1.2.1`](https://github.com/paramtatv/sassembly)**):
+- **New in `v0.9.21` (see [CHANGELOG.md](../CHANGELOG.md)):** the server places new rows of table `t` on 64 pages (`id mod 64`) instead of 8, so a commit rewrites a page of about 1/64 of the table: one-row `UPDATE` `483K` → `136K` VM instructions on 1,000 rows. `kosha-front` measures the file clock and re-reads only files changed in the last few ticks (10 ms on APFS) instead of the last 2 s. `pgbench` through the front end: `+41–57%` TPS for one-row `UPDATE`s, `+59–77%` for transactions. Existing rows stay on their pages.
 - **New in `v0.9.20` (see [CHANGELOG.md](../CHANGELOG.md)):** the build copies also give short names to globals that other modules name qualified (`मण्डलॱनाम`), renaming each qualified use with the global; the image is the same octets. The server image limit moves to about 1,020,700 octets, which leaves about `5.6K` octets of room.
 - **New in `v0.9.19` (see [CHANGELOG.md](../CHANGELOG.md)):** the build copies the server is built from give globals that no other module names short names as well, as `v0.9.11` did for routines, parameters and locals. The image is the same octets. `sassembly-build` now refuses the server image at about 1,020,000 octets instead of about 1,018,200, which leaves about `4.9K` octets of room for the commit changes to come.
 - **New in `v0.9.18` (see [CHANGELOG.md](../CHANGELOG.md)):** a commit on table `t` finds the rows of the page it rewrites in one pass over the table instead of two: about `9%` fewer VM instructions per one-row write (`530K` → `483K` on 1,000 rows). Measured with it: a commit costs about 485 instructions per row of the table, because it rewrites and checksums the whole page (an eighth of the table) that holds the changed row.
@@ -218,7 +219,7 @@ xychart-beta
 
 ```mermaid
 pie showData
-    title KoshaDB v0.9.20 Pure Sassembly Codebase by Module (Lines)
+    title KoshaDB v0.9.21 Pure Sassembly Codebase by Module (Lines)
     "pgwire.t1 (SQL/SCRAM/PEM/Ringfence/Sessions)" : 14328
     "dyn_sql.t1 (Dynamic-Table SQL/Hash Index/Expressions)" : 6351
     "tls13.t1 (TLS 1.3/x25519/P-256/AES-GCM/X.509)" : 5861
@@ -406,6 +407,7 @@ make test && make postgresbench           # Run all 70 test groups & PostgresBen
 - [x] **v0.9.18 — Commit cost measured; one pass over the table per page write:** a commit's cost is set by the page it rewrites and checksums (an eighth of table `t`). Still to come: fewer octets per commit (smaller pages, or a journal that commits append to), which needs room in the server image first.
 - [x] **v0.9.19 — Room in the server image:** short names for globals in the build copies (same image octets), about `1.8K` octets more room.
 - [x] **v0.9.20 — Room in the server image:** short names for globals other modules name qualified, renamed in every module (same image octets), about `700` octets more room.
+- [x] **v0.9.21 — Smaller pages for commits:** new rows on 64 pages instead of 8, and the front end's content re-check limited to a few ticks of the measured file clock: `+41–77%` TPS through `kosha-front`. Still to come: moving rows of existing directories, a journal that commits append to.
 
 ### Next (`v0.9.x` → `v1.0 GA`)
 - Writes that do not wait for each other at `COMMIT`, overlapping requests under TLS pass-through, RSA server keys and AES-CCM in the server's TLS, an index file that is not encrypted again on every write, put-backs detected without an `--anchor` record, `INSERT … SELECT`, subqueries, joins with table `t` and expressions compiled once per statement for dynamic tables, HNSW multi-layer vector graph, and unbounded multi-GB `fdatasync` NVMe pages (`100K`–`1M+` accounts).

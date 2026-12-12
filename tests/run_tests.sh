@@ -1092,11 +1092,12 @@ if [ -n "$PG_BIN" ]; then
     echo "$POOL_PG2" | grep -qx "6001|329988490"
     echo "$POOL_PG2" | grep -qx "7001|777|3"
     if echo "$POOL_PG2" | grep -q "^5000|"; then false; fi
-    # the CLI engine reads what the server wrote: same rows, the new one in an overflow page
+    # the CLI engine reads what the server wrote: same rows, the new one on its page (v0.9.21: id mod 64 = 25)
     [ "$(xxd -p -l 4 "$BIG_DIR/कोषसूची")" = "49534f4b" ]
     pool_has "$BIG_DIR" "पङ्क्तिगणः 6001 | योगफलम् 329988490" select 0
-    pool_has "$BIG_DIR" "वृक्षप्राप्तम् 7001 | पृष्ठम् 11 | मानम् 777 " find 7001
-    # exactly 4,096 rows fill the eight home pages (old manifest format); one INSERT over psql opens page 8
+    pool_has "$BIG_DIR" "वृक्षप्राप्तम् 7001 | पृष्ठम् 25 | मानम् 777 " find 7001
+    # exactly 4,096 rows fill the eight home pages (old manifest format); one INSERT over psql opens a page
+    # above 7 (v0.9.21: the server places a row on page id mod 64, here 5001 mod 64 = 9)
     pool_has "$EDGE_DIR" "निवेशाः 4096 | अन्वेषणानि 20000 | योगफलम् 811922000 | लिखितपृष्ठानि 8" bench-ops 4096
     [ "$(xxd -p -l 4 "$EDGE_DIR/कोषसूची")" = "48534f4b" ]
     [ ! -e "$EDGE_DIR/कोषपृष्ठम्८" ]
@@ -1104,10 +1105,10 @@ if [ -n "$PG_BIN" ]; then
     echo "$POOL_EDGE" | grep -qx "4096|166819840"
     echo "$POOL_EDGE" | grep -qx "4097|166819851"
     [ "$(xxd -p -l 4 "$EDGE_DIR/कोषसूची")" = "49534f4b" ]
-    [ "$(wc -c < "$EDGE_DIR/कोषपृष्ठम्८" | tr -d ' ')" -eq 80 ]
+    [ "$(wc -c < "$EDGE_DIR/कोषपृष्ठम्९" | tr -d ' ')" -eq 80 ]
     POOL_EDGE2=$(pool_psql "$EDGE_DIR" 15653 "SELECT COUNT(*), SUM(val1) FROM t;" "SELECT * FROM t WHERE id = 5001;")
     echo "$POOL_EDGE2" | grep -qx "5001|11|2"
-    pool_has "$EDGE_DIR" "वृक्षप्राप्तम् 5001 | पृष्ठम् 8 | मानम् 11 " find 5001
+    pool_has "$EDGE_DIR" "वृक्षप्राप्तम् 5001 | पृष्ठम् 9 | मानम् 11 " find 5001
     pool_has "$EDGE_DIR" "वृक्षकुञ्ज्यः 4097 " status
     # at the limit (64 x 512 = 32,768 rows) an INSERT is refused with an error, not dropped; a freed slot is reused
     FULL_DIR="$TEST_DIR/pool_full"

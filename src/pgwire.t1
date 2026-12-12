@@ -38,9 +38,11 @@
 सार्वजनिक चरः घटनामूल्यक ॱॱ न६४ भवति ० ।
 
 ॰ Live MVCC Snapshot Loaded from KoshaDB CRC-32C SSD Files (up to 32,768 rows in 64 pages of 512, v0.9.5).
-॰ `पंक्तिपृ` remembers the page each row lives in and `पृष्ठपूर्णता` how many rows each page holds: a new row
-॰ goes to its home page (key mod 8), then to the next home page with room, then to an overflow page 8..63 -
-॰ the same placement the CLI engine uses. `पृष्ठसीमा` is 8 until an overflow page is in use, then 64.
+॰ `पंक्तिपृ` remembers the page each row lives in and `पृष्ठपूर्णता` how many rows each page holds. Since v0.9.21
+॰ a new row goes to page key mod 64, then to the next page with room: a commit rewrites the page of a changed
+॰ row, so 64 pages make that an eighth of what 8 did. The CLI engine still uses key mod 8, then pages 8..63;
+॰ every page file holds the rows that are on it, so either placement reads the other's directory.
+॰ `पृष्ठसीमा` is 8 until a page above 7 is in use, then 64 (the server's first insert makes it 64).
 सार्वजनिक चरः क्लोग ॱॱ अङ्कः अन्तः न६४ भवति ० ।
 सार्वजनिक चरः अग्रिमलेन ॱॱ न६४ भवति २ ।
 ॰ Slots of the status table (क्लोग): 128, or 16,384 once the next id passes 128. This is the size of the
@@ -1422,33 +1424,24 @@
 इति
 
 
-॰ Place row `सू` (already appended to the row arrays) with key `कु` on a page and mark that page dirty.
+॰ Place row `सू` (already appended to the row arrays) with key `कु` on a page and mark that page dirty:
+॰ page key mod 64, or the next page with room (v0.9.21; up to v0.9.20 key mod 8, then pages 8..63).
 ॰ The caller appends only while fewer than 32,768 rows exist, so some page always has room.
 वृत्तिः पंक्तिस्थापनम् आदाय कु ॱॱ न६४ ऽ सू ॱॱ न६४ ददाति न६४ आदि
-    चरः मूलम् ॱॱ न६४ भवति कु शेषः ८ ।
+    चरः सज्जा ॱॱ न६४ भवति अधिपृष्ठसज्जा ।
+    चरः मूलम् ॱॱ न६४ भवति कु शेषः ६४ ।
     यदि मूलम् न्यूनम् ० आदि
         मूलम् भवति ० ।
     इति
     चरः लक्ष्यम् ॱॱ न६४ भवति ९९९ ।
     चरः क्रमः ॱॱ न६४ भवति ० ।
-    यावत् क्रमः न्यूनम् ८ आदि
-        चरः प ॱॱ न६४ भवति आरभ्य मूलम् योगः क्रमः समाप्तम् शेषः ८ ।
+    यावत् क्रमः न्यूनम् ६४ आदि
+        चरः प ॱॱ न६४ भवति आरभ्य मूलम् योगः क्रमः समाप्तम् शेषः ६४ ।
         यदि पृष्ठपूर्णता अङ्कः प अन्तः न्यूनम् ५१२ आदि
             लक्ष्यम् भवति प ।
-            क्रमः भवति ८ ।
+            क्रमः भवति ६४ ।
         इति
         क्रमः भवति क्रमः योगः १ ।
-    इति
-    यदि लक्ष्यम् समम् ९९९ आदि
-        चरः सज्जा ॱॱ न६४ भवति अधिपृष्ठसज्जा ।
-        चरः उप ॱॱ न६४ भवति ८ ।
-        यावत् उप न्यूनम् ६४ आदि
-            यदि पृष्ठपूर्णता अङ्कः उप अन्तः न्यूनम् ५१२ आदि
-                लक्ष्यम् भवति उप ।
-                उप भवति ६४ ।
-            इति
-            उप भवति उप योगः १ ।
-        इति
     इति
     यदि लक्ष्यम् समम् ९९९ आदि
         लक्ष्यम् भवति मूलम् ।

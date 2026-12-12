@@ -1144,16 +1144,56 @@ class RowLocks:
             self.cond.notify_all()
 
 
+def racy_window(data):
+    """How recently a file must have been modified for the next look to compare its content as well (ns).
+
+    A rewrite of the same size keeps the (modification time, size, inode) of a file when it falls in the
+    same tick of the file system's clock as the write before it. v0.9.21: the tick is measured on the data
+    directory at start: a probe file is written repeatedly for up to 0.3 s and its modification times are
+    read back. The window is 4 times the largest step seen between two different times and at least 10 ms;
+    the largest gap between a modification time and the system clock at that write is added. When fewer
+    than 4 different times come back, or a step of 1 s or more is seen, the clock is taken to be coarse and
+    the window stays 2 s (as up to v0.9.20). Until v0.9.20 every file changed in the last 2 s was read again
+    at every look; with 64 page files written in turn that was most of the cost of a one-row commit."""
+    coarse = 2000000000
+    path = os.path.join(data, ".front-clock.tmp")
+    times = []
+    lag = 0
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            end = time.monotonic() + 0.3
+            n = 0
+            while time.monotonic() < end and len(times) < 40:
+                os.pwrite(fd, b"%d" % (n & 7), 0)
+                now = time.time_ns()
+                mtime = os.fstat(fd).st_mtime_ns
+                lag = max(lag, abs(now - mtime))
+                if not times or times[-1] != mtime:
+                    times.append(mtime)
+                n += 1
+        finally:
+            os.close(fd)
+            os.unlink(path)
+    except OSError:
+        return coarse
+    steps = [b - a for a, b in zip(times, times[1:]) if b > a]
+    if len(times) < 4 or len(steps) < 3 or max(steps) >= 1000000000:
+        return coarse
+    return min(coarse, max(10000000, 4 * max(steps)) + lag)
+
+
 class Stores:
     """Which data files changed since the last look, as store flags and table-t pages.
 
     A file counts as changed when its (modification time, size, inode) differ. A file modified within the
-    last two seconds is also compared by content (CRC-32) at the next look, so that a rewrite to the same
-    size inside one tick of a coarse file-system clock is still seen."""
+    racy window (see racy_window; 2 s on a coarse clock) is also compared by content (CRC-32) at the next
+    look, so that a rewrite to the same size inside one tick of the file system's clock is still seen."""
     RACY_NS = 2000000000
 
     def __init__(self, data):
         self.data = data
+        self.RACY_NS = racy_window(data)
         self.snap = {}
         self.epoch = dict((bit, 0) for bit in STORE_BITS)     # bumped when that store changed
         self.page_epoch = [0] * 64
@@ -3035,6 +3075,8 @@ class Front:
                 "single SELECTs share the turn, writes and transactions hold it alone"
                 if self.args.serial_transactions else
                 "single SELECTs share the turn, transactions overlap on row locks, COMMIT holds it alone"))
+            log("files changed in the last %.0f ms are compared by content at the next look (file clock %s)" % (
+                self.turns.stores.RACY_NS / 1e6, "coarse" if self.turns.stores.RACY_NS >= 2000000000 else "fine"))
             if self.args.turn_hook:
                 threading.Thread(target=self.hook_loop, daemon=True).start()
         while True:
