@@ -7,6 +7,9 @@
 #    START TRANSACTION become ROLLBACK / COMMIT / BEGIN, every other form is refused (0A000), and a refusal inside
 #    a transaction fails it as PostgreSQL does (25P02, COMMIT answers ROLLBACK, nothing kept).
 # 3. statement_timeout and cancel requests end a wait for a row lock or for the turn with 57014.
+# 4. (v0.9.17) column types the server would not keep as declared (SMALLINT, SERIAL, VARCHAR(n), CHAR, NUMERIC(p, s),
+#    REAL / DOUBLE PRECISION, TIME / TIMESTAMPTZ, arrays, unknown names), CREATE TABLE IF NOT EXISTS /
+#    TEMP / UNLOGGED / AS / LIKE, and ALTERs the server ignores are refused (0A000); the types it keeps go through.
 F16_D="$TEST_DIR/f16"
 rm -rf "$F16_D"; mkdir -p "$F16_D/data"
 YANTRA_STEPS=20000000000 YANTRA_FILES="$F16_D/data" sassembly-run build/kosha_t1.elf > /dev/null 2>&1
@@ -19,4 +22,4 @@ python3 tools/proto/front_check.py 19750 > "$F16_D/check.out" 2>&1 || F16_OK=1
 kill "$F16_FRONT" 2>/dev/null || true; wait "$F16_FRONT" 2>/dev/null || true
 if [ "$F16_OK" != 0 ]; then cat "$F16_D/check.out"; exit 1; fi
 grep -q "front_check: all checks passed" "$F16_D/check.out"
-echo "✓ Test 71 (f16_front): SHOW / current_setting() / version() / current_schema() / current_database() / now() and login parameters answered by the front end (simple & extended); statements the server picks by their first letter refused or turned into BEGIN / COMMIT / ROLLBACK, a refusal failing the transaction (25P02); statement_timeout and cancel requests end lock and turn waits with 57014"
+echo "✓ Test 71 (f16_front): SHOW / current_setting() / version() / current_schema() / current_database() / now() and login parameters answered by the front end (simple & extended); statements the server picks by their first letter refused or turned into BEGIN / COMMIT / ROLLBACK, a refusal failing the transaction (25P02); statement_timeout and cancel requests end lock and turn waits with 57014; column types not kept as declared, CREATE TABLE forms the server misreads and ALTERs it ignores refused (0A000)"

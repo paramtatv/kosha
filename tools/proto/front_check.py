@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""v0.9.16: checks of what kosha-front answers itself and of the waits it can stop (Test 71).
+"""v0.9.16: checks of what kosha-front answers itself and of the waits it can stop (Test 71); v0.9.17: the column
+types, CREATE TABLE forms and ALTERs it refuses.
 
     python3 tools/proto/front_check.py PORT
 
@@ -51,7 +52,9 @@ class Conn:
 
     def q(self, sql):
         self.send(msg(b"Q", sql.encode() + b"\0"))
-        return summary(self.until_z())
+        got = self.until_z()
+        self.last = b"".join(got)
+        return summary(got)
 
     def ext(self, sql):
         """Parse / Bind / Describe portal / Execute / Sync, all unnamed."""
@@ -149,6 +152,38 @@ check("START TRANSACTION / END", (a.q("START TRANSACTION"), a.q("UPDATE t SET va
                                   a.q("END"), a.q("SELECT val1 FROM t WHERE id = 101")),
       ("C:BEGIN Z:T", "C:UPDATE 1 Z:T", "C:COMMIT Z:I", "T:val1 D:700 C:SELECT 1 Z:I"))
 check("RESET among several statements refused", a.q("SELECT 1; RESET foo"), "E:0A000 Z:I")
+
+# v0.9.17: column types the server would not keep as declared, CREATE TABLE forms it misreads, ALTERs it ignores
+for sql in ("CREATE TABLE x1 (id INT, a SMALLINT)", "CREATE TABLE x1 (id INT, a int2 NOT NULL)",
+            "CREATE TABLE x1 (id SERIAL PRIMARY KEY)", "CREATE TABLE x1 (id BIGSERIAL)",
+            "CREATE TABLE x1 (id INT, a VARCHAR(3))", "CREATE TABLE x1 (id INT, a character varying (3))",
+            "CREATE TABLE x1 (id INT, a CHAR(3))", "CREATE TABLE x1 (id INT, a CHAR)",
+            "CREATE TABLE x1 (id INT, a NUMERIC(4,1))", "CREATE TABLE x1 (id INT, a DECIMAL(12, 4) UNIQUE)",
+            "CREATE TABLE x1 (id INT, a REAL)", "CREATE TABLE x1 (id INT, a DOUBLE PRECISION)",
+            "CREATE TABLE x1 (id INT, a FLOAT8)", "CREATE TABLE x1 (id INT, a TIME)",
+            "CREATE TABLE x1 (id INT, a TIMESTAMPTZ)", "CREATE TABLE x1 (id INT, a TIMESTAMP(3))",
+            "CREATE TABLE x1 (id INT, a INT[])", "CREATE TABLE x1 (id INT, a INTERVAL)",
+            "CREATE TABLE x1 (id INT, a INET)", "CREATE TABLE x1 (id INT, a MONEY)", "CREATE TABLE x1 (id INT, a)",
+            "CREATE TABLE IF NOT EXISTS x1 (id INT)", "CREATE TEMP TABLE x1 (id INT)", "CREATE UNLOGGED TABLE x1 (id INT)",
+            "CREATE TABLE x1 AS SELECT 1", "CREATE TABLE x1 (LIKE t)",
+            "ALTER TABLE t ADD COLUMN q TEXT", "ALTER TABLE t RENAME TO t2", "ALTER INDEX i RENAME TO j",
+            "ALTER SEQUENCE s RESTART", "ALTER USER x WITH PASSWORD 'secretpw'", "ALTER ROLE x WITH PASSWORD 'secretpw'",
+            "ALTER ROLE x NOLOGIN"):
+    check("%s refused" % sql, a.q(sql), "E:0A000 Z:I")
+check("a refusal never shows a password", a.q("ALTER ROLE x WITH PASSWORD 'secretpw'"), "E:0A000 Z:I")
+check("... (message)", b"secretpw" in a.last, False)
+check("extended: SMALLINT refused", a.ext("CREATE TABLE x1 (id INT, a SMALLINT)"), "E:0A000 Z:I")
+check("a refused CREATE fails the transaction", (a.q("BEGIN"), a.q("CREATE TABLE x1 (id INT, a REAL)"),
+                                                 a.q("COMMIT")), ("C:BEGIN Z:T", "E:0A000 Z:E", "C:ROLLBACK Z:I"))
+check("every type kept as declared is accepted", a.q(
+    'CREATE TABLE x2 (id BIGINT PRIMARY KEY, a INT8 NOT NULL, b integer, c INT4, e BOOLEAN, f bool, '
+    'g NUMERIC UNIQUE)'), "C:CREATE TABLE Z:I")
+check("... (second table)", a.q("CREATE TABLE x3 (id INT, a DECIMAL, b TEXT, c VARCHAR, d CHARACTER VARYING, "
+                                "e TIMESTAMP, f timestamp without time zone, g UUID)"), "C:CREATE TABLE Z:I")
+check("... (third table)", a.q("CREATE TABLE x4 (id INT, a JSONB, b BYTEA, c DATE, d json, PRIMARY KEY (id))"),
+      "C:CREATE TABLE Z:I")
+check("ALTER TABLE .. DEPT goes through", a.q("ALTER TABLE x2 DEPT 0"), "C:SET Z:I")
+check("ALTER ROLE .. LOCK goes through", a.q("ALTER ROLE nobody LOCK"), "C:ALTER ROLE Z:I")
 
 # statement_timeout and cancel requests: a statement that waits for a row lock or for its turn
 a.q("BEGIN")

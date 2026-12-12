@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>KoshaDB v0.9.16</b> · MIT licence · written in <a href="https://github.com/paramtatv/sassembly">Sassembly v1.2.1</a> ·
+  <b>KoshaDB v0.9.17</b> · MIT licence · written in <a href="https://github.com/paramtatv/sassembly">Sassembly v1.2.1</a> ·
   <a href="docs/README.md">Docs</a> · <a href="BENCHMARKS.md">Benchmarks</a> · <a href="CHANGELOG.md">Changelog</a> ·
   <a href="https://youtu.be/Y5tyoY4Mj2U">Demo video</a> · <a href="https://discord.gg/XvYvXR8HAh">Study group</a>
 </p>

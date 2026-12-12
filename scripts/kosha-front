@@ -833,7 +833,127 @@ def gate_statement(sql):
         return None, "%s is not supported" % shown
     if first == "A" and word != "ALTER":
         return None, "%s is not supported" % shown
+    if word == "ALTER":
+        why = check_alter(sql, " ".join(sql.split()[:3]) + " ...")      # never the rest: it can hold a password
+        if why is not None:
+            return None, why
+    if word == "CREATE":
+        why = check_create_table(sql)
+        if why is not None:
+            return None, why
     return sql, None
+
+
+# v0.9.17: the server reads a column type by its first one or two letters and keeps no size: SMALLINT and INTEGER
+# were stored as BIGINT without their range, VARCHAR(n) / CHAR(n) without their length, NUMERIC(p, s) without its
+# precision, REAL and DOUBLE PRECISION rounded to four decimals, DATE / TIME / TIMESTAMPTZ as TIMESTAMP, INTERVAL
+# and INET as integers, SERIAL without a sequence, any other name as TEXT. The front end lets through only the
+# types the server keeps as PostgreSQL does, and three it keeps as another type without losing a value (INT /
+# INTEGER / INT4 as BIGINT, DATE as TIMESTAMP, JSON as JSONB; see docs/db-ops.md), and refuses the rest, with
+# the type to use instead.
+COLUMN_TYPES = {"BIGINT", "INT8", "INT", "INTEGER", "INT4", "BOOLEAN", "BOOL", "NUMERIC", "DECIMAL", "TEXT",
+                "VARCHAR", "CHARACTER VARYING", "TIMESTAMP", "TIMESTAMP WITHOUT TIME ZONE", "UUID", "JSONB", "BYTEA",
+                "DATE", "JSON"}             # kept as TIMESTAMP and JSONB, as the server does without the front end
+TYPE_ADVICE = (
+    (r"(SMALLINT|INT2)", "it would be stored as BIGINT without the range of a smallint; use BIGINT"),
+    (r"(SMALL|BIG)?SERIAL\d?", "there are no sequences, so no values would be generated; use BIGINT and give the values"),
+    (r"(REAL|FLOAT\d*|FLOAT\s*\(.*\)|DOUBLE PRECISION)",
+     "floating-point values would be rounded to four decimals; use NUMERIC (four decimals, 14 digits before the point)"),
+    (r"(NUMERIC|DECIMAL)\s*\(.*\)",
+     "the precision and scale would not be applied (NUMERIC keeps four decimals); use NUMERIC"),
+    (r"(VARCHAR|CHARACTER VARYING)\s*\(.*\)", "the length would not be checked; use TEXT or VARCHAR"),
+    (r"(CHAR|CHARACTER|BPCHAR|NCHAR)(\s*\(.*\))?", "the length would not be checked nor the value padded; use TEXT"),
+    (r"(TIME|TIME WITH(OUT)? TIME ZONE|TIMESTAMPTZ|TIMESTAMP WITH TIME ZONE|TIMESTAMP\s*\(.*\).*)",
+     "it would be stored as TIMESTAMP; use TIMESTAMP"),
+    (r".*\[\s*\d*\s*\]", "arrays are not supported"),
+)
+COLUMN_STOP = re.compile(r"\s+(?:NOT|NULL|PRIMARY|UNIQUE|DEFAULT|REFERENCES|CHECK|CONSTRAINT|COLLATE|GENERATED)\b",
+                         re.I)
+TABLE_ITEMS = ("PRIMARY", "UNIQUE", "CONSTRAINT", "CHECK", "FOREIGN", "EXCLUDE")
+
+
+def split_items(text):
+    """The items of a parenthesised list, split at its top-level commas (quotes respected)."""
+    out, depth, quote, start = [], 0, None, 0
+    for at, ch in enumerate(text):
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            out.append(text[start:at])
+            start = at + 1
+    out.append(text[start:])
+    return [item.strip() for item in out]
+
+
+def check_create_table(sql):
+    """None when a CREATE statement may go to the server, otherwise why it is refused (v0.9.17)."""
+    head = re.match(r"^\s*CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(TEMP|TEMPORARY|UNLOGGED)\s+TABLE\b", sql, re.I)
+    if head:
+        return "CREATE %s TABLE is not supported" % head.group(1).upper()
+    if not re.match(r"^\s*CREATE\s+TABLE\b", sql, re.I):
+        return None
+    if re.match(r"^\s*CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\b", sql, re.I):
+        return "CREATE TABLE IF NOT EXISTS is not supported"
+    found = re.match(r'^\s*CREATE\s+TABLE\s+("[^"]*"|[\w.]+)\s*\(', sql, re.I)
+    if not found:
+        return "this form of CREATE TABLE is not supported (only CREATE TABLE <name> (<columns>))"
+    body = sql[found.end():]
+    depth, end = 1, None
+    for at, ch in enumerate(body):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                end = at
+                break
+    if end is None or body[end + 1:].strip():
+        return "this form of CREATE TABLE is not supported (only CREATE TABLE <name> (<columns>))"
+    for item in split_items(body[:end]):
+        words = item.split(None, 1)
+        if not words or words[0].upper() in TABLE_ITEMS:
+            continue
+        if words[0].upper() == "LIKE":
+            return "CREATE TABLE ... (LIKE ...) is not supported"
+        column = re.match(r'^("[^"]*"|\S+)\s*(.*)$', item, re.S)
+        name, rest = column.group(1), column.group(2)
+        stop = COLUMN_STOP.search(" " + rest)
+        kind = " ".join((rest if stop is None else (" " + rest)[:stop.start()]).split()).upper()
+        if kind in COLUMN_TYPES:
+            continue
+        shown = kind or "(none)"
+        for pattern, advice in TYPE_ADVICE:
+            if re.fullmatch(pattern, kind):
+                return 'column %s: type %s is not supported: %s' % (name, shown, advice)
+        return 'column %s: type %s is not supported (types: BIGINT, INTEGER, BOOLEAN, NUMERIC, TEXT, VARCHAR, ' \
+               'TIMESTAMP, DATE, UUID, JSONB, JSON, BYTEA)' % (name, shown)
+    return None
+
+
+# v0.9.17: the server answered every ALTER it does not implement without doing anything: ALTER TABLE ... ADD
+# COLUMN, RENAME and the like with SET, ALTER INDEX / SEQUENCE / USER and ALTER ROLE ... WITH PASSWORD with ALTER
+# ROLE. Only the forms it implements go through.
+ALTER_FORMS = (
+    re.compile(r'^\s*ALTER\s+TABLE\s+("[^"]*"|[\w.]+)\s+DEPT\s+\d+\s*$', re.I),
+    re.compile(r"^\s*ALTER\s+(?:VECTOR|NODE)\s+-?\d+\s+DEPT\s+\d+\s*$", re.I),
+    re.compile(r'^\s*ALTER\s+ROLE\s+("[^"]*"|\w+)\s+(?:LOCK|UNLOCK)\s*$', re.I),
+    re.compile(r"^\s*ALTER\s+ROLE\s+(\"[^\"]*\"|\w+)\s+PASSWORD\s+'(?:[^']|'')*'\s*$", re.I),
+)
+
+
+def check_alter(sql, shown):
+    """None when an ALTER statement is one the server implements, otherwise why it is refused (v0.9.17)."""
+    if any(form.match(sql) for form in ALTER_FORMS):
+        return None
+    return ("%s is not supported (ALTER TABLE <name> DEPT <n>, ALTER VECTOR | NODE <id> DEPT <n>, "
+            "ALTER ROLE <name> LOCK | UNLOCK | PASSWORD '...' only)" % shown)
 
 
 def gate_sql(sql):

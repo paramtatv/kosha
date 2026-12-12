@@ -4,6 +4,28 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.17] — Column Types the Server Would Not Keep, Refused in the Front End (`kosha-front --sessions`)
+
+**Earlier releases accepted column types they did not keep as declared, without an error.** The server reads a column type by its first one or two letters and keeps no size or precision. Measured on `v0.9.16`: `SMALLINT` stored `99999` and `INTEGER` stored `3000000000` (both are kept as `BIGINT`); `VARCHAR(3)` and `CHAR(3)` stored `'abcdef'`, and `CHAR` was not padded; `NUMERIC(4,1)` stored `12345.67` (shown as `12345.6700`); `REAL` and `DOUBLE PRECISION` rounded `1.23456789` to `1.2346`; `DATE`, `TIME` and `TIMESTAMPTZ` were stored as `TIMESTAMP`; `INTERVAL` and `INET` as integers; `SERIAL` generated no values; any other name became `TEXT`. `CREATE TABLE IF NOT EXISTS tc (…)` made a table named `if`; `CREATE TEMP TABLE` and `CREATE UNLOGGED TABLE` made nothing and answered `CREATE TABLE`; `CREATE TABLE … AS SELECT` made a table with no columns. Every `ALTER TABLE` other than `… DEPT <n>` (`ADD COLUMN`, `RENAME`, …) was answered `SET` and did nothing, and `ALTER INDEX`, `ALTER SEQUENCE`, `ALTER USER` and `ALTER ROLE … WITH PASSWORD` were answered `ALTER ROLE` and did nothing (the password was not changed). This release refuses these in `scripts/kosha-front` under `--sessions` only; **a direct connection to the server, the CLI and TLS pass-through sessions behave as before.** The server and CLI images are the same octets as in `v0.9.16`.
+
+### Fixed
+- **`CREATE TABLE` accepts only the types the server keeps as declared:** `BIGINT` / `INT8`, `INTEGER` / `INT` / `INT4` (kept as `BIGINT`, see Known limits), `BOOLEAN` / `BOOL`, `NUMERIC` / `DECIMAL` without a precision, `TEXT`, `VARCHAR` / `CHARACTER VARYING` without a length, `TIMESTAMP` without a precision, `UUID`, `JSONB` and `BYTEA`, and `DATE` and `JSON`, which are kept as `TIMESTAMP` and `JSONB` as without the front end (see Known limits). Any other column type is refused with `0A000`, and the message says why and which type to use (for example `column a: type SMALLINT is not supported: it would be stored as BIGINT without the range of a smallint; use BIGINT`).
+- **`CREATE TABLE IF NOT EXISTS`, `CREATE TEMP | TEMPORARY | UNLOGGED TABLE`, `CREATE TABLE … AS` and `CREATE TABLE … (LIKE …)` are refused** (`0A000`).
+- **Only the `ALTER` forms the server implements go through:** `ALTER TABLE <name> DEPT <n>`, `ALTER VECTOR | NODE <id> DEPT <n>`, `ALTER ROLE <name> LOCK | UNLOCK | PASSWORD '…'`. The rest are refused (`0A000`); the message shows only the first three words of the statement, so it never repeats a password.
+- As for the statements of `v0.9.16`, a refusal inside a transaction fails it (`25P02` until it ends; `COMMIT` answers `ROLLBACK`), in simple and extended protocol and inside a string of several statements.
+
+### Known limits
+- Only under `kosha-front --sessions` (and `kosha-serve --front … --sessions N`); see above.
+- **`INTEGER` / `INT` / `INT4` are still accepted and kept as `BIGINT`:** a value past the `integer` range is stored, and clients are told the column is `bigint` (OID 20). Refusing them would refuse almost every schema.
+- **`NUMERIC` keeps four decimals and rounds** (`1.23456` is stored as `1.2346`) without an error; 14 digits before the point, past which it is an error. `BIGINT` allows 18 digits.
+- **`DATE` is kept as `TIMESTAMP`:** a value is shown as `2026-01-01 00:00:00`, a time given with it is kept, and `WHERE d = '2026-01-01'` finds only the rows at midnight; clients are told the column is `timestamp`. **`JSON` is kept as `JSONB`,** and both keep the text as written (spacing and duplicate keys included; `->>` takes the last of duplicate keys); clients are told `jsonb`.
+- `ALTER ROLE` of a role that does not exist and `ALTER TABLE <name> DEPT <n>` of a table that does not exist are still answered without doing anything. A quoted column name with a space is refused by the server ("constraint not supported").
+
+### Verification
+- Test 71 (`f16_front`) gains 42 checks (109 in all, 67 before): each refused type, `CREATE TABLE` form and `ALTER`, in simple and extended protocol and inside a transaction; that a refusal does not show a password; that every type on the list (`DATE` and `JSON` included) is accepted, with `NOT NULL`, `UNIQUE`, `PRIMARY KEY` and a table `PRIMARY KEY (…)`; that `ALTER TABLE … DEPT` and `ALTER ROLE … LOCK` still go through. The full suite passes (`ALL 71`).
+
+---
+
 ## [v0.9.16] — Statements the Server Misread, Checked in the Front End; Cancel and `statement_timeout` (`kosha-front --sessions`)
 
 **Earlier releases could silently roll back or commit an open transaction.** The server picks `BEGIN`, `COMMIT`, `ROLLBACK` and `ALTER` by the first letter of the statement (`B`, `C` not followed by `R`, `R`, `A`). Inside a transaction, `RESET`, `RELEASE`, `REINDEX` and `ROLLBACK TO SAVEPOINT` therefore rolled the whole transaction back, and `CHECKPOINT` committed it, each answered without an error. `ABORT` was answered `ALTER ROLE`; `END` and `START TRANSACTION` were refused. This release fixes it in `scripts/kosha-front` under `--sessions` only; **a direct connection to the server, the CLI and TLS pass-through sessions still behave as before.** The server and CLI images are the same octets as in `v0.9.15`.
