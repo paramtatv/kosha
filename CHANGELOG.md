@@ -4,6 +4,30 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.16] — Statements the Server Misread, Checked in the Front End; Cancel and `statement_timeout` (`kosha-front --sessions`)
+
+**Earlier releases could silently roll back or commit an open transaction.** The server picks `BEGIN`, `COMMIT`, `ROLLBACK` and `ALTER` by the first letter of the statement (`B`, `C` not followed by `R`, `R`, `A`). Inside a transaction, `RESET`, `RELEASE`, `REINDEX` and `ROLLBACK TO SAVEPOINT` therefore rolled the whole transaction back, and `CHECKPOINT` committed it, each answered without an error. `ABORT` was answered `ALTER ROLE`; `END` and `START TRANSACTION` were refused. This release fixes it in `scripts/kosha-front` under `--sessions` only; **a direct connection to the server, the CLI and TLS pass-through sessions still behave as before.** The server and CLI images are the same octets as in `v0.9.15`.
+
+### Fixed
+- **Statements that start with A, B, C or R are checked before the server sees them.** `ABORT`, `END` (each with optional `WORK` / `TRANSACTION`) and `START TRANSACTION` are sent on as `ROLLBACK`, `COMMIT` and `BEGIN`. `RESET` is answered by the front end. `BEGIN` with options (`ISOLATION LEVEL`, `READ ONLY`, `DEFERRABLE`), `COMMIT` / `ROLLBACK AND CHAIN`, `ROLLBACK TO SAVEPOINT`, `RELEASE`, `CHECKPOINT`, `REINDEX` and any other such statement the server does not support are refused with `0A000`, in simple and extended protocol and inside a string of several statements.
+- **A refused statement inside a transaction fails it, as in PostgreSQL.** Every later statement gets `25P02` until the transaction ends, and `COMMIT` (or `END`) then rolls it back and answers `ROLLBACK`.
+
+### Added
+- **`SHOW`, `current_setting()`, `version()`, `current_schema()`, `current_database()` and `now()` are answered by the front end** (simple and extended protocol, text and binary results). `SET` / `RESET` of the settings shown are kept per session; `SET client_encoding` to anything but `UTF8` is refused.
+- **Login sends the `ParameterStatus` messages clients expect** (`server_encoding`, `client_encoding`, `DateStyle`, `TimeZone`, `IntervalStyle`, `integer_datetimes`, `standard_conforming_strings`, `application_name`; the server sends `server_version`) before the first `ReadyForQuery`, and a cancel key of the front end's own for each session (the server sent the same fixed key to every session).
+- **Cancel requests and `statement_timeout` end a wait.** A statement waiting for a row lock another transaction holds, or for its turn, ends with `57014` ("canceling statement due to user request" or "… statement timeout"). `statement_timeout` is taken from `SET`, from the startup packet or from `options=-c statement_timeout=…`; a `SET` applies from the next statement.
+
+### Known limits
+- Only under `kosha-front --sessions` (and `kosha-serve --front … --sessions N`); see above.
+- A statement already running in the server is not stopped by a cancel request or `statement_timeout`; only waits are.
+- `SET` of a name the front end does not track is still sent to the server, which accepts any name without checking it. `client_encoding` in the startup packet is not checked. `pg_catalog` and `information_schema` are not offered.
+- `RESET` in a string of several statements is refused.
+
+### Verification
+- New Test 71 (`f16_front`, `tools/proto/front_check.py` on raw protocol): the login parameters and cancel key; each local answer in simple and extended protocol; each A/B/C/R form mapped or refused, inside and outside a transaction, with nothing kept after a failed transaction; `statement_timeout` and cancel requests ending a row-lock wait and a turn wait with `57014`. The full suite passes (`ALL 71`).
+
+---
+
 ## [v0.9.15] — One Full Flush per Commit; Reads Wait for the Commits They See (`kosha-front --durable`)
 
 `v0.9.14` made each commit under `--durable full` wait for three `F_FULLFSYNC` calls, and released the turn of a write before its last flush, so another session could read a commit that was not yet on the disk. Only `scripts/kosha-front` changes: the server and CLI images are the same octets as in `v0.9.14`.

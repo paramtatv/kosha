@@ -122,6 +122,11 @@ import time
 import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+try:
+    with open(os.path.join(ROOT, "VERSION")) as _handle:
+        KOSHA_VERSION = _handle.read().strip()
+except OSError:
+    KOSHA_VERSION = "unknown"
 SSL_REQUEST = 80877103
 GSSENC_REQUEST = 80877104
 CANCEL_REQUEST = 80877102
@@ -639,6 +644,276 @@ def bind_values(message):
         return None
 
 
+# v0.9.16: statements the front end answers itself. Drivers, ORMs and tools send them as they connect or
+# look around (SQLAlchemy: version(), current_schema(), SHOW transaction isolation level; JDBC and pgx: SHOW
+# and current_setting()); the server does not know them, and none of them reads or writes data.
+def pg_message(kind, body):
+    return kind + struct.pack("!I", 4 + len(body)) + body
+
+
+def error_response(code, text, severity="ERROR"):
+    body = (b"S" + severity.encode() + b"\0V" + severity.encode() + b"\0C" + code.encode() + b"\0M"
+            + text.encode("utf-8") + b"\0\0")
+    return pg_message(b"E", body)
+
+
+def error_code(message):
+    """The SQLSTATE of an ErrorResponse."""
+    for field in message[5:].split(b"\0"):
+        if field[:1] == b"C":
+            return field[1:].decode("ascii", "replace")
+    return ""
+
+
+SETTING_NAME = r"([A-Za-z_][A-Za-z0-9_.]*)"
+SHOW_SQL = re.compile(r"^\s*SHOW\s+(TRANSACTION\s+ISOLATION\s+LEVEL|" + SETTING_NAME + r")\s*;?\s*$", re.I)
+CURRENT_SETTING_SQL = re.compile(r"^\s*SELECT\s+(?:pg_catalog\s*\.\s*)?current_setting\s*\(\s*'" + SETTING_NAME
+                                 + r"'\s*(?:,\s*(true|false)\s*)?\)\s*;?\s*$", re.I)
+VERSION_SQL = re.compile(r"^\s*SELECT\s+(?:pg_catalog\s*\.\s*)?version\s*\(\s*\)\s*;?\s*$", re.I)
+SCHEMA_SQL = re.compile(r"^\s*SELECT\s+(?:pg_catalog\s*\.\s*)?current_schema\s*(?:\(\s*\))?\s*;?\s*$", re.I)
+DATABASE_SQL = re.compile(r"^\s*SELECT\s+(?:pg_catalog\s*\.\s*)?current_database\s*\(\s*\)\s*;?\s*$", re.I)
+NOW_SQL = re.compile(r"^\s*SELECT\s+(now\s*\(\s*\)|CURRENT_TIMESTAMP|transaction_timestamp\s*\(\s*\))\s*;?\s*$", re.I)
+SET_SQL = re.compile(r"^\s*SET\s+(?:SESSION\s+)?" + SETTING_NAME + r"\s*(?:=|\s+TO\s+)\s*(.*?)\s*;?\s*$", re.I | re.S)
+RESET_SQL = re.compile(r"^\s*RESET\s+" + SETTING_NAME + r"\s*;?\s*$", re.I)
+SET_TIME_ZONE_SQL = re.compile(r"^\s*SET\s+(?:SESSION\s+)?TIME\s+ZONE\s+(.*?)\s*;?\s*$", re.I | re.S)
+
+TEXT_OID, TIMESTAMPTZ_OID = 25, 1184
+PG_EPOCH = 946684800                     # 2000-01-01 00:00:00 UTC, the origin of binary timestamps
+
+# what SHOW and current_setting() report; the names drivers look at, with KoshaDB's own values. Isolation:
+# a transaction keeps the snapshot it began with (closest to PostgreSQL's REPEATABLE READ; READ COMMITTED,
+# PostgreSQL's default, is not offered).
+SETTINGS = {
+    "server_version": ("server_version", "17.0"),
+    "server_version_num": ("server_version_num", "170000"),
+    "server_encoding": ("server_encoding", "UTF8"),
+    "client_encoding": ("client_encoding", "UTF8"),
+    "standard_conforming_strings": ("standard_conforming_strings", "on"),
+    "integer_datetimes": ("integer_datetimes", "on"),
+    "datestyle": ("DateStyle", "ISO, MDY"),
+    "intervalstyle": ("IntervalStyle", "postgres"),
+    "timezone": ("TimeZone", "UTC"),
+    "transaction_isolation": ("transaction_isolation", "repeatable read"),
+    "default_transaction_isolation": ("default_transaction_isolation", "repeatable read"),
+    "transaction_read_only": ("transaction_read_only", "off"),
+    "default_transaction_read_only": ("default_transaction_read_only", "off"),
+    "max_identifier_length": ("max_identifier_length", "63"),
+    "search_path": ("search_path", '"$user", public'),
+    "application_name": ("application_name", ""),
+    "extra_float_digits": ("extra_float_digits", "1"),
+    "statement_timeout": ("statement_timeout", "0"),
+    "lock_timeout": ("lock_timeout", "0"),
+    "idle_in_transaction_session_timeout": ("idle_in_transaction_session_timeout", "0"),
+    "idle_session_timeout": ("idle_session_timeout", "0"),
+}
+# set by a client and shown back (the server itself ignores them)
+TRACKED_SETTINGS = ("application_name", "extra_float_digits", "statement_timeout", "datestyle", "timezone",
+                    "search_path", "intervalstyle")
+LOGIN_PARAMETERS = ("server_encoding", "client_encoding", "standard_conforming_strings", "integer_datetimes",
+                    "datestyle", "intervalstyle", "timezone", "application_name")
+
+
+def setting_value(text):
+    """The value of a SET as written: quotes taken off; DEFAULT is None."""
+    text = text.strip()
+    if text.upper() == "DEFAULT":
+        return None
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
+        return text[1:-1].replace(text[0] * 2, text[0])
+    return text
+
+
+def duration_ms(value):
+    """A time setting (statement_timeout): a number of milliseconds, or a number with a unit. None if not."""
+    found = re.match(r"^\s*(\d+(?:\.\d+)?)\s*(ms|s|min|h|d)?\s*$", value or "", re.I)
+    if not found:
+        return None
+    scale = {"ms": 1, "s": 1000, "min": 60000, "h": 3600000, "d": 86400000}[(found.group(2) or "ms").lower()]
+    return int(float(found.group(1)) * scale)
+
+
+def duration_text(ms):
+    """As PostgreSQL shows a time setting: 0, 250ms, 5s, 1min, 2h."""
+    if not ms:
+        return "0"
+    for unit, size in (("h", 3600000), ("min", 60000), ("s", 1000)):
+        if ms % size == 0:
+            return "%d%s" % (ms // size, unit)
+    return "%dms" % ms
+
+
+def local_statement(sql):
+    """What the front end answers for this statement itself, or None: ("show", name, column),
+    ("setting", name, missing_ok), ("version",), ("schema",), ("database",), ("now", column), ("reset",)
+    (no rows), ("refuse", why) (see gate_sql)."""
+    if sql.startswith(REFUSED):
+        return ("refuse", sql[len(REFUSED):])
+    if RESET_SQL.match(sql):
+        return ("reset",)
+    found = SHOW_SQL.match(sql)
+    if found:
+        word = found.group(1)
+        if word.upper().startswith("TRANSACTION"):
+            return ("show", "transaction_isolation", "transaction_isolation")
+        if word.lower() == "all":
+            return None
+        return ("show", word.lower(), SETTINGS.get(word.lower(), (word.lower(),))[0])
+    found = CURRENT_SETTING_SQL.match(sql)
+    if found:
+        return ("setting", found.group(1).lower(), (found.group(2) or "").lower() == "true")
+    if VERSION_SQL.match(sql):
+        return ("version",)
+    if SCHEMA_SQL.match(sql):
+        return ("schema",)
+    if DATABASE_SQL.match(sql):
+        return ("database",)
+    found = NOW_SQL.match(sql)
+    if found:
+        word = found.group(1).lower()
+        return ("now", "current_timestamp" if word == "current_timestamp" else
+                "transaction_timestamp" if word.startswith("transaction") else "now")
+    return None
+
+
+# v0.9.16: the server picks a statement by its first letter for these four: any statement beginning with
+# 'B' runs as BEGIN, with 'R' as ROLLBACK, with 'C' (but not "CR") as COMMIT, and with 'A' goes to ALTER. Inside
+# a transaction RESET or RELEASE SAVEPOINT rolled it back without an error, CHECKPOINT committed it, and ABORT
+# was answered ALTER ROLE. So the front end lets through only the exact forms, turns the synonyms into them,
+# and refuses the rest.
+REFUSED = "/*kosha-refused*/"
+TXN_WORDS = r"(?:\s+(?:WORK|TRANSACTION))?\s*$"
+EXACT_BEGIN = re.compile(r"^\s*BEGIN" + TXN_WORDS, re.I)
+EXACT_COMMIT = re.compile(r"^\s*COMMIT" + TXN_WORDS, re.I)
+EXACT_ROLLBACK = re.compile(r"^\s*ROLLBACK" + TXN_WORDS, re.I)
+SYNONYMS = ((re.compile(r"^\s*ABORT" + TXN_WORDS, re.I), "ROLLBACK"),
+            (re.compile(r"^\s*END" + TXN_WORDS, re.I), "COMMIT"),
+            (re.compile(r"^\s*START\s+TRANSACTION\s*$", re.I), "BEGIN"))
+
+
+def split_statements(sql):
+    """The statements of a string, split at the semicolons outside quotes (each without its ';')."""
+    out, start, quote, at = [], 0, None, 0
+    while at < len(sql):
+        ch = sql[at]
+        if quote:
+            if ch == quote:
+                if at + 1 < len(sql) and sql[at + 1] == quote:
+                    at += 1
+                else:
+                    quote = None
+        elif ch in "'\"":
+            quote = ch
+        elif ch == ";":
+            out.append(sql[start:at])
+            start = at + 1
+        at += 1
+    out.append(sql[start:])
+    return [part for part in out if part.strip()]
+
+
+def gate_statement(sql):
+    """(the statement as the server is to get it, None) or (None, why it is refused)."""
+    for pattern, word in SYNONYMS:
+        if pattern.match(sql):
+            return word, None
+    word = re.match(r"^\s*([A-Za-z]*)", sql).group(1).upper()
+    first = word[:1]
+    shown = " ".join(sql.split())
+    shown = shown if len(shown) <= 40 else shown[:37] + "..."
+    if first == "B" and not EXACT_BEGIN.match(sql):
+        if word == "BEGIN":
+            return None, ("%s is not supported: BEGIN takes no options (one isolation level is offered, and READ "
+                          "ONLY and DEFERRABLE are not)" % shown)
+        return None, "%s is not supported" % shown
+    if first == "C" and not word.startswith("CR") and not EXACT_COMMIT.match(sql):
+        return None, "%s is not supported" % shown
+    if first == "R" and word != "RESET" and not EXACT_ROLLBACK.match(sql):
+        if word in ("ROLLBACK", "RELEASE"):
+            return None, "%s is not supported (there are no savepoints, and no AND CHAIN)" % shown
+        return None, "%s is not supported" % shown
+    if first == "A" and word != "ALTER":
+        return None, "%s is not supported" % shown
+    return sql, None
+
+
+def gate_sql(sql):
+    """The text to send in place of a Query / Parse text, and whether it changed."""
+    parts = split_statements(sql)
+    if not parts:
+        return sql, False
+    out = []
+    for part in parts:
+        new, why = gate_statement(part)
+        if why is not None:
+            return REFUSED + why, True
+        if len(parts) > 1 and RESET_SQL.match(part):
+            return REFUSED + "RESET in a string of several statements is not supported", True
+        out.append(new)
+    if out == parts:
+        return sql, False
+    return "; ".join(out), True
+
+
+def gated(message):
+    """A client's Query / Parse message after gate_sql."""
+    kind = message[:1]
+    if kind == b"Q":
+        text = message[5:].rstrip(b"\0").decode("utf-8", "replace")
+        new, changed = gate_sql(text)
+        return pg_message(b"Q", new.encode("utf-8") + b"\0") if changed else message
+    if kind == b"P":
+        parts = message[5:].split(b"\0", 2)
+        if len(parts) < 3:
+            return message
+        new, changed = gate_sql(parts[1].decode("utf-8", "replace"))
+        return pg_message(b"P", parts[0] + b"\0" + new.encode("utf-8") + b"\0" + parts[2]) if changed else message
+    return message
+
+
+def unit_texts(unit):
+    """The SQL of every Query / Parse of a request."""
+    out = []
+    for message in unit:
+        if message[:1] in (b"Q", b"P"):
+            body = message[5:].rstrip(b"\0") if message[:1] == b"Q" else message[5:].split(b"\0", 2)[1:2]
+            out.append((body if isinstance(body, bytes) else (body[0] if body else b"")).decode("utf-8", "replace"))
+    return out
+
+
+def row_description(column, oid, fmt=0):
+    return pg_message(b"T", struct.pack("!H", 1) + column.encode() + b"\0"
+                      + struct.pack("!IhIhih", 0, 0, oid, 8 if oid == TIMESTAMPTZ_OID else -1, -1, fmt))
+
+
+def data_row(value, oid, fmt=0):
+    if value is None:
+        return pg_message(b"D", struct.pack("!Hi", 1, -1))
+    if oid == TIMESTAMPTZ_OID:
+        data = (struct.pack("!q", int(round((value - PG_EPOCH) * 1000000))) if fmt else
+                (time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(value)) + ".%06d+00" % int((value % 1) * 1000000)).encode())
+    else:
+        data = value.encode("utf-8")
+    return pg_message(b"D", struct.pack("!Hi", 1, len(data)) + data)
+
+
+def result_formats(message):
+    """The result-column format codes of a Bind message ([] = all text)."""
+    parts = message[5:].split(b"\0", 2)
+    try:
+        rest = parts[2]
+        count = struct.unpack("!H", rest[:2])[0]
+        at = 2 + 2 * count
+        params = struct.unpack("!H", rest[at:at + 2])[0]
+        at += 2
+        for _ in range(params):
+            length = struct.unpack("!i", rest[at:at + 4])[0]
+            at += 4 + max(length, 0)
+        count = struct.unpack("!H", rest[at:at + 2])[0]
+        return list(struct.unpack("!%dH" % count, rest[at + 2:at + 2 + 2 * count]))
+    except (struct.error, IndexError):
+        return []
+
+
 TABLE = "t"                              # the lock on table t as a whole
 
 
@@ -694,8 +969,9 @@ class RowLocks:
                 stack.extend(self.blockers(at, want[0], want[1]))
         return False
 
-    def acquire(self, session, key, exclusive, timeout):
-        """"ok", "wait" (not free after `timeout` seconds: call again) or "deadlock"."""
+    def acquire(self, session, key, exclusive, timeout, stop=None):
+        """"ok", "wait" (not free after `timeout` seconds: call again), "deadlock", or "stop" when the
+        callable stop turns true while waiting (v0.9.16: a cancel request, statement_timeout)."""
         deadline = time.time() + timeout
         with self.cond:
             counted = False
@@ -718,6 +994,10 @@ class RowLocks:
                 if not counted:
                     counted = True
                     self.stats["lock_waits"] += 1
+                if stop is not None and stop():
+                    self.wants.pop(session, None)
+                    self.cond.notify_all()
+                    return "stop"
                 left = deadline - time.time()
                 if left <= 0:
                     return "wait"
@@ -945,9 +1225,10 @@ class Turns:
             handle.write("%d\n" % self.token)
         os.replace(tmp, self.path)
 
-    def acquire(self, shared, timeout, urgent=False):
+    def acquire(self, shared, timeout, urgent=False, stop=None):
         """urgent (a COMMIT / ROLLBACK of an overlapping transaction, which holds row locks others may be
-        waiting for): queued ahead of every request that is not urgent itself."""
+        waiting for): queued ahead of every request that is not urgent itself. stop (v0.9.16): a callable;
+        when it turns true while waiting (a cancel request, statement_timeout) the wait ends with None."""
         deadline = time.time() + timeout
         with self.cond:
             self.ticket += 1
@@ -985,6 +1266,10 @@ class Turns:
                         self.stats["exclusive"] += 1
                     self.cond.notify_all()
                     return True
+                if stop is not None and stop():
+                    self.queue.remove(me)
+                    self.cond.notify_all()
+                    return None
                 left = deadline - time.time()
                 if left <= 0:
                     self.queue.remove(me)
@@ -1045,6 +1330,7 @@ class Front:
         self.most = 0
         self.children = set()
         self.children_lock = threading.Lock()
+        self.cancel_keys = {}                 # v0.9.16: (pid, secret) given to a client -> its session state
         if args.tls_cert:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -1138,7 +1424,8 @@ class Front:
                 client.sendall(b"N")
                 continue
             if code == CANCEL_REQUEST:
-                raise ConnectionError("cancel request ignored")
+                self.cancel(payload)              # v0.9.16 (ignored before)
+                raise ConnectionError("cancel request handled")
             return client, payload, used_tls
 
     def spawn_backend(self, serial):
@@ -1217,14 +1504,18 @@ class Front:
         except OSError:
             pass
 
-    def take_turn(self, backend, shared, state, urgent=False):
-        """Wait for the turn, keeping the server process alive meanwhile. False on queue timeout."""
+    def take_turn(self, backend, shared, state, urgent=False, stop=None):
+        """Wait for the turn, keeping the server process alive meanwhile. False on queue timeout; "stop" when
+        `stop` turned true (v0.9.16)."""
         deadline = time.time() + self.args.queue_timeout
         while True:
             left = deadline - time.time()
             if left <= 0:
                 return False
-            if self.turns.acquire(shared, min(left, KEEPALIVE_EVERY), urgent):
+            got = self.turns.acquire(shared, min(left, KEEPALIVE_EVERY, self.until_stop(state, stop)), urgent, stop)
+            if got is None:
+                return "stop"
+            if got:
                 return True
             if state.get("logged_in"):
                 backend.sendall(reload_message(0, 0))
@@ -1327,6 +1618,299 @@ class Front:
         finally:
             self.end_write_turn(state)
 
+    # ---- v0.9.16: cancel requests, statement_timeout, and the statements answered here -------------------
+
+    @staticmethod
+    def until_stop(state, stop):
+        """Seconds until the statement's statement_timeout (a long time when there is none)."""
+        if stop is None or state.get("deadline") is None:
+            return 3600.0
+        return max(state["deadline"] - time.time(), 0.01)
+
+    @staticmethod
+    def stop_reason(state):
+        if state["cancel"].is_set():
+            return ("57014", "canceling statement due to user request")
+        return ("57014", "canceling statement due to statement timeout")
+
+    def start_statement(self, state):
+        """A request is about to wait for locks or its turn: what may stop that wait."""
+        state["cancel"].clear()
+        ms = state.get("timeout_ms") or 0
+        state["deadline"] = time.time() + ms / 1000.0 if ms else None
+        if "timeout_after" in state:
+            state["timeout_ms"] = state.pop("timeout_after")
+        state["stop"] = lambda: state["cancel"].is_set() or (
+            state["deadline"] is not None and time.time() >= state["deadline"])
+
+    def cancel(self, payload):
+        """A CancelRequest (on a connection of its own): stop the wait of the session it names. As in
+        PostgreSQL, nothing is answered, and a key that names no session is ignored."""
+        if len(payload) < 12:
+            return
+        key = struct.unpack("!II", payload[4:12])
+        with self.count_lock:
+            state = self.cancel_keys.get(key)
+        if state is None:
+            return
+        state["cancel"].set()
+        if self.turns is not None:
+            with self.turns.cond:
+                self.turns.cond.notify_all()
+        with self.locks.cond:
+            self.locks.cond.notify_all()
+
+    def setting(self, state, name):
+        """The value SHOW gives for a setting; None for one that does not exist."""
+        if name not in SETTINGS:
+            return None
+        if name in state["settings"]:
+            return state["settings"][name]
+        if name in state["startup"]:
+            return state["startup"][name]
+        if name == "statement_timeout":
+            return duration_text(state.get("timeout_after", state.get("timeout_ms")) or 0)
+        if name == "lock_timeout":
+            return duration_text(int(self.args.lock_timeout * 1000))
+        if name == "idle_in_transaction_session_timeout":
+            return duration_text(int((self.args.idle_in_transaction_timeout or 0) * 1000))
+        if name == "idle_session_timeout":
+            return duration_text(int((self.args.idle_timeout or 0) * 1000))
+        return SETTINGS[name][1]
+
+    def note_set(self, state, sql):
+        """Keep what a SET / RESET of a known setting asked for. Returns an ErrorResponse when it cannot be
+        honoured (a client encoding other than UTF8: the server would read and write UTF-8 regardless)."""
+        found = SET_TIME_ZONE_SQL.match(sql)
+        if found:
+            name, value = "timezone", setting_value(found.group(1))
+        else:
+            found = SET_SQL.match(sql)
+            if found:
+                name, value = found.group(1).lower(), setting_value(found.group(2))
+            else:
+                found = RESET_SQL.match(sql)
+                if not found:
+                    return None
+                name, value = found.group(1).lower(), None
+                if name == "all":
+                    state["settings"] = {}
+                    state["timeout_after"] = 0
+                    return None
+        if name == "client_encoding":
+            if value is not None and value.upper().replace("-", "") not in ("UTF8", "UNICODE"):
+                return error_response("0A000", "KoshaDB speaks UTF8 only: client_encoding %s is not supported" % value)
+            return None
+        if name == "statement_timeout":
+            ms = 0 if value is None else duration_ms(value)
+            if ms is None:
+                return error_response("22023", 'invalid value for parameter "statement_timeout": "%s"' % value)
+            state["timeout_after"] = ms            # from the next statement on, as in PostgreSQL
+            return None
+        if name in TRACKED_SETTINGS:
+            if value is None:
+                state["settings"].pop(name, None)
+            else:
+                state["settings"][name] = value
+        return None
+
+    def local_column(self, spec):
+        kind = spec[0]
+        if kind == "show":
+            return spec[2], TEXT_OID
+        if kind == "now":
+            return spec[1], TIMESTAMPTZ_OID
+        return {"setting": "current_setting", "version": "version", "schema": "current_schema",
+                "database": "current_database"}[kind], TEXT_OID
+
+    def local_value(self, state, spec):
+        """(value, None) or (None, ErrorResponse)."""
+        kind = spec[0]
+        if kind in ("show", "setting"):
+            value = self.setting(state, spec[1])
+            if value is None:
+                if kind == "setting" and spec[2]:
+                    return None, None
+                return None, error_response("42704", 'unrecognized configuration parameter "%s"' % spec[1])
+            return value, None
+        if kind == "version":
+            return "PostgreSQL 17.0 (KoshaDB %s, written in Sassembly) on aarch64" % KOSHA_VERSION, None
+        if kind == "schema":
+            return "public", None
+        if kind == "database":
+            return state.get("database", "kosha"), None
+        return state.get("txn_time") or time.time(), None
+
+    @staticmethod
+    def local_tag(spec):
+        return b"SHOW\0" if spec[0] == "show" else b"SELECT 1\0"
+
+    def failed_status(self, state):
+        """The status after an error answered here: a transaction is failed as PostgreSQL fails it."""
+        if state["status"] == b"I":
+            return b"I"
+        state["aborted"] = True
+        return b"E"
+
+    def answer_locally(self, client, unit, state, statements):
+        """A whole request the front end answers itself: ("answered", status); ("forward", messages) to send
+        in its place; None to pass it on as it is."""
+        if state["status"] == b"I":
+            state["txn_time"] = time.time()
+        if "timeout_after" in state:
+            state["timeout_ms"] = state.pop("timeout_after")
+        kind = unit[0][:1]
+        local = state["local_statements"]
+        texts = []                                    # the SQL of every Query / Parse
+        for message in unit:
+            if message[:1] == b"Q":
+                texts.append(message[5:].rstrip(b"\0").decode("utf-8", "replace"))
+            elif message[:1] == b"P":
+                parts = message[5:].split(b"\0", 2)
+                texts.append(parts[1].decode("utf-8", "replace") if len(parts) >= 2 else "")
+        if state.get("aborted"):
+            # PostgreSQL: until the transaction ends nothing runs; COMMIT ends it as ROLLBACK
+            ends = any(END_SQL.match(text) for text in texts) or any(
+                message[:1] == b"B" and statements.get(message[5:].split(b"\0", 2)[1], ("",))[0] == "end"
+                for message in unit if len(message[5:].split(b"\0", 2)) >= 2)
+            if ends:
+                state.pop("aborted", None)
+                if kind != b"Q":
+                    state["translate"] = [message[:1] for message in unit]
+                return ("forward", [pg_message(b"Q", b"ROLLBACK\0")])
+            if kind == b"X":
+                return None
+            client.sendall(error_response("25P02", "current transaction is aborted, commands ignored until end "
+                                                   "of transaction block") + pg_message(b"Z", b"E"))
+            return ("answered", b"E")
+        for text in texts:
+            refused = self.note_set(state, text)
+            if refused is not None:
+                client.sendall(refused + pg_message(b"Z", self.failed_status(state)))
+                return ("answered", state["status"] if state["status"] != b"T" else b"E")
+        if kind == b"Q":
+            spec = local_statement(texts[0])
+            if spec is None:
+                return None
+            if spec[0] == "refuse":
+                client.sendall(error_response("0A000", spec[1]) + pg_message(b"Z", self.failed_status(state)))
+                return ("answered", b"E" if state.get("aborted") else b"I")
+            if spec[0] == "reset":
+                client.sendall(pg_message(b"C", b"RESET\0") + pg_message(b"Z", state["status"]))
+                return ("answered", state["status"])
+            value, error = self.local_value(state, spec)
+            if error is not None:
+                client.sendall(error + pg_message(b"Z", self.failed_status(state)))
+                return ("answered", b"E" if state.get("aborted") else b"I")
+            column, oid = self.local_column(spec)
+            client.sendall(row_description(column, oid) + data_row(value, oid) + pg_message(b"C", self.local_tag(spec))
+                           + pg_message(b"Z", state["status"]))
+            return ("answered", state["status"])
+        if unit[-1][:1] != b"S":
+            return None
+        # extended protocol: only a request whose every statement is answered here
+        parsed, bound, portals = {}, set(), set()
+        for message in unit:
+            part = message[:1]
+            fields = message[5:].split(b"\0", 2)
+            if part == b"P":
+                spec = local_statement(fields[1].decode("utf-8", "replace")) if len(fields) >= 2 else None
+                if spec is None:
+                    return None
+                parsed[fields[0]] = spec
+            elif part == b"B":
+                if len(fields) < 2 or (fields[1] not in parsed and fields[1] not in local):
+                    return None
+                portals.add(fields[0])
+            elif part in (b"D", b"C"):
+                name = message[6:].rstrip(b"\0")
+                if message[5:6] == b"S" and name not in parsed and name not in local:
+                    return None
+                if message[5:6] == b"P" and name not in portals and part == b"D":
+                    return None
+            elif part == b"E":
+                if fields[0] not in portals:
+                    return None
+        if not parsed and not portals:
+            return None
+        out = b""
+        failed = False
+        bound = {}
+        for message in unit:
+            part = message[:1]
+            if failed and part != b"S":
+                continue
+            fields = message[5:].split(b"\0", 2)
+            if part == b"P":
+                if parsed[fields[0]][0] == "refuse":
+                    out += error_response("0A000", parsed[fields[0]][1])
+                    failed = True
+                    continue
+                local[fields[0]] = parsed[fields[0]]
+                out += pg_message(b"1", b"")
+            elif part == b"B":
+                formats = result_formats(message)
+                bound[fields[0]] = (local[fields[1]], formats[0] if formats else 0)
+                out += pg_message(b"2", b"")
+            elif part == b"D":
+                name = message[6:].rstrip(b"\0")
+                spec, fmt = (local[name], 0) if message[5:6] == b"S" else bound[name]
+                if message[5:6] == b"S":
+                    out += pg_message(b"t", struct.pack("!H", 0))
+                if spec[0] == "reset":
+                    out += pg_message(b"n", b"")
+                else:
+                    column, oid = self.local_column(spec)
+                    out += row_description(column, oid, fmt)
+            elif part == b"E":
+                spec, fmt = bound[fields[0]]
+                if spec[0] == "reset":
+                    out += pg_message(b"C", b"RESET\0")
+                    continue
+                value, error = self.local_value(state, spec)
+                if error is not None:
+                    out += error
+                    failed = True
+                    continue
+                out += data_row(value, self.local_column(spec)[1], fmt) + pg_message(b"C", self.local_tag(spec))
+            elif part == b"C":
+                if message[5:6] == b"S":
+                    local.pop(message[6:].rstrip(b"\0"), None)
+                out += pg_message(b"3", b"")
+            elif part == b"S":
+                status = self.failed_status(state) if failed else state["status"]
+                out += pg_message(b"Z", status)
+        client.sendall(out)
+        return ("answered", status)
+
+    def outbound(self, message, state):
+        """A message of the server on its way to the client, as the client is to see it."""
+        kind = message[:1]
+        if state.get("translate") is not None:
+            # an extended-protocol COMMIT / ROLLBACK of a failed transaction, sent on as a ROLLBACK
+            if kind != b"Z":
+                return b""
+            out = b""
+            for part in state.pop("translate"):
+                out += {b"P": pg_message(b"1", b""), b"B": pg_message(b"2", b""), b"D": pg_message(b"n", b""),
+                        b"E": pg_message(b"C", b"ROLLBACK\0"), b"C": pg_message(b"3", b""),
+                        b"S": message}.get(part, b"")
+            return out
+        if kind == b"K" and "cancel_key" in state:
+            # the client cancels through this process: the key is ours (the server's is the same for all)
+            return pg_message(b"K", struct.pack("!II", *state["cancel_key"]))
+        if kind == b"Z" and not state["logged_in"]:
+            # the run-time parameters drivers expect at the end of the login, besides server_version
+            out = b""
+            for name in LOGIN_PARAMETERS:
+                display = SETTINGS[name][0]
+                out += pg_message(b"S", display.encode() + b"\0" + self.setting(state, name).encode("utf-8") + b"\0")
+            return out + message
+        if kind == b"E" and state.get("recode") and error_code(message) == "55P03":
+            code, text = state.pop("recode")
+            return error_response(code, text)
+        return message
+
     def serve_pooled(self, client, peer, user, address, protocol, pairs):
         """One client = one server process. A single SELECT shares the turn with other readers; anything
         else (writes, transactions, several statements, the login) holds it alone."""
@@ -1336,7 +1920,22 @@ class Front:
         proc = None
         backend = None
         held = None                            # None, "r" (shared) or "w" (alone)
-        state = {"seen": Seen(), "logged_in": False, "fed": time.time(), "mode": None}
+        state = {"seen": Seen(), "logged_in": False, "fed": time.time(), "mode": None,
+                 # v0.9.16: cancel requests, statement_timeout, settings shown by SHOW
+                 "cancel": threading.Event(), "status": b"I", "settings": {}, "startup": {}, "local_statements": {},
+                 "database": "kosha", "timeout_ms": 0}
+        for key, value in pairs:
+            text = value.decode("utf-8", "replace")
+            if key == b"database":
+                state["database"] = text
+            elif key == b"application_name":
+                state["startup"]["application_name"] = text
+            elif key == b"statement_timeout" and duration_ms(text) is not None:
+                state["timeout_ms"] = duration_ms(text)
+            elif key == b"options":
+                found = re.search(r"(?:-c\s*|--)statement_timeout\s*=\s*(\S+)", text)
+                if found and duration_ms(found.group(1)) is not None:
+                    state["timeout_ms"] = duration_ms(found.group(1))
         with self.count_lock:
             self.live += 1
             if self.live > self.most:
@@ -1345,6 +1944,9 @@ class Front:
             with self.seq_lock:
                 self.serial += 1
                 serial = self.serial
+            state["cancel_key"] = (serial & 0x7FFFFFFF, secrets.randbits(31))
+            with self.count_lock:
+                self.cancel_keys[state["cancel_key"]] = state
             # The process reads the data files as it starts. Holding a read turn until it has finished
             # (it answers our SSLRequest only then) keeps writers out meanwhile, so what it read is whole
             # and it need not be read again at the session's first statement.
@@ -1441,12 +2043,13 @@ class Front:
                             if message[0] not in CLIENT_MESSAGES:
                                 fatal(client, "08P01", "invalid frontend message type %d" % message[0])
                                 return
+                        arrived = [gated(message) for message in arrived]
                         waiting.extend(arrived)
                     else:
                         # whole messages only, so that the server's private report of what the turn wrote
                         # ('w') can be kept from the client
                         messages = from_backend.feed(data)
-                        passed = b"".join(m for m in messages if m[:1] not in PRIVATE_REPLIES)
+                        passed = b"".join(self.outbound(m, state) for m in messages if m[:1] not in PRIVATE_REPLIES)
                         if passed:
                             if held == "w" and self.durable.mode != "off" and state["logged_in"]:
                                 # v0.9.14: a write turn's answers wait until what it wrote is on the disk (not
@@ -1489,6 +2092,7 @@ class Front:
                                 pending = max(pending - 1, 0)
                                 status = message[5:6]
                                 in_transaction = status in (b"T", b"E")
+                                state["status"] = status
                                 if pending == 0 and not state["logged_in"]:
                                     state["logged_in"] = True
                                     state["fed"] = time.time()
@@ -1524,6 +2128,24 @@ class Front:
                             client.sendall(state.pop("held_out"))
                 # hand the client's messages on, as far as the turn allows
                 while waiting:
+                    if state["logged_in"] and held != "r" and waiting[0][:1] != b"X":
+                        # v0.9.16: requests answered here (only when no answer of the server is still to come,
+                        # so the answers stay in order)
+                        unit = self.next_unit(waiting)
+                        if unit is not None and pending > 0 and (
+                                state.get("aborted") or any(local_statement(t) for t in unit_texts(unit))):
+                            break
+                        if unit is not None and pending == 0:
+                            done = self.answer_locally(client, unit, state, statements)
+                            if done is not None:
+                                del waiting[:len(unit)]
+                                if done[0] == "answered":
+                                    state["status"] = done[1]
+                                    in_transaction = done[1] in (b"T", b"E")
+                                    if done[1] == b"I":
+                                        self.locks.release_all(serial)
+                                    continue
+                                waiting[0:0] = done[1]
                     if not state["logged_in"] or held == "w":
                         # the login exchange, or the turn is ours alone: straight through
                         message = waiting.pop(0)
@@ -1576,6 +2198,7 @@ class Front:
                             elif unit_kind in ("read", "get", "end", "store"):
                                 locks = []
                         extra = 0
+                        self.start_statement(state)
                         if locks:
                             # no turn is held while it waits for a lock
                             extra = self.lock_rows(backend, serial, locks, state)
@@ -1602,7 +2225,21 @@ class Front:
                                 backend.sendall(reload_message(state["mode"], 0, self.turns.token))
                             self.turns.stats["statements_without_turn"] += 1
                         else:
-                            if not self.take_turn(backend, shared, state, txn == "c" and unit_kind == "end"):
+                            # v0.9.16: a cancel request or statement_timeout ends the wait (not a COMMIT /
+                            # ROLLBACK's, and not once the server is to refuse the statement itself)
+                            got = self.take_turn(backend, shared, state, txn == "c" and unit_kind == "end",
+                                                 None if extra or unit_kind == "end" else state["stop"])
+                            if got == "stop":
+                                del waiting[:len(unit)]
+                                code, text = self.stop_reason(state)
+                                status = self.failed_status(state)
+                                client.sendall(error_response(code, text) + pg_message(b"Z", status))
+                                state["status"] = status
+                                in_transaction = status != b"I"
+                                if status == b"I":
+                                    self.locks.release_all(serial)
+                                continue
+                            if not got:
                                 fatal(client, "53300", "the server is busy with another transaction (queue timeout)")
                                 return
                             held = "r" if shared else "w"
@@ -1622,6 +2259,7 @@ class Front:
         finally:
             with self.count_lock:
                 self.live -= 1
+                self.cancel_keys.pop(state.get("cancel_key"), None)
             if backend is not None and proc is not None and proc.poll() is None and state["logged_in"]:
                 # As it ends, the process writes the page summary (कोषपृष्ठसार) and, with a master key, the
                 # write-order table: like any write, under the turn alone. Without it, sessions ending at
@@ -1731,10 +2369,17 @@ class Front:
         deadline = time.time() + self.args.lock_timeout
         for key, exclusive in locks:
             while True:
+                stop = state.get("stop")
                 got = self.locks.acquire(session, key, exclusive,
-                                         min(self.args.keepalive, max(deadline - time.time(), 0.01)))
+                                         min(self.args.keepalive, max(deadline - time.time(), 0.01),
+                                             self.until_stop(state, stop)), stop)
                 if got == "ok":
                     break
+                if got == "stop":
+                    # v0.9.16: the server fails the statement as for --lock-timeout (so a transaction is
+                    # failed as PostgreSQL fails it); the front end gives the client 57014
+                    state["recode"] = self.stop_reason(state)
+                    return TURN_LOCK_TIMEOUT
                 if got == "deadlock":
                     return TURN_DEADLOCK
                 if time.time() >= deadline:
