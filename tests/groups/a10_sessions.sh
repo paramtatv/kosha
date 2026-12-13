@@ -49,10 +49,11 @@ if [ -n "$PG_BIN" ]; then
 
     # --- (b) a manifest over 1,280 octets: 160 CLI writes (one transaction id each), then 3,900 rows (v0.9.11; was 3,500)
     A10_M="$TEST_DIR/a10_manifest"; mkdir -p "$A10_M"
-    for i in $(seq 1 160); do YANTRA_STEPS=20000000 YANTRA_FILES="$A10_M" sassembly-run build/kosha_t1.elf insert $((200000 + i)) 1 1 > /dev/null 2>&1 || true; done
     # v0.9.11: 3,900 (with the 160 rows above about 507 in each home page), so the first few inserts bring an
-    # overflow page into use while the 7 updating clients run (see tests/groups/sessions3.sh (f))
-    a10_cli "$A10_M" bench-ops 3900 | grep -q "निवेशाः"
+    # overflow page into use while the 7 updating clients run (see tests/groups/sessions3.sh (f)).
+    # v0.9.23: the CLI places rows on page id mod 64, where all 64 pages are in use from the start, so the
+    # directory is one the v0.9.22 CLI wrote this way: tests/fixtures/rows8_4060_v0922.tgz
+    tar -C "$A10_M" -xzf tests/fixtures/rows8_4060_v0922.tgz
     [ "$(wc -c < "$A10_M/कोषसूची" | tr -d ' ')" -gt 1280 ]
     A10_BASE=$(a10_cli "$A10_M" select 0 | grep -a -o 'पङ्क्तिगणः [0-9]*' | cut -d' ' -f2)
     [ "$A10_BASE" -ge 4060 ]

@@ -7792,6 +7792,18 @@
     यदि विलम्बितगणः समम् ० आदि
         प्रत्यागमनम् ० ।
     इति
+    ॰ v0.9.23: keys a1..a2, fewer than 64 of them: the mask of their key mod 64, so a page that holds none of
+    ॰ those residues is left on disk (rows on page id mod 64 make every page's smallest and largest key wide)
+    चरः लछ ॱॱ न६४ भवति ० ।
+    यदि लक समम् २ आदि
+        यदि आरभ्य लअ२ वियोगः लअ१ समाप्तम् न्यूनम् ६४ आदि
+            लअ भवति लअ१ ।
+            यावत् लअ न्यूनम् आरभ्य लअ२ योगः १ समाप्तम् आदि
+                लछ भवति लछ योगः आरभ्य १ वामसृ आरभ्य लअ युक् ६३ समाप्तम् समाप्तम् ।
+                लअ भवति लअ योगः १ ।
+            इति
+        इति
+    इति
     लन भवति ० ।
     लप भवति ० ।
     यावत् लप न्यूनम् ६४ आदि
@@ -7810,6 +7822,11 @@
                 इति
                 यदि आरभ्य सारगणः अङ्कः लप अन्तः समाप्तम् समम् ० आदि
                     लष भवति ० ।
+                इति
+                यदि लछ असमम् ० आदि
+                    यदि आरभ्य आरभ्य सारछाप अङ्कः लप अन्तः समाप्तम् युक् लछ समाप्तम् समम् ० आदि
+                        लष भवति ० ।
+                    इति
                 इति
             इति
         इति
@@ -8005,6 +8022,11 @@
         प्रत्यागमनम् ० ।
     इति
     यदि सूचीमलिनम् समम् १ आदि
+        प्रत्यागमनम् ० ।
+    इति
+    ॰ v0.9.23: a table under 1,024 rows is loaded whole and gets no summary file, though its rows are on pages
+    ॰ 8..63 (64-page placement; before v0.9.21 such pages meant a table of more than 4,096 rows)
+    यदि आरभ्य पंक्तिगणः योगः अभारितगणः समाप्तम् न्यूनम् १०२४ आदि
         प्रत्यागमनम् ० ।
     इति
     लप भवति ० ।
@@ -13349,8 +13371,13 @@
     यदि ससङ्केत समम् १२६३४८९८६५ आदि
         सउच्च भवति परीक्षकःॱअष्टपठनम् आरभ्य सपा ऽ सस्था समाप्तम् ।
     इति
+    ॰ a bitmap of 0 for pages 0..7 is read as "all eight" (manifests before the bitmap). v0.9.23: when the file
+    ॰ has 0 too, nothing changed there: a table whose rows are all on pages 8..63 (rows on page id mod 64, a
+    ॰ small table) gave every transaction that had written 40001 when another session's commit came in
     यदि पृष्ठचित्रम् समम् ० आदि
-        प्रत्यागमनम् ० ।
+        यदि सचित्र असमम् ० आदि
+            प्रत्यागमनम् ० ।
+        इति
     इति
     यदि आरभ्य पृष्ठचित्रम् युक् सचित्र समाप्तम् असमम् पृष्ठचित्रम् आदि
         प्रत्यागमनम् ० ।

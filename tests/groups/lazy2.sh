@@ -71,9 +71,10 @@ PY
     lz_one "$LZ_K" -c "SELECT val1 FROM t WHERE id = 3;"
     if [ "$LZ_OUT" != "7" ]; then false; fi
 
-    # --- 42b. no overflow pages: 2,000 rows on the eight home pages
+    # --- 42b. no pages above 7: 2,000 rows on the eight home pages (v0.9.23: the CLI places rows on page id mod 64,
+    #     so this directory is one the v0.9.22 CLI wrote, tests/fixtures/rows8_2000_v0922.tgz: bench-ops 2000)
     LZ_S="$TEST_DIR/lz_small"; mkdir -p "$LZ_S"
-    lz_cli "$LZ_S" bench-ops 2000 | grep -q "निवेशाः 2000 "
+    tar -C "$LZ_S" -xzf tests/fixtures/rows8_2000_v0922.tgz
     if [ -e "$LZ_S/कोषपृष्ठम्८" ]; then false; fi
     lz_one "$LZ_S" -c "SELECT * FROM t WHERE id = 1500;"            # starts the summary file
     if [ "$LZ_OUT" != "1500|32500|1" ]; then false; fi
@@ -93,8 +94,8 @@ PY
 2000" ]; then false; fi
     lz_one "$LZ_S" -c "SELECT COUNT(*), SUM(val1) FROM t;"
     if [ "$(lz_sum "$LZ_S")" != "पङ्क्तिगणः $(cut -d'|' -f1 <<< "$LZ_OUT") | योगफलम् $(cut -d'|' -f2 <<< "$LZ_OUT")" ]; then false; fi
-    # a small table with no rows past page 7 gets no summary file (id 64 is on page 0 under both
-    # placements, so the UPDATE does not move it; v0.9.22: a moved row would put the table on pages 8..63)
+    # a small table gets no summary file (v0.9.23: not even with rows on pages 8..63, where the CLI now
+    # puts them)
     LZ_T="$TEST_DIR/lz_tiny"; mkdir -p "$LZ_T"
     lz_cli "$LZ_T" bench-ops 500 | grep -q "निवेशाः 500 "
     lz_one "$LZ_T" -c "SELECT COUNT(*) FROM t;" -c "UPDATE t SET val1 = 1 WHERE id = 64;"

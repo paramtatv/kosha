@@ -148,8 +148,8 @@ echo "✓ Fault-injection ARIES 3-pass recovery verified"
 BENCH_TEST="$TEST_DIR/bench1k"
 mkdir -p "$BENCH_TEST"
 OUT_B=$(YANTRA_STEPS=100000000 YANTRA_FILES="$BENCH_TEST" sassembly-run build/kosha_t1.elf bench-ops 2>&1)
-echo "$OUT_B" | grep -q "वेगपरीक्षा | निवेशाः 1000 | अन्वेषणानि 10000 | योगफलम् 175075000 | लिखितपृष्ठानि 8"
-echo "✓ Sustained 1,000-row MVCC + 10,000 B+Tree lookup + 8-page CRC-32C flush verified"
+echo "$OUT_B" | grep -q "वेगपरीक्षा | निवेशाः 1000 | अन्वेषणानि 10000 | योगफलम् 175075000 | लिखितपृष्ठानि 64"
+echo "✓ Sustained 1,000-row MVCC + 10,000 B+Tree lookup + 64-page CRC-32C flush verified"
 
 # 11. Variable-Length UTF-8 TEXT Column Store (`कोषपाठः` + Castagnoli CRC-32C)
 TEXT_TEST="$TEST_DIR/textstore"
@@ -173,7 +173,7 @@ echo "$OUT_Q4" | grep -q "प्रश्न४शीर्षम् | 20 | 4971
 BENCH4K="$TEST_DIR/bench4k"
 mkdir -p "$BENCH4K"
 OUT_4K=$(YANTRA_STEPS=1000000000 YANTRA_FILES="$BENCH4K" sassembly-run build/kosha_t1.elf bench-ops 4000 2>&1)
-echo "$OUT_4K" | grep -q "वेगपरीक्षा | निवेशाः 4000 | अन्वेषणानि 20000 | योगफलम् 800150000 | लिखितपृष्ठानि 8"
+echo "$OUT_4K" | grep -q "वेगपरीक्षा | निवेशाः 4000 | अन्वेषणानि 20000 | योगफलम् 800150000 | लिखितपृष्ठानि 64"
 echo "✓ Binary Min-Heap Top-20 (Q4) & 4,000-row × 20,000-lookup scale pool verified"
 
 # 13. pgvector-Compatible Vector Engine (`सदिशकोषः` — <-> L2, <=> Cosine, IVFFlat, CRC-32C `कोषसदिशः`)
@@ -1036,7 +1036,8 @@ EXTEOF
     if grep -n "KoshaDB) v[0-9]" Makefile scripts/* tests/*.sh; then false; fi
 fi
 
-# 30. Row pool beyond 4,096 rows: 64 pages x 512 slots, overflow pages 8..63, manifest format 2
+# 30. Row pool beyond 4,096 rows: 64 pages x 512 slots, manifest format 2 (v0.9.23: the CLI places a row on page
+#     id mod 64, as the server does since v0.9.21; up to v0.9.22 on id mod 8, then the overflow pages 8..63)
 BIG_DIR="$TEST_DIR/pool_big"
 EDGE_DIR="$TEST_DIR/pool_edge"
 SMALL_DIR="$TEST_DIR/pool_small"
@@ -1048,22 +1049,21 @@ pool_has() {
     grep -q "$pat" "$TEST_DIR/pool.cli"
 }
 pool_keys() { pool_has "$1" "वृक्षकुञ्ज्यः" status; sed -n 's/.*वृक्षकुञ्ज्यः \([0-9]*\) .*/\1/p' "$TEST_DIR/pool.cli"; }
-# 6,000 rows in one bulk transaction: 8 full home pages + overflow pages 8, 9, 10 (full) and 11 (368 rows)
-pool_has "$BIG_DIR" "निवेशाः 6000 | अन्वेषणानि 20000 | योगफलम् 1091630000 | लिखितपृष्ठानि 12" bench-ops 6000
+# 6,000 rows in one bulk transaction: 93 or 94 rows on each of the 64 pages
+pool_has "$BIG_DIR" "निवेशाः 6000 | अन्वेषणानि 20000 | योगफलम् 1091630000 | लिखितपृष्ठानि 64" bench-ops 6000
 [ -f "$BIG_DIR/कोषपृष्ठम्८" ]
-[ -f "$BIG_DIR/कोषपृष्ठम्११" ]
-[ ! -e "$BIG_DIR/कोषपृष्ठम्१२" ]
-[ "$(wc -c < "$BIG_DIR/कोषपृष्ठम्११" | tr -d ' ')" -eq 14760 ]
+[ -f "$BIG_DIR/कोषपृष्ठम्६३" ]
+[ "$(wc -c < "$BIG_DIR/कोषपृष्ठम्४७" | tr -d ' ')" -eq 3800 ]
 [ "$(xxd -p -l 4 "$BIG_DIR/कोषसूची")" = "49534f4b" ]
 # a fresh process re-reads everything through manifest format 2
 pool_has "$BIG_DIR" "वृक्षकुञ्ज्यः 6000 " status
 pool_has "$BIG_DIR" "पङ्क्तिगणः 6000 | योगफलम् 330045000" select 0
-pool_has "$BIG_DIR" "वृक्षप्राप्तम् 4100 | पृष्ठम् 8 | मानम् 71500 " find 4100
-pool_has "$BIG_DIR" "वृक्षप्राप्तम् 5999 | पृष्ठम् 11 | मानम् 99985 " find 5999
+pool_has "$BIG_DIR" "वृक्षप्राप्तम् 4100 | पृष्ठम् 4 | मानम् 71500 " find 4100
+pool_has "$BIG_DIR" "वृक्षप्राप्तम् 5999 | पृष्ठम् 47 | मानम् 99985 " find 5999
 pool_has "$BIG_DIR" "परासगणः 11 | योगफलम् 1099175" range 5990 6005
-# a later single-row transaction lands in the open overflow page and survives a restart
-pool_has "$BIG_DIR" "निवेशःसफलः 9001" insert 9001 4242 3
-pool_has "$BIG_DIR" "वृक्षप्राप्तम् 9001 | पृष्ठम् 11 | मानम् 4242 " find 9001
+# a later single-row transaction lands on its page (9001 mod 64 = 41), writes that page only and survives a restart
+pool_has "$BIG_DIR" "निवेशःसफलः 9001 | लिखितपृष्ठानि 1" insert 9001 4242 3
+pool_has "$BIG_DIR" "वृक्षप्राप्तम् 9001 | पृष्ठम् 41 | मानम् 4242 " find 9001
 pool_has "$BIG_DIR" "वृक्षकुञ्ज्यः 6001 " status
 if [ -n "$PG_BIN" ]; then
     pool_psql() {  # pool_psql <dir> <port> <statement>...
@@ -1080,7 +1080,7 @@ if [ -n "$PG_BIN" ]; then
         "$PG_BIN/psql" "host=127.0.0.1 port=$port user=paramtatv dbname=kosha sslmode=disable" -At "${args[@]}" 2>&1 || true
         wait "$pid" || true
     }
-    # the pgwire server loads all 12 pages, reads and changes rows that live in overflow pages
+    # the pgwire server loads all 64 pages, reads and changes rows on pages above 7
     POOL_PG=$(pool_psql "$BIG_DIR" 15650 "SELECT COUNT(*), SUM(val1) FROM t;" "SELECT * FROM t WHERE id = 5999;" \
         "INSERT INTO t VALUES (7001, 777, 3);" "UPDATE t SET val1 = 123456 WHERE id = 5999;" "DELETE FROM t WHERE id = 5000;" \
         "SELECT * FROM t WHERE id = 5999;" "SELECT COUNT(*), SUM(val1) FROM t;")
@@ -1096,20 +1096,20 @@ if [ -n "$PG_BIN" ]; then
     [ "$(xxd -p -l 4 "$BIG_DIR/कोषसूची")" = "49534f4b" ]
     pool_has "$BIG_DIR" "पङ्क्तिगणः 6001 | योगफलम् 329988490" select 0
     pool_has "$BIG_DIR" "वृक्षप्राप्तम् 7001 | पृष्ठम् 25 | मानम् 777 " find 7001
-    # exactly 4,096 rows fill the eight home pages (old manifest format); one INSERT over psql opens a page
-    # above 7 (v0.9.21: the server places a row on page id mod 64, here 5001 mod 64 = 9)
-    pool_has "$EDGE_DIR" "निवेशाः 4096 | अन्वेषणानि 20000 | योगफलम् 811922000 | लिखितपृष्ठानि 8" bench-ops 4096
+    # a directory of the v0.9.22 CLI (tests/fixtures/rows8_v0922.tgz: 67 rows, all on pages 0..7, old manifest
+    # format); one INSERT over psql opens a page above 7 (the server places a row on page id mod 64, 5001 mod 64 = 9)
+    tar -C "$EDGE_DIR" -xzf tests/fixtures/rows8_v0922.tgz
     [ "$(xxd -p -l 4 "$EDGE_DIR/कोषसूची")" = "48534f4b" ]
     [ ! -e "$EDGE_DIR/कोषपृष्ठम्८" ]
     POOL_EDGE=$(pool_psql "$EDGE_DIR" 15652 "SELECT COUNT(*), SUM(val1) FROM t;" "INSERT INTO t VALUES (5001, 11, 2);" "SELECT COUNT(*), SUM(val1) FROM t;")
-    echo "$POOL_EDGE" | grep -qx "4096|166819840"
-    echo "$POOL_EDGE" | grep -qx "4097|166819851"
+    echo "$POOL_EDGE" | grep -qx "67|90316"
+    echo "$POOL_EDGE" | grep -qx "68|90327"
     [ "$(xxd -p -l 4 "$EDGE_DIR/कोषसूची")" = "49534f4b" ]
     [ "$(wc -c < "$EDGE_DIR/कोषपृष्ठम्९" | tr -d ' ')" -eq 80 ]
     POOL_EDGE2=$(pool_psql "$EDGE_DIR" 15653 "SELECT COUNT(*), SUM(val1) FROM t;" "SELECT * FROM t WHERE id = 5001;")
     echo "$POOL_EDGE2" | grep -qx "5001|11|2"
     pool_has "$EDGE_DIR" "वृक्षप्राप्तम् 5001 | पृष्ठम् 9 | मानम् 11 " find 5001
-    pool_has "$EDGE_DIR" "वृक्षकुञ्ज्यः 4097 " status
+    pool_has "$EDGE_DIR" "वृक्षकुञ्ज्यः 68 " status
     # at the limit (64 x 512 = 32,768 rows) an INSERT is refused with an error, not dropped; a freed slot is reused
     FULL_DIR="$TEST_DIR/pool_full"
     mkdir -p "$FULL_DIR"
@@ -1128,10 +1128,13 @@ BIG_BEFORE=$(pool_keys "$BIG_DIR")
 pool_has "$BIG_DIR" "दुर्घटनाप्रयोगः" crash-sim
 pool_has "$BIG_DIR" "पुनर्प्राप्तिः | पुनःकृतम् 1 | प्रत्यावर्तितम् 1 " recover
 [ "$(pool_keys "$BIG_DIR")" -eq $((BIG_BEFORE + 1)) ]
-pool_has "$BIG_DIR" "वृक्षप्राप्तम् 4100 | पृष्ठम् 8 | मानम् 71500 " find 4100
+pool_has "$BIG_DIR" "वृक्षप्राप्तम् 4100 | पृष्ठम् 4 | मानम् 71500 " find 4100
 [ "$(xxd -p -l 4 "$BIG_DIR/कोषसूची")" = "49534f4b" ]
-# a small database still writes the old manifest format and no overflow page file
-pool_has "$SMALL_DIR" "निवेशाः 100 " bench-ops 100
+# a directory with rows on pages 0..7 only (the v0.9.22 CLI's) keeps the old manifest format and no page file
+# above 7 while the rows written stay there (64 mod 64 = 0)
+tar -C "$SMALL_DIR" -xzf tests/fixtures/rows8_v0922.tgz
+pool_has "$SMALL_DIR" "निवेशःसफलः 64 " insert 64 5 1
+pool_has "$SMALL_DIR" "वृक्षप्राप्तम् 64 | पृष्ठम् 0 | मानम् 5 " find 64
 [ "$(xxd -p -l 4 "$SMALL_DIR/कोषसूची")" = "48534f4b" ]
 [ ! -e "$SMALL_DIR/कोषपृष्ठम्८" ]
 # more than 127 write commands on one database: every row stays visible (the transaction-status table and
@@ -1156,7 +1159,7 @@ if [ -n "$PG_BIN" ]; then
     echo "$TXN_OUT" | grep -q "^$((TXN_BASE + 201))|"
     [ "$(pool_keys "$TXN_DIR")" -eq $((TXN_BASE + 201)) ]
 fi
-echo "✓ Test 30: 64-page row pool (6,000+ rows, overflow pages 8..63, manifest format 2, pgwire read/write, ARIES, full-pool error, old-format small DB & 200+ write transactions) verified!"
+echo "✓ Test 30: 64-page row pool (6,000+ rows on page id mod 64, manifest format 2, pgwire read/write, ARIES, full-pool error, a v0.9.22 directory keeping the old format & 200+ write transactions) verified!"
 . tests/groups/sessions.sh
 . tests/groups/hardening.sh
 . tests/groups/tde.sh

@@ -15,7 +15,8 @@
 
 B10_DIR="$TEST_DIR/b10"
 mkdir -p "$B10_DIR"
-B10_PAGE="कोषपृष्ठम्११"
+# v0.9.23: the CLI puts 93 or 94 of the 6,000 rows on each page; 5999 is on page 47 (3,800 octets)
+B10_PAGE="कोषपृष्ठम्४७"
 B10_PLAIN_TEXT="data file is damaged, cut short or missing; refusing to serve this data directory"
 b10_cli() { local d="$1"; shift; YANTRA_STEPS=8000000000 YANTRA_FILES="$d" sassembly-run build/kosha_t1.elf "$@" 2>&1; }
 b10_kcli() { local d="$1"; shift; YANTRA_INPUT="$B10_DIR/master.pem" YANTRA_INPUT_NAME=kosha_master.pem YANTRA_STEPS=8000000000 YANTRA_FILES="$d" sassembly-run build/kosha_t1.elf "$@" 2>&1; }
@@ -23,7 +24,7 @@ b10_flip() { python3 -c "
 import sys
 p = sys.argv[1]
 b = bytearray(open(p, 'rb').read())
-b[5000] ^= 1
+b[2000] ^= 1
 open(p, 'wb').write(bytes(b))" "$1"; }
 b10_sums() { (cd "$1" && find . -type f ! -name pg.log -print0 | sort -z | xargs -0 shasum) | shasum | cut -d' ' -f1; }
 b10_serve() {  # b10_serve DIR SCRIPT OUT PORT [KEYFILE]: one direct server session driven by tools/proto/ext_client.py
@@ -40,7 +41,7 @@ b10_serve() {  # b10_serve DIR SCRIPT OUT PORT [KEYFILE]: one direct server sess
 }
 b10_none() { [ "$(grep -c "^row\|^tag\|^desc" "$1" || true)" -eq 0 ]; }
 
-# 1. no answer before the FATAL: page 11 is left on disk by the warm-up session (lazy loading), then damaged
+# 1. no answer before the FATAL: page 47 is left on disk by the warm-up session (lazy loading), then damaged
 mkdir -p "$B10_DIR/base"
 b10_cli "$B10_DIR/base" bench-ops 6000 > /dev/null
 printf 'Q SELECT * FROM t WHERE id = 1;\n' > "$B10_DIR/warm.txt"
@@ -48,8 +49,8 @@ b10_serve "$B10_DIR/base" "$B10_DIR/warm.txt" "$B10_DIR/warm.out" 19280
 grep -qx "row 1|10015|2" "$B10_DIR/warm.out"
 b10_flip "$B10_DIR/base/$B10_PAGE"
 B10_N=0
-# v0.9.21: the INSERT is of a key page 11 may hold (5999), so its uniqueness check reads page 11; a new row
-# such as 7001 goes to page id mod 64 and no longer needs page 11 at all
+# v0.9.21: the INSERT is of a key the damaged page may hold (5999), so its uniqueness check reads that page;
+# a new row such as 7001 goes to page id mod 64 and does not need it
 for B10_Q in 'Q SELECT * FROM t WHERE id = 5999;' 'Q INSERT INTO t VALUES (5999, 1, 1);' 'Q SELECT COUNT(*) FROM t;' \
              'Q DELETE FROM t WHERE id = 5999;' 'Q SELECT 1; SELECT * FROM t WHERE id > 5990;' \
              'XS ["SELECT * FROM t WHERE id = $1", "5999"]'; do
@@ -87,11 +88,11 @@ rm -rf "$B10_DIR/base"
 mkdir -p "$B10_DIR/base"
 b10_cli "$B10_DIR/base" bench-ops 6000 > /dev/null
 printf 'Q SELECT COUNT(*) FROM t;\nQ INSERT INTO t VALUES (7001, 1, 1);\n' > "$B10_DIR/m.txt"
-for B10_HOW in rm11 cut0 empty5; do
+for B10_HOW in rm47 cut0 empty5; do
     rm -rf "$B10_DIR/c" "$B10_DIR/cc"
     cp -R "$B10_DIR/base" "$B10_DIR/c"
     case $B10_HOW in
-        rm11) rm "$B10_DIR/c/$B10_PAGE" ;;
+        rm47) rm "$B10_DIR/c/$B10_PAGE" ;;
         cut0) python3 -c "import sys; open(sys.argv[1], 'r+b').truncate(39)" "$B10_DIR/c/कोषपृष्ठम्०" ;;
         empty5) : > "$B10_DIR/c/कोषपृष्ठम्५" ;;
     esac

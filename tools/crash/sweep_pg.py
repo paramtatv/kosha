@@ -120,8 +120,9 @@ SCENARIOS = {
                             ["BEGIN;", "DELETE FROM t WHERE id = 200;", "UPDATE t SET val1 = 3 WHERE id = 101;",
                              "INSERT INTO t VALUES (209, 4, 2);", "COMMIT;"],
                             ["INSERT INTO t VALUES (208, 8, 2);", "UPDATE t SET val1 = 9 WHERE id = 102;"]),
-    # v0.9.22: the first UPDATE of row 102 moves it from page 6 to page 38 (two pages and the manifest);
-    # the preparing UPDATE does that, so the stopped one changes one row page only
+    # v0.9.22: in a directory of an older CLI the first UPDATE of row 102 moves it from page 6 to page 38
+    # (two pages and the manifest); the preparing UPDATE does that, so the stopped one changes one row page
+    # only. From v0.9.23 the CLI puts row 102 on page 38 itself.
     "single-file": (["UPDATE t SET val1 = val1 + 0 WHERE id = 102;"],
                     ["UPDATE t SET val1 = 77 WHERE id = 102;"],
                     ["INSERT INTO t VALUES (300, 8, 2);"]),

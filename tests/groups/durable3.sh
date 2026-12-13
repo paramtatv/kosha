@@ -33,15 +33,16 @@ d3_key "$D3_DIR/del" insert 200 5 1 > /dev/null
 d3_key "$D3_DIR/del" select 0 > "$D3_DIR/del.out"
 grep -q "पङ्क्तिगणः 4" "$D3_DIR/del.out"
 cp -R "$D3_DIR/del" "$D3_DIR/del0"
-rm "$D3_DIR/del/कोषपृष्ठम्५"
+# v0.9.23: the first row (101) is on page 37, 101 mod 64
+rm "$D3_DIR/del/कोषपृष्ठम्३७"
 d3_key "$D3_DIR/del" select 0 > "$D3_DIR/del.out"
-grep -q "गुप्तदोषः | 9 | कोषपृष्ठम्५" "$D3_DIR/del.out"
+grep -q "गुप्तदोषः | 9 | कोषपृष्ठम्३७" "$D3_DIR/del.out"
 if grep -q "पङ्क्तिगणः" "$D3_DIR/del.out"; then false; fi
 # emptied, or replaced by plain octets, instead of deleted: refused the same way (it was taken as a file
 # written before the key existed)
-: > "$D3_DIR/del0/कोषपृष्ठम्५"
+: > "$D3_DIR/del0/कोषपृष्ठम्३७"
 d3_key "$D3_DIR/del0" select 0 > "$D3_DIR/del.out"
-grep -q "गुप्तदोषः | 9 | कोषपृष्ठम्५" "$D3_DIR/del.out"
+grep -q "गुप्तदोषः | 9 | कोषपृष्ठम्३७" "$D3_DIR/del.out"
 if grep -q "पङ्क्तिगणः" "$D3_DIR/del.out"; then false; fi
 
 # 2. The sealed audit-chain key (written before a tde-rekey) is in the table too: deleted, it is named

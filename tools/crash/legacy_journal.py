@@ -18,7 +18,7 @@ import os, struct, sys
 WAL = "कोषअग्रलेखः"
 MANIFEST = "कोषसूची"
 PAGE = "कोषपृष्ठम्"
-DIGITS = "०१२३४५६७"
+DIGITS = "०१२३४५६७८९"
 
 
 def crc32c(b):
@@ -35,8 +35,12 @@ def main():
     cut = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[3] == "--cut" else 0
     images = []
     for name in sorted(os.listdir(after)):
-        if name.startswith(PAGE) and len(name) == len(PAGE) + 1 and name[-1] in DIGITS:
-            images.append((DIGITS.index(name[-1]), open(os.path.join(after, name), "rb").read()))
+        # pages 0..63 (v0.9.23: the CLI places rows on page id mod 64, so pages above 7 hold the first rows)
+        num = name[len(PAGE):]
+        if name.startswith(PAGE) and 1 <= len(num) <= 2 and all(ch in DIGITS for ch in num):
+            page = int("".join(str(DIGITS.index(ch)) for ch in num))
+            if page < 64:
+                images.append((page, open(os.path.join(after, name), "rb").read()))
     images.append((100, open(os.path.join(after, MANIFEST), "rb").read()))
     for target, data in images:
         assert data[:8] != b"KOSHATDE", "the AFTER directory is encrypted"

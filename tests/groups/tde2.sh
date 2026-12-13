@@ -30,9 +30,12 @@ t2_has "$T2_D" "निवेशःसफलः 9001" insert 9001 111 3
 [ "$(xxd -p -s 48 -l 8 "$T2_D/कोषगुप्तिः")" = "0300000000000000" ]
 [ -s "$T2_D/$T2_ORDER" ]
 [ "$(xxd -p -l 8 "$T2_D/$T2_ORDER")" = "4b4f534841544445" ]
+# v0.9.23: 300 rows from the CLI are on all 64 pages, so a directory here has 64 page files and 5 others
+# (up to v0.9.22: 8 page files, 12 to 14 files in all); the v0.9.7 engine does not count the write-order
+# table (68); after kosha-serve --rekey the pinned audit-chain key (कोषलेखकुञ्जी) is one file more (70)
 python3 tools/tde/check_files.py "$T2_D" > "$T2/check"
 grep -q "^order | [0-9]* recorded | next [0-9]* | older than recorded 0$" "$T2/check"
-grep -q "^checked 1[2-4] | mismatches 0$" "$T2/check"
+grep -q "^checked 69 | mismatches 0$" "$T2/check"
 
 # 2. rollback: an older, perfectly valid copy of one file put back in place is refused (state 9, the file is
 #    named), by the engine and by the independent check; nothing is served from the directory
@@ -51,7 +54,7 @@ t2_has "$T2/roll" "गुप्तकोषः | 9 | " insert 9003 1 1
 t2_has "$T2/roll" "गुप्तदशा | 9 | " tde-status
 python3 tools/tde/check_files.py "$T2/roll" > "$T2/check" && false
 grep -q "^order | [0-9]* recorded | next [0-9]* | older than recorded 1$" "$T2/check"
-grep -q "^checked 1[2-4] | mismatches 0$" "$T2/check"        # every tag is right: only the order gives it away
+grep -q "^checked 69 | mismatches 0$" "$T2/check"        # every tag is right: only the order gives it away
 # the same file from the directory itself is fine
 cp "$T2_D/$T2_ROLLED" "$T2/roll/$T2_ROLLED"
 t2_has "$T2/roll" "वृक्षप्राप्तम् 9002 | पृष्ठम् [0-9]* | मानम् 222 " find 9002
@@ -119,17 +122,17 @@ t2_has "$T2/newer" "गुप्तकोषः | 8 | " insert 9005 1 1
 # 5. a directory in the form v0.9.7 wrote (format 0 images, marker format 2, no table) is read as it is and
 #    moves to format 3 as files are written; tde-encrypt rewrites the rest
 t2_copy "$T2_D" "$T2/v097"
-python3 tools/tde/make_v097_files.py "$T2/v097" | grep -q "^v0.9.7 form written | 1[2-4] files$"
+python3 tools/tde/make_v097_files.py "$T2/v097" | grep -q "^v0.9.7 form written | 69 files$"
 [ "$(xxd -p -s 15 -l 1 "$T2/v097/कोषपृष्ठम्०")" = "00" ]
 [ ! -e "$T2/v097/$T2_ORDER" ]
 t2_has "$T2/v097" "वृक्षप्राप्तम् 9002 | पृष्ठम् [0-9]* | मानम् 222 " find 9002
-t2_has "$T2/v097" "गुप्तसारः | अगुप्तानि 0 | गुप्तानि 1[2-4] | दोषाः 0" tde-status
-python3 tools/tde/check_files.py "$T2/v097" | grep -q "^checked 1[2-4] | mismatches 0$"
+t2_has "$T2/v097" "गुप्तसारः | अगुप्तानि 0 | गुप्तानि 69 | दोषाः 0" tde-status
+python3 tools/tde/check_files.py "$T2/v097" | grep -q "^checked 69 | mismatches 0$"
 t2_has "$T2/v097" "निवेशःसफलः 9004" insert 9004 444 3
 [ "$(xxd -p -s 48 -l 8 "$T2/v097/कोषगुप्तिः")" = "0300000000000000" ]
 [ -s "$T2/v097/$T2_ORDER" ]
 t2_has "$T2/v097" "वृक्षप्राप्तम् 9004 " find 9004
-t2_has "$T2/v097" "गुप्तसारः | अगुप्तानि 0 | गुप्तानि 1[2-4] | दोषाः 0" tde-encrypt
+t2_has "$T2/v097" "गुप्तसारः | अगुप्तानि 0 | गुप्तानि 69 | दोषाः 0" tde-encrypt
 T2_OLDFORM=0
 for T2_F in "$T2/v097"/कोष*; do
     case "$(basename "$T2_F")" in कोषगुप्तिः|कोषगुप्तक्रिया) continue ;; esac
@@ -138,7 +141,7 @@ done
 [ "$T2_OLDFORM" -eq 0 ]
 python3 tools/tde/check_files.py "$T2/v097" > "$T2/check"
 grep -q "older than recorded 0$" "$T2/check"
-grep -q "^checked 1[2-4] | mismatches 0$" "$T2/check"
+grep -q "^checked 69 | mismatches 0$" "$T2/check"
 # the real v0.9.7 engine, when this checkout has it in its history: it reads what the aid wrote, refuses a
 # v0.9.8 directory, and the way down (tde-decrypt here, tde-encrypt there) and back up works
 T2_OLD_ELF=""
@@ -155,15 +158,15 @@ if [ -n "$T2_OLD_ELF" ]; then
     t2_old "$T2/down" "गुप्तकोषः | 3 | " find 9002                       # v0.9.7 does not serve a v0.9.8 directory
     t2_has "$T2/down" "गुप्तविमोचनम् | 1 | 0" tde-decrypt
     t2_old "$T2/down" "वृक्षप्राप्तम् 9002 | पृष्ठम् [0-9]* | मानम् 222 " find 9002
-    t2_old "$T2/down" "गुप्तसारः | अगुप्तानि 0 | गुप्तानि 1[2-4] | दोषाः 0" tde-encrypt
+    t2_old "$T2/down" "गुप्तसारः | अगुप्तानि 0 | गुप्तानि 68 | दोषाः 0" tde-encrypt
     t2_old "$T2/down" "निवेशःसफलः 9006" insert 9006 666 3
     [ "$(xxd -p -s 15 -l 1 "$T2/down/कोषपृष्ठम्०")" = "00" ]
     t2_has "$T2/down" "वृक्षप्राप्तम् 9006 | पृष्ठम् [0-9]* | मानम् 666 " find 9006      # ... and up again
     t2_has "$T2/down" "निवेशःसफलः 9007" insert 9007 777 3
-    t2_has "$T2/down" "गुप्तसारः | अगुप्तानि 0 | गुप्तानि 1[2-4] | दोषाः 0" tde-encrypt
+    t2_has "$T2/down" "गुप्तसारः | अगुप्तानि 0 | गुप्तानि 69 | दोषाः 0" tde-encrypt
     python3 tools/tde/check_files.py "$T2/down" > "$T2/check"
     grep -q "older than recorded 0$" "$T2/check"
-    grep -q "^checked 1[2-4] | mismatches 0$" "$T2/check"
+    grep -q "^checked 69 | mismatches 0$" "$T2/check"
     T2_DOWN_NOTE="v0.9.7 engine from git: reads the older form, refuses format 3, decrypt/encrypt down and up"
 else
     T2_DOWN_NOTE="v0.9.7 engine not in this checkout's history: that part skipped"
@@ -183,7 +186,7 @@ grep -q "every data file is now under the key in" "$T2/serve.out"
 [ ! -e "$T2/lr/kosha_master.new.pem" ]
 python3 tools/tde/check_files.py "$T2/lr" "$T2_K/new.pem" > "$T2/check"
 grep -q "older than recorded 0$" "$T2/check"
-grep -q "^checked 1[2-4] | mismatches 0$" "$T2/check"
+grep -q "^checked 70 | mismatches 0$" "$T2/check"
 t2_xhas "$T2/lr" "$T2_K/new.pem" "वृक्षप्राप्तम् 9002 | पृष्ठम् [0-9]* | मानम् 222 " find 9002
 t2_xhas "$T2/lr" "$T2_K/old.pem" "गुप्तकोषः | 4 | कुञ्जीभिन्ना" find 9002
 # the old key no longer runs anything: exit 4, nothing changes
@@ -202,7 +205,7 @@ T2_RC=0; ./scripts/kosha-serve --data "$T2/li" --port 16450 --key-file "$T2_K/ol
 grep -q -- "--rekey" "$T2/serve.out"
 ./scripts/kosha-serve --data "$T2/li" --key-file "$T2_K/old.pem" --rekey "$T2_K/new.pem" > "$T2/serve.out" 2>&1
 [ ! -e "$T2/li/कोषगुप्तक्रिया" ]
-python3 tools/tde/check_files.py "$T2/li" "$T2_K/new.pem" | grep -q "^checked 1[2-4] | mismatches 0$"
+python3 tools/tde/check_files.py "$T2/li" "$T2_K/new.pem" | grep -q "^checked 70 | mismatches 0$"
 t2_xhas "$T2/li" "$T2_K/new.pem" "वृक्षप्राप्तम् 9002 " find 9002
 # --decrypt and --encrypt
 ./scripts/kosha-serve --data "$T2/lr" --key-file "$T2_K/new.pem" --decrypt > "$T2/serve.out" 2>&1
@@ -211,10 +214,10 @@ grep -q "every data file is plain now" "$T2/serve.out"
 [ "$(xxd -p -l 8 "$T2/lr/कोषपृष्ठम्०")" != "4b4f534841544445" ]
 t2_xhas "$T2/lr" "$T2_K/new.pem" "वृक्षप्राप्तम् 9002 " find 9002
 ./scripts/kosha-serve --data "$T2/lr" --key-file "$T2_K/new.pem" --encrypt > "$T2/serve.out" 2>&1
-grep -q "गुप्तसारः | अगुप्तानि 0 | गुप्तानि 1[2-4] | दोषाः 0" "$T2/serve.out"
+grep -q "गुप्तसारः | अगुप्तानि 0 | गुप्तानि 70 | दोषाः 0" "$T2/serve.out"
 python3 tools/tde/check_files.py "$T2/lr" "$T2_K/new.pem" > "$T2/check"
 grep -q "older than recorded 0$" "$T2/check"
-grep -q "^checked 1[2-4] | mismatches 0$" "$T2/check"
+grep -q "^checked 70 | mismatches 0$" "$T2/check"
 t2_xhas "$T2/lr" "$T2_K/new.pem" "वृक्षप्राप्तम् 9002 " find 9002
 # with the key inside the directory: DATA/kosha_master.pem is replaced, no staging copy is left
 t2_copy "$T2_D" "$T2/lin"

@@ -1,6 +1,6 @@
 # Test group "m22_move" (v0.9.22): rows written before v0.9.21 move to their page under the 64-page placement.
 # Sourced by tests/run_tests.sh; uses TEST_DIR and PG_BIN. Ports 19760-19769.
-# 1. A directory the CLI fills (rows on page id mod 8, then the overflow pages): an UPDATE through the server
+# 1. A directory the v0.9.22 CLI filled (rows on page id mod 8, then the overflow pages): an UPDATE through the server
 #    moves the row to page id mod 64; the CLI then finds it there with the new value, counts and sums agree,
 #    and the old page holds one row fewer.
 # 2. Under kosha-front --sessions 4, pgbench UPDATEs from 4 clients on such a directory: the sum of val1 grows
@@ -9,8 +9,9 @@
 M22_D="$TEST_DIR/m22"
 rm -rf "$M22_D"; mkdir -p "$M22_D/a"
 m22_cli() { local d="$1"; shift; YANTRA_STEPS=8000000000 YANTRA_FILES="$d" sassembly-run build/kosha_t1.elf "$@" 2>&1; }
-m22_cli "$M22_D/a" > /dev/null
-for m22_i in $(seq 200 263); do m22_cli "$M22_D/a" insert "$m22_i" "$m22_i" 1 > /dev/null; done
+# tests/fixtures/rows8_v0922.tgz: a directory the v0.9.22 CLI filled with ids 200..263 (and its first rows
+# 101..103), every row on page id mod 8; from v0.9.23 the CLI places rows on page id mod 64 itself
+tar -C "$M22_D/a" -xzf tests/fixtures/rows8_v0922.tgz
 m22_cli "$M22_D/a" find 201 | grep -q "वृक्षप्राप्तम् 201 | पृष्ठम् 1 | मानम् 201 "
 m22_cli "$M22_D/a" find 250 | grep -q "वृक्षप्राप्तम् 250 | पृष्ठम् 2 | मानम् 250 "
 M22_P1=$(wc -c < "$M22_D/a/कोषपृष्ठम्१" | tr -d ' ')

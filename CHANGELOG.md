@@ -4,6 +4,50 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.23] — The CLI Places Rows by `id mod 64`
+
+Since `v0.9.21` the server has placed rows of table `t` on page `id mod 64`, but the CLI still used `id mod 8`. The CLI now uses the same 64 pages. Work on this found three server problems with tables whose rows are all on pages 8–63; they are fixed here.
+
+### Changed
+- **The CLI places a new row on page `id mod 64`** (`src/kosha.t1`, `पृष्ठचयनम्`), or on the next page with room (512 rows). Pages are created as they are needed. A new directory holds rows 101–103 on pages 37–39.
+- **The CLI reads a page file faster** (`पृष्ठपठनम्`). It used to zero its 20,600-octet buffer one octet at a time before each file, about `0.6M` VM instructions per file whatever its size; one assignment now does it.
+- **The server skips pages that cannot hold a short range** (`src/pgwire.t1`, `पंक्तिआवश्यकता`). For a `BETWEEN` of fewer than 64 keys, a page is loaded only if its key-mod-64 mask in the page summary meets the range. Rows spread by `id mod 64` give every page nearly the full key range, so the smallest/largest test alone loaded all pages.
+- **A table under 1,024 rows gets no page-summary file** (`सारलेखनम्`). Before, any row on pages 8–63 caused one.
+- **Errors about pages 8–63 name the file** (`src/security.t1`, `गुप्तदोषः`): page 42 is shown as `कोषपृष्ठम्४२` instead of a raw octet (`कोषपृष्ठम्*`). The name on disk and in the encryption is unchanged.
+- Server image `1,017,352` octets (`+792`). About `3.3K` octets of room are left. CLI image `562,621` octets (`+176`).
+
+### Fixed
+- **An open transaction could fail with `40001` when another session committed** to a table with no rows on pages 0–7 (`सूचीनवीकरणम्`). A home-page bitmap of 0 was read in its old meaning, "all eight pages", and the server reloaded everything. This was present since `v0.9.21` for tables the server filled from empty: 2 failures in 6 trials on `v0.9.22`, 0 in 8 now.
+
+### Cost (measured `2026-12-13`)
+VM instructions per CLI command on a directory of 1,000 rows:
+
+| Command | `v0.9.22` | `v0.9.23` |
+|---|---:|---:|
+| `find`, 64 pages | `60.5M` | `19.6M` |
+| `find`, 8 pages | `21.0M` | `15.9M` |
+| `insert` / `update` | `34–35M` (8 pages) | `30–32M` |
+
+Server, `BETWEEN 4990 AND 5010` on 6,000 rows: `21.25M` → `7.7M`.
+
+### Known limits
+- **Directories written by an older CLI keep their layout.** Their rows move only when the server updates them (`v0.9.22`).
+- A range of 64 or more keys still loads every page of a 64-page table.
+- In a table whose rows are all on pages 8–63, the first commit that brings a page 0–7 into use still reloads everything; a transaction open at that moment that has written may get `40001` once.
+- The `40001` fix has no deterministic test; the failure depends on timing.
+- `tde-status` prints pages 8–63 with ASCII digits (`कोषपृष्ठम्62`), unlike the error messages.
+- `pgbench` TPS and the `--durable` modes were not measured again.
+
+### Tests
+- Tests that assumed the 8-page CLI layout now expect the 64-page one: Test 30, `bench-ops`, `b10_correct`, `verify3`, `limits` (manifest format 2, 8,248 octets), `tde`, `tde2`, `durable3`.
+- Tests of old directories use new fixtures made by the `v0.9.22` CLI (`tests/fixtures/rows8_*_v0922.tgz`, 71 KB): `m22_move`, `lazy2`, `sessions3`, `a10_sessions`, and the old-layout part of Test 30.
+- `tools/crash/legacy_journal.py` reads page names 8–63.
+
+### Verification
+- The full suite passes (`ALL 72`).
+
+---
+
 ## [v0.9.22] — Existing Rows Move to 64 Pages
 
 `v0.9.21` placed new rows of table `t` on 64 pages, but rows of older directories stayed on pages 0–7, where each commit rewrites an eighth of the table. The server now moves such a row to its 64-page place the first time it updates it.

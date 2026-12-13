@@ -74,8 +74,9 @@ D14_EOF
     D14_FRONT=$!
     for _ in $(seq 1 200); do grep -q "kosha-front: listening" "$D14_D/front_19743.err" 2>/dev/null && break; sleep 0.05; done
     D14_CONN="host=127.0.0.1 port=19743 user=x dbname=kosha sslmode=disable"
-    # v0.9.22: this first UPDATE moves row 102 from page 6 to page 38 (a commit of two pages and the
-    # manifest, journaled: two flushes); the 160 one-row commits after it make at most one each
+    # v0.9.22: in a directory written by an older CLI this first UPDATE moves row 102 from page 6 to page 38
+    # (two pages and the manifest, journaled: two flushes); from v0.9.23 the CLI puts it on page 38 itself.
+    # The 160 one-row commits after it make at most one flush each.
     "$PG_BIN/psql" "$D14_CONN" -Atqc "UPDATE t SET val1 = val1 + 0 WHERE id = 102;"
     D14_V0=$("$PG_BIN/psql" "$D14_CONN" -Atc "SELECT SUM(val1) FROM t;")
     : > "$D14_D/g.sql"

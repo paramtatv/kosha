@@ -9,13 +9,14 @@
 
 V3_DIR="$TEST_DIR/verify3"
 mkdir -p "$V3_DIR"
-V3_PAGE="कोषपृष्ठम्११"
+# v0.9.23: the CLI puts 93 or 94 of the 6,000 rows on each page; 5999 is on page 47 (3,800 octets)
+V3_PAGE="कोषपृष्ठम्४७"
 v3_cli() { local d="$1"; shift; YANTRA_STEPS=8000000000 YANTRA_FILES="$d" sassembly-run build/kosha_t1.elf "$@" 2>&1; }
 v3_flip() { python3 -c "
 import sys
 p = sys.argv[1]
 b = bytearray(open(p, 'rb').read())
-b[5000] ^= 1
+b[2000] ^= 1
 open(p, 'wb').write(bytes(b))" "$1"; }
 v3_sums() { (cd "$1" && find . -type f ! -name pg.log -print0 | sort -z | xargs -0 shasum) | shasum | cut -d' ' -f1; }
 v3_serve() {  # v3_serve DIR SCRIPT OUT: one direct server session driven by tools/proto/ext_client.py
@@ -50,15 +51,15 @@ grep -qx "closed" "$V3_DIR/s1.out"
 [ "$(v3_sums "$V3_DIR/srv")" = "$V3_SUM" ]
 
 # 1c. server, page damaged BETWEEN two statements of one session. The session before wrote the page
-#     summary, so this one leaves page 11 on disk until a statement needs it.
+#     summary, so this one leaves page 47 on disk until a statement needs it.
 mkdir -p "$V3_DIR/mid"
 v3_cli "$V3_DIR/mid" bench-ops 6000 > /dev/null
 printf 'Q SELECT * FROM t WHERE id = 1;\n' > "$V3_DIR/warm.txt"
 v3_serve "$V3_DIR/mid" "$V3_DIR/warm.txt" "$V3_DIR/warm.out"
 grep -qx "row 1|10015|2" "$V3_DIR/warm.out"
 [ -s "$V3_DIR/mid/कोषपृष्ठसार" ]
-# v0.9.21: the write is an UPDATE of a row on page 11; a new row such as 7001 now goes to page id mod 64
-# and would be written without reading page 11
+# v0.9.21: the write is an UPDATE of a row on page 47 (5999); a new row such as 7001 now goes to page id mod 64
+# and would be written without reading page 47
 printf 'Q SELECT * FROM t WHERE id = 1;\nW 3\nQ UPDATE t SET val1 = 1 WHERE id = 5999;\nQ SELECT COUNT(*) FROM t;\n' > "$V3_DIR/s2.txt"
 : > "$V3_DIR/mid.err"
 YANTRA_STEPS=4000000000 yantra-run --files "$V3_DIR/mid" --record-events "$V3_DIR/srv.log" --listen "127.0.0.1:18791" build/kosha_pg.elf > /dev/null 2> "$V3_DIR/mid.err" &

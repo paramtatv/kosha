@@ -138,7 +138,10 @@ if [ -n "$PG_BIN" ]; then
     # use. With 3,500 that took about 600 inserts, and on a loaded machine the inserting client (each INSERT takes the
     # turn alone, behind the COMMITs of the 7 others, which are served first) could reach them only after the 7 had
     # finished: no manifest change under open transactions, manifest_reloads 0, and the suite stopped here silently
-    s3_cli "$S3_M" bench-ops 4060 | grep -q "निवेशाः 4060 "
+    # v0.9.23: the CLI places rows on page id mod 64 (all 64 pages in use from the start), so the directory is
+    # one the v0.9.22 CLI wrote: 160 single inserts, then bench-ops 3900 (tests/fixtures/rows8_4060_v0922.tgz,
+    # shared with tests/groups/a10_sessions.sh (b)): 4,060 rows, about 507 on each home page
+    tar -C "$S3_M" -xzf tests/fixtures/rows8_4060_v0922.tgz
     s3_front "$S3_M" 18156
     seq 100001 101500 | sed 's/.*/INSERT INTO t VALUES (&, 1, 1);/' > "$TEST_DIR/s3_manifest_ins.sql"
     printf '%s\n' '\set a random(1, 950)' '\set b :a + random(1, 50)' '\set d random(1, 5000)' 'BEGIN;' 'UPDATE t SET val1 = :d WHERE id = :a;' 'SELECT * FROM t WHERE id = :a;' 'UPDATE t SET val1 = :d WHERE id = :b;' 'COMMIT;' > "$TEST_DIR/s3_manifest.sql"

@@ -151,7 +151,7 @@ if [ -n "$PG_BIN" ]; then
     [ "$(tail -2 <<< "$TF_OUT")" = "2300|300
 2299|299" ]
 
-    # --- 4. lazy page loading: 6,000 rows = 12 pages, four of them overflow pages
+    # --- 4. lazy page loading: 6,000 rows on all 64 pages (v0.9.23: the CLI places a row on page id mod 64)
     TF_BIG="$TEST_DIR/tf_big"
     mkdir -p "$TF_BIG"
     tf_cli "$TF_BIG" bench-ops 6000 | grep -q "निवेशाः 6000 "
@@ -162,7 +162,7 @@ if [ -n "$PG_BIN" ]; then
     [ -f "$TF_BIG/कोषपृष्ठसार" ]
     tf_one "$TF_BIG" -c "SELECT * FROM t WHERE id = 5000;"
     [ "$TF_OUT" = "5000|85000|1" ]
-    [ "$((TF_STEPS * 3))" -lt "$TF_FULL" ]                           # one page instead of twelve
+    [ "$((TF_STEPS * 3))" -lt "$TF_FULL" ]                           # one page instead of 64
     TF_POINT=$TF_STEPS
     tf_one "$TF_BIG" -c "SELECT id, val1 FROM t WHERE id = 7;" -c "SELECT * FROM t WHERE id = 99999;" -c "SELECT COUNT(*) FROM t WHERE id BETWEEN 4990 AND 5010;"
     [ "$TF_OUT" = "7|10105

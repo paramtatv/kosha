@@ -62,7 +62,8 @@ LIM_N=$(lim_next "$LIM_DIR")
 lim_has "$LIM_DIR" "^लेनस्थितिः | 1020 | 16384" txn $((1020 - LIM_N))
 for i in 1 2 3 4; do lim_has "$LIM_DIR" "निवेशःसफलः $((9100 + i))" insert $((9100 + i)) "$i" 2; done
 [ "$(lim_next "$LIM_DIR")" -eq 1024 ]
-[ "$(lim_size "$LIM_DIR/कोषसूची")" -eq 8240 ]
+# v0.9.23: the CLI puts the first rows (101..103) on pages 37..39, so the manifest has the format-2 word (8 octets)
+[ "$(lim_size "$LIM_DIR/कोषसूची")" -eq 8248 ]
 LIM_BEFORE=$(lim_sum "$LIM_DIR")
 [ "$(lim_rows "$LIM_DIR" total)" -gt "$(echo "$LIM_BEFORE" | sed 's/पङ्क्तिगणः \([0-9]*\) .*/\1/')" ]   # dead versions still stored
 [ "$(lim_rows "$LIM_DIR" other)" -gt 6 ]
@@ -71,17 +72,17 @@ cp -R "$LIM_DIR" "$TEST_DIR/lim_pre"
 # --- 1b. the next write command freezes: same rows, ids restart, manifest back to a few words, dead rows gone
 lim_has "$LIM_DIR" "निवेशःसफलः 9200" insert 9200 5 3
 [ "$(lim_next "$LIM_DIR")" -eq 3 ]
-[ "$(lim_size "$LIM_DIR/कोषसूची")" -eq 72 ]
-[ "$(xxd -p -l 4 "$LIM_DIR/कोषसूची")" = "48534f4b" ]
+[ "$(lim_size "$LIM_DIR/कोषसूची")" -eq 80 ]
+[ "$(xxd -p -l 4 "$LIM_DIR/कोषसूची")" = "49534f4b" ]
 LIM_AFTER=$(lim_sum "$LIM_DIR")
 LIM_BC=$(echo "$LIM_BEFORE" | sed 's/पङ्क्तिगणः \([0-9]*\) | योगफलम् \([0-9]*\).*/\1/')
 LIM_BS=$(echo "$LIM_BEFORE" | sed 's/पङ्क्तिगणः \([0-9]*\) | योगफलम् \([0-9]*\).*/\2/')
 [ "$LIM_AFTER" = "पङ्क्तिगणः $((LIM_BC + 1)) | योगफलम् $((LIM_BS + 5))" ]
 [ "$(lim_rows "$LIM_DIR" total)" -eq $((LIM_BC + 1)) ]
 [ "$(lim_rows "$LIM_DIR" other)" -eq 1 ]                      # only the row inserted after the freeze (id 2)
-lim_has "$LIM_DIR" "वृक्षप्राप्तम् 9001 | पृष्ठम् 1 | मानम् 11 " find 9001
-lim_has "$LIM_DIR" "वृक्षप्राप्तम् 9003 | पृष्ठम् 3 | मानम् 777 " find 9003
-lim_has "$LIM_DIR" "वृक्षप्राप्तम् 9104 | पृष्ठम् 0 | मानम् 4 " find 9104
+lim_has "$LIM_DIR" "वृक्षप्राप्तम् 9001 | पृष्ठम् 41 | मानम् 11 " find 9001
+lim_has "$LIM_DIR" "वृक्षप्राप्तम् 9003 | पृष्ठम् 43 | मानम् 777 " find 9003
+lim_has "$LIM_DIR" "वृक्षप्राप्तम् 9104 | पृष्ठम् 16 | मानम् 4 " find 9104
 lim_run "$LIM_DIR" find 9002; ! grep -q "वृक्षप्राप्तम् 9002" "$TEST_DIR/lim.out"
 # writes keep working after the freeze, including on rows that were frozen
 lim_has "$LIM_DIR" "संशोधनम्सफलम् 9001" update 9001 12
@@ -151,7 +152,7 @@ for stop in 1 2 3 4 9; do
     [ "$(lim_rows "$d" other)" -eq 0 ]
 done
 
-# --- 1f. overflow pages (manifest format 2) freeze the same way; an open transaction postpones the freeze
+# --- 1f. pages 8..63 (manifest format 2) freeze the same way; an open transaction postpones the freeze
 LIM_BIG="$TEST_DIR/lim_big"
 mkdir -p "$LIM_BIG"
 lim_has "$LIM_BIG" "निवेशाः 6000 " bench-ops 6000
@@ -161,7 +162,7 @@ lim_has "$LIM_BIG" "^लेनहिमः | 1" txn 0 9
 [ "$(xxd -p -l 4 "$LIM_BIG/कोषसूची")" = "49534f4b" ]
 [ "$(lim_size "$LIM_BIG/कोषसूची")" -eq 72 ]
 [ "$(lim_sum "$LIM_BIG")" = "$LIM_BIGT" ]
-lim_has "$LIM_BIG" "वृक्षप्राप्तम् 5999 | पृष्ठम् 11 | मानम् 99985 " find 5999
+lim_has "$LIM_BIG" "वृक्षप्राप्तम् 5999 | पृष्ठम् 47 | मानम् 99985 " find 5999
 lim_has "$LIM_BIG" "वृक्षकुञ्ज्यः 6001 " status
 [ "$(lim_rows "$LIM_BIG" other)" -eq 0 ]
 # crash-sim leaves a transaction open in the WAL: recovery aborts it, so the freeze right after is allowed and
@@ -169,7 +170,7 @@ lim_has "$LIM_BIG" "वृक्षकुञ्ज्यः 6001 " status
 lim_has "$LIM_BIG" "दुर्घटनाप्रयोगः" crash-sim
 lim_has "$LIM_BIG" "^लेनहिमः | 1" txn 0 9
 lim_has "$LIM_BIG" "वृक्षकुञ्ज्यः 6002 " status
-lim_has "$LIM_BIG" "वृक्षप्राप्तम् 201 | पृष्ठम् 11 | मानम् 99000 " find 201
+lim_has "$LIM_BIG" "वृक्षप्राप्तम् 201 | पृष्ठम् 9 | मानम् 99000 " find 201
 
 # --- 1g. psql reads a frozen database, writes to it, and the CLI freezes rows the server wrote
 if [ -n "$PG_BIN" ]; then
@@ -242,4 +243,4 @@ for _ in 1 2 3; do YANTRA_STEPS=200000000 YANTRA_FILES="$TEST_DIR/lim_wal205" sa
 lim_has "$TEST_DIR/lim_wal205" "पुनर्प्राप्तिः | पुनःकृतम् 3 " recover
 lim_has "$TEST_DIR/lim_wal205" "वृक्षकुञ्ज्यः 211 " status
 
-echo "✓ Test 34: transaction-id freeze (20,000+ transactions, crash at each step, aborted ids, overflow pages, psql) & WAL beyond 73 / 128 / 1,024 records verified!"
+echo "✓ Test 34: transaction-id freeze (20,000+ transactions, crash at each step, aborted ids, pages 8..63, psql) & WAL beyond 73 / 128 / 1,024 records verified!"

@@ -37,9 +37,9 @@
 सार्वजनिक चरः नियन्त्रणक्रमः ॱॱ न६४ भवति ० ।
 
 ॰ Slotted Buffer Pool: up to 64 pages x 512 slots = 32,768 MVCC tuples (v0.9.5). Flat index = page_id * 512 + slot.
-॰ Pages 0..7 are the home pages (a key starts at page key mod 8, exactly as before); pages 8..63 are overflow
-॰ pages that are only allocated once all eight home pages are full. `पृष्ठसीमा` is the number of pages that
-॰ exist in memory (8 until the first overflow page is needed), and every page scan runs up to it.
+॰ Up to v0.9.22 pages 0..7 were the home pages (key mod 8) and pages 8..63 overflow pages used once those were
+॰ full; from v0.9.23 a key's page is key mod 64 (पृष्ठचयनम्). `पृष्ठसीमा` is the number of pages that exist in
+॰ memory (8 at least, grown to cover the highest page used), and every page scan runs up to it.
 सार्वजनिक चरः पृष्ठगणना ॱॱ अङ्कः अन्तः न६४ भवति ० ।
 सार्वजनिक चरः मलिनपृष्ठम् ॱॱ अङ्कः अन्तः न६४ भवति ० ।
 सार्वजनिक चरः पृष्ठक्रमः ॱॱ अङ्कः अन्तः न६४ भवति ० ।
@@ -459,28 +459,27 @@
     प्रत्यागमनम् १ ।
 इति
 
+॰ v0.9.23: a key's page is key mod 64, as in the server since v0.9.21 (up to v0.9.22: key mod 8, then the
+॰ overflow pages 8..63), so a checkpoint rewrites a page of about 1/64 of the table. A full page sends the key
+॰ to the next page with room. Pages are made to exist when first used; a directory written by an older CLI
+॰ keeps its rows where they are.
 वृत्तिः पृष्ठचयनम् आदाय कु ॱॱ न६४ ददाति न६४ आदि
-    चरः मूलम् ॱॱ न६४ भवति कु शेषः ८ ।
+    चरः मूलम् ॱॱ न६४ भवति कु शेषः ६४ ।
+    यदि मूलम् न्यूनम् ० आदि
+        मूलम् भवति मूलम् योगः ६४ ।
+    इति
     चरः क्रमः ॱॱ न६४ भवति ० ।
-    यावत् क्रमः न्यूनम् ८ आदि
-        चरः प ॱॱ न६४ भवति आरभ्य मूलम् योगः क्रमः समाप्तम् शेषः ८ ।
-        यदि पृष्ठगणना अङ्कः प अन्तः न्यूनम् ५१२ आदि
+    यावत् क्रमः न्यूनम् ६४ आदि
+        चरः प ॱॱ न६४ भवति आरभ्य मूलम् योगः क्रमः समाप्तम् शेषः ६४ ।
+        यदि प न्यूनम् पृष्ठसीमा आदि
+            यदि पृष्ठगणना अङ्कः प अन्तः न्यूनम् ५१२ आदि
+                प्रत्यागमनम् प ।
+            इति
+        इति अन्यथा आदि
+            चरः विस्तृतम् ॱॱ न६४ भवति पृष्ठविस्तारः प ।
             प्रत्यागमनम् प ।
         इति
         क्रमः भवति क्रमः योगः १ ।
-    इति
-    ॰ All eight home pages are full: first overflow page (8..63) with room, allocating it on first use
-    चरः उप ॱॱ न६४ भवति ८ ।
-    यावत् उप न्यूनम् ६४ आदि
-        यदि उप न्यूनम् पृष्ठसीमा आदि
-            यदि पृष्ठगणना अङ्कः उप अन्तः न्यूनम् ५१२ आदि
-                प्रत्यागमनम् उप ।
-            इति
-        इति अन्यथा आदि
-            चरः विस्तृतम् ॱॱ न६४ भवति पृष्ठविस्तारः उप ।
-            प्रत्यागमनम् उप ।
-        इति
-        उप भवति उप योगः १ ।
     इति
     प्रत्यागमनम् ९९९ ।
 इति
@@ -759,12 +758,10 @@
 चरः पृष्ठआवश्यकम् ॱॱ न६४ भवति ० ।
 
 वृत्तिः पृष्ठपठनम् आदाय प ॱॱ न६४ ददाति न६४ आदि
+    ॰ v0.9.23: the buffer is grown to 20,600 octets by one write (zero-filled); it was zeroed one octet at a
+    ॰ time, about 0.6M instructions for every page file read, whatever its size
     चरः पात्रम् ॱॱ अङ्कः अन्तः अ८ भवति ० ।
-    चरः क ॱॱ न६४ भवति ० ।
-    यावत् क न्यूनम् २०६०० आदि
-        पात्रम् अङ्कः क अन्तः भवति ० ।
-        क भवति क योगः १ ।
-    इति
+    पात्रम् अङ्कः २०५९९ अन्तः भवति ० ।
     चरः स्थितिः ॱॱ अङ्कः अन्तः न६४ भवति ० ।
     स्थितिः अङ्कः ० अन्तः भवति ९९९ ।
     चरः अवगणना ॱॱ न६४ भवति ० ।

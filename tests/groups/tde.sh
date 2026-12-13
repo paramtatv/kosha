@@ -35,7 +35,7 @@ tde_all_enc() {
 TDE_SECRET="$(head -c 32 /dev/urandom | xxd -p -c 64)"
 TDE_SECRET2="$(head -c 32 /dev/urandom | xxd -p -c 64)"
 
-# 1. a key first, then 6,000 rows in one bulk load: 8 home pages + overflow pages 8..11, all encrypted
+# 1. a key first, then 6,000 rows in one bulk load: rows on all 64 pages (v0.9.23), all encrypted
 tde_has "$TDE_DIR" "मुख्यकुञ्जीनिर्माणम् | 1" tde-init "$TDE_SECRET"
 # the marker: magic, epoch, check value, format number 3 (56 octets; v0.9.7 wrote format 2, releases before it 48
 # octets); the write-order table is there before the marker promises it
@@ -44,27 +44,28 @@ tde_has "$TDE_DIR" "मुख्यकुञ्जीनिर्माणम्
 [ "$(xxd -p -s 48 -l 8 "$TDE_DIR/कोषगुप्तिः")" = "0300000000000000" ]
 [ -s "$TDE_DIR/गुप्तक्रमाः" ]
 [ "$(xxd -p -l 8 "$TDE_DIR/कोषगुप्तिः")" = "4b4f53484154444d" ]
-tde_has "$TDE_DIR" "निवेशाः 6000 | अन्वेषणानि 20000 | योगफलम् 1091630000 | लिखितपृष्ठानि 12" bench-ops 6000
-tde_has "$TDE_PLAIN" "निवेशाः 6000 | अन्वेषणानि 20000 | योगफलम् 1091630000 | लिखितपृष्ठानि 12" bench-ops 6000
+# v0.9.23: the CLI places a row on page id mod 64, so 6,000 rows are on all 64 pages
+tde_has "$TDE_DIR" "निवेशाः 6000 | अन्वेषणानि 20000 | योगफलम् 1091630000 | लिखितपृष्ठानि 64" bench-ops 6000
+tde_has "$TDE_PLAIN" "निवेशाः 6000 | अन्वेषणानि 20000 | योगफलम् 1091630000 | लिखितपृष्ठानि 64" bench-ops 6000
 [ -f "$TDE_DIR/कोषपृष्ठम्११" ]
-[ ! -e "$TDE_DIR/कोषपृष्ठम्१२" ]
+[ -f "$TDE_DIR/कोषपृष्ठम्६३" ]
 # an encrypted file is its plain twin plus 56 octets (24 header + 32 tag)
 [ "$(wc -c < "$TDE_DIR/कोषपृष्ठम्११" | tr -d ' ')" -eq $(( $(wc -c < "$TDE_PLAIN/कोषपृष्ठम्११" | tr -d ' ') + 56 )) ]
 [ "$(wc -c < "$TDE_DIR/कोषपृष्ठम्०" | tr -d ' ')" -eq $(( $(wc -c < "$TDE_PLAIN/कोषपृष्ठम्०" | tr -d ' ') + 56 )) ]
 tde_all_enc "$TDE_DIR"
 # an independent implementation (Python: RFC 8439 ChaCha20 checked against the RFC vector, hmac module) decrypts
-# every file and recomputes every tag: 17 files, overflow pages, the 144 KB index and the (emptied) commit
+# every file and recomputes every tag: 69 files, the 64 pages, the 144 KB index and the (emptied) commit
 # journal included
 python3 tools/tde/check_files.py "$TDE_DIR" > "$TEST_DIR/tde.check"
-grep -q "^checked 17 | mismatches 0$" "$TEST_DIR/tde.check"
+grep -q "^checked 69 | mismatches 0$" "$TEST_DIR/tde.check"
 # a fresh process decrypts everything: same answers as the plain twin
 tde_has "$TDE_DIR" "वृक्षकुञ्ज्यः 6000 " status
 tde_has "$TDE_DIR" "पङ्क्तिगणः 6000 | योगफलम् 330045000" select 0
-tde_has "$TDE_DIR" "वृक्षप्राप्तम् 5999 | पृष्ठम् 11 | मानम् 99985 " find 5999
-# a single-row transaction with a distinctive value (0x1122334455667788) lands in overflow page 11
+tde_has "$TDE_DIR" "वृक्षप्राप्तम् 5999 | पृष्ठम् 47 | मानम् 99985 " find 5999
+# a single-row transaction with a distinctive value (0x1122334455667788) lands on page 41 (9001 mod 64)
 tde_has "$TDE_DIR" "निवेशःसफलः 9001" insert 9001 1234605616436508552 3
 tde_has "$TDE_PLAIN" "निवेशःसफलः 9001" insert 9001 1234605616436508552 3
-tde_has "$TDE_DIR" "वृक्षप्राप्तम् 9001 | पृष्ठम् 11 | मानम् 1234605616436508552 " find 9001
+tde_has "$TDE_DIR" "वृक्षप्राप्तम् 9001 | पृष्ठम् 41 | मानम् 1234605616436508552 " find 9001
 tde_hex_in "$TDE_PLAIN" "8877665544332211"
 if tde_hex_in "$TDE_DIR" "8877665544332211"; then false; fi
 # tde-status: every file intact under this key, none plain
@@ -91,7 +92,7 @@ if [ -n "$PG_BIN" ]; then
         "$PG_BIN/psql" "host=127.0.0.1 port=$port user=paramtatv dbname=kosha sslmode=disable" -At "${args[@]}" 2>&1 || true
         wait "$pid" || true
     }
-    # 2. the pgwire server on the encrypted directory: rows in overflow pages, TEXT, a dynamic table,
+    # 2. the pgwire server on the encrypted directory: rows on pages above 7, TEXT, a dynamic table,
     #    vectors and graph data, each with a value that is easy to find in a plain file
     tde_load() {  # the same statements for the encrypted directory and its plain twin
         tde_psql "$1" "$2" "SELECT COUNT(*), SUM(val1) FROM t;" "SELECT * FROM t WHERE id = 5999;" \
@@ -234,7 +235,7 @@ tde_has "$TDE_MIG" "गुप्तसारः | अगुप्तानि 0 
 tde_all_enc "$TDE_MIG"
 if tde_hex_in "$TDE_MIG" "8877665544332211"; then false; fi
 tde_has "$TDE_MIG" "वृक्षकुञ्ज्यः 4502 " status
-tde_has "$TDE_MIG" "वृक्षप्राप्तम् 9001 | पृष्ठम् 8 | मानम् 1234605616436508552 " find 9001
+tde_has "$TDE_MIG" "वृक्षप्राप्तम् 9001 | पृष्ठम् 41 | मानम् 1234605616436508552 " find 9001
 # tde-encrypt without a usable key converts nothing and says so
 mkdir -p "$TEST_DIR/tde_nokey"
 tde_has "$TEST_DIR/tde_nokey" "निवेशाः 100 " bench-ops 100
@@ -596,4 +597,4 @@ tde_has "$TDE_DEC" "wombatadmin 64" auth-weak
 tde_has "$TDE_DEC" "लेखपरीक्षा | 1 | [0-9]* | 1$" audit-verify $TDE_HEAD
 python3 tools/tde/check_files.py "$TDE_DEC" | grep -q "^checked [0-9]* | mismatches 0$"
 echo "✓ Test 33b: roles/rules/audit/policy/proxy key encrypted, v0.9.6 role catalog migrated, removed marker noticed, files over 2 MB and table-store segment/chunk names covered, tde-rekey (key in the directory and keys outside, interrupted and resumed, audit heads kept) & tde-decrypt / re-encrypt verified!"
-echo "✓ Test 33: data files at rest (pages incl. overflow, manifest, WAL, index, TEXT, dynamic tables, vectors, graph: KOSHATDE + HMAC tag; restart, ARIES, missing/wrong key refused, tamper detected, plain-to-encrypted migration, kosha-serve --key-file) verified!"
+echo "✓ Test 33: data files at rest (all 64 pages, manifest, WAL, index, TEXT, dynamic tables, vectors, graph: KOSHATDE + HMAC tag; restart, ARIES, missing/wrong key refused, tamper detected, plain-to-encrypted migration, kosha-serve --key-file) verified!"
