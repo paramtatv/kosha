@@ -227,6 +227,19 @@ xychart-beta
 
 *(No change beyond the spread of the runs: `v0.9.23` does not touch the commit path or point reads. One-row `UPDATE`s are still slower at 8 clients than at 1, because commits are applied one at a time and each changed page is re-read by the other sessions. The `--durable` modes were not measured again.)*
 
+**`v0.9.24`: the front end trusts the server's write report (measured `2026-12-13`).** Where one-row `UPDATE` time went at one client (`v0.9.23`, 1.50 ms): the front end's look at the data files after each write `0.39 ms`, its other work `0.16 ms`; in the server, VM code `0.35 ms`, file writes `0.29 ms` and socket output (one system call per octet) `0.20 ms`; the rest in `pgbench` and the kernel. `v0.9.24` replaces the look with the server's report of the pages it wrote. Same front end with `--full-looks` (the old look) and without, a fresh copy of one 64-page directory of 1,000 rows for each run, `--sessions 8 --durable off`, `-T 10`, 3 rounds taking turns, medians with range in brackets; load average `4.2–5.3`. Every run kept the sum exact (`upd`: `+1` per transaction; `txn`: unchanged); 0 failed; 22,098 of 22,151 looks were the new one, 0 page reloads.
+
+| TPS | `--full-looks` (as `v0.9.23`) | `v0.9.24` | Change |
+|---|---:|---:|---:|
+| `upd`, 1 client | `716` (`690–719`) | `918` (`912–929`) | `+28.2%` |
+| `upd`, 8 clients | `544` (`541–553`) | `642` (`633–647`) | `+18.0%` |
+| `txn`, 1 client | `298` (`292–298`) | `320` (`319–321`) | `+7.5%` |
+| `txn`, 8 clients | `372` (`372–375`) | `423` (`420–428`) | `+13.7%` |
+| `sel`, 1 client | `2,694` (`2,688–2,695`) | `2,706` (`2,633–2,724`) | `+0.5%` |
+| `sel`, 8 clients | `6,594` (`6,393–6,608`) | `6,719` (`6,535–6,720`) | `+1.9%` |
+
+*(Reads were never looked after, so they do not change. These rounds ran on a machine less loaded than the `v0.9.23` table above (load `5.2–6.4` there), which is why the old look's numbers are higher than that table's. `--durable fsync` and `full` were not measured.)*
+
 **Power-loss sweep (Test 70, `tools/crash/powerloss.py`):** at every flush the front end keeps a copy of the data directory; every mixture of old and new files a power loss between two flushes can leave must open and show table `t` as at one of the two flushes. On the `v0.9.15` build: `23` flushes, `24` states checked, `0` failed. The control run, which drops the journal flush as if the server did not wait for it, must find torn states: `66` states, `16` failed (`15` of `58` on the `v0.9.14` development build). A write cut short inside a file is not modelled; it is left to the pages' CRC-32C and the journal's sums.
 
 ---

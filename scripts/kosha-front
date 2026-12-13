@@ -54,6 +54,9 @@ front end (Python standard library only) sits in front of it and adds what the m
                   checksum of each page it wrote; the other processes apply those row changes to the
                   rows they hold and compare the checksum, and read a page file again only when that
                   fails or the changes are no longer kept (--no-row-changes: always read the page).
+                  Since v0.9.24 the pages of that report are taken as written without looking at their
+                  files; only the directory, the journal and the other stores' files are looked at,
+                  and anything unexpected there leads to a look at every file (--full-looks: always).
                   Every other store (dynamic tables, vectors, graph, text values, roles) is read again
                   as a whole when it changed. A process that nobody wrote under reads nothing again.
                   A process loads the pages of table t lazily (only those its statements need), also
@@ -280,6 +283,11 @@ def strip_forwarded(options):
         kept.append(word)
         i += 1
     return " ".join(kept)
+
+
+def page_file(page):
+    """The file name of page `page` of table t."""
+    return PAGE_PREFIX + str(page).translate(str.maketrans("0123456789", "०१२३४५६७८९"))
 
 
 def file_store(name):
@@ -1188,7 +1196,13 @@ class Stores:
 
     A file counts as changed when its (modification time, size, inode) differ. A file modified within the
     racy window (see racy_window; 2 s on a coarse clock) is also compared by content (CRC-32) at the next
-    look, so that a rewrite to the same size inside one tick of the file system's clock is still seen."""
+    look, so that a rewrite to the same size inside one tick of the file system's clock is still seen.
+
+    v0.9.24: after a write turn whose server process reported the table-t pages it wrote (the 'w' message,
+    asked for with TURN_REPORT), look_reported takes those pages from the report and looks only at the
+    directory itself, the journal, the other stores' files and the reported pages' own files, instead of
+    listing every file and reading the recently written ones again (0.39 ms of a 1.5 ms one-row UPDATE at
+    one client)."""
     RACY_NS = 2000000000
 
     def __init__(self, data):
@@ -1201,6 +1215,9 @@ class Stores:
         self.page_log = [[] for _ in range(64)]
         self.spoil = False
         self.looks = 0
+        self.light_looks = 0
+        self.dir_key = None                   # the directory's (mtime, size, inode) when the last scan began
+        self.others = []                      # files of the last scan that are not table-t pages
         self.scan()
 
     LOG_KEEP = 160                # page epochs kept per page (v0.9.10: 48 → 160, 16 sessions fell behind 48)
@@ -1246,18 +1263,49 @@ class Stores:
         except OSError:
             return -1
 
-    def scan(self):
-        """Look at the directory; bump the epochs of what changed; return (flags, pages) of the change."""
+    def compare(self, name, st, now):
+        """(changed, snapshot entry) for file `name` with stat result `st`, against the last look."""
+        key = (st.st_mtime_ns, st.st_size, st.st_ino)
+        racy = now - st.st_mtime_ns < self.RACY_NS
+        old = self.snap.get(name)
+        changed = old is None or old[0] != key
+        crc = None
+        if racy or (old is not None and old[1] is not None):
+            crc = self.crc(name)
+            if not changed and old[1] is not None and old[1] != crc:
+                changed = True
+        return changed, (key, crc if racy else None)
+
+    def bump(self, flags, pages):
+        self.looks += 1
+        for bit in STORE_BITS:
+            if flags & bit:
+                self.epoch[bit] += 1
+        for page in range(64):
+            if (pages >> page) & 1:
+                self.page_epoch[page] += 1
+
+    def scan(self, reported=0):
+        """Look at the directory; bump the epochs of what changed; return (flags, pages) of the change.
+        `reported`: pages a server process said it wrote, counted as changed whatever the files show."""
         flags = 0
-        pages = 0
+        pages = reported
         now = time.time_ns()
         seen = {}
+        others = []
+        try:
+            # before the listing: a file made while it is read leaves the directory newer than this key
+            dst = os.stat(self.data)
+            self.dir_key = (dst.st_mtime_ns, dst.st_size, dst.st_ino)
+        except OSError:
+            self.dir_key = None
         try:
             entries = list(os.scandir(self.data))
         except OSError:
             entries = []
         for entry in entries:
             if entry.name == JOURNAL_FILE:
+                others.append(entry.name)
                 try:
                     left = entry.stat().st_size > JOURNAL_EMPTY
                 except OSError:
@@ -1272,16 +1320,9 @@ class Stores:
                 st = entry.stat()
             except OSError:
                 continue
-            key = (st.st_mtime_ns, st.st_size, st.st_ino)
-            racy = now - st.st_mtime_ns < self.RACY_NS
-            old = self.snap.get(entry.name)
-            changed = old is None or old[0] != key
-            crc = None
-            if racy or (old is not None and old[1] is not None):
-                crc = self.crc(entry.name)
-                if not changed and old[1] is not None and old[1] != crc:
-                    changed = True
-            seen[entry.name] = (key, crc if racy else None)
+            if kind[1] < 0:
+                others.append(entry.name)
+            changed, seen[entry.name] = self.compare(entry.name, st, now)
             if changed:
                 if kind[1] >= 0:
                     pages |= 1 << kind[1]
@@ -1293,14 +1334,54 @@ class Stores:
                 if kind is not None:
                     flags |= STORE_T if kind[1] >= 0 else kind[0]
         self.snap = seen
-        self.looks += 1
-        for bit in STORE_BITS:
-            if flags & bit:
-                self.epoch[bit] += 1
-        for page in range(64):
-            if (pages >> page) & 1:
-                self.page_epoch[page] += 1
+        self.others = others
+        self.bump(flags, pages)
         return flags, pages
+
+    def look_reported(self, reported):
+        """After a write turn whose server process reported the table-t pages it wrote (`reported`, a bitmap):
+        bump the epochs of those pages and of the other stores whose files changed; return (flags, pages).
+
+        The server writes files in place (its machine has no rename), so a directory that is as it was at the
+        last scan still holds the same files. Only the files of the other stores, the journal and the
+        reported pages are looked at, by name. Anything else leads to a full scan: the directory changed (a
+        file made or removed, also the front end's own pg.<n>.log or a stats file), it changed within the
+        racy window, or the journal was left full (a commit stopped half-way)."""
+        if self.dir_key is None:
+            return self.scan(reported)
+        now = time.time_ns()
+        try:
+            dst = os.stat(self.data)
+        except OSError:
+            return self.scan(reported)
+        if (dst.st_mtime_ns, dst.st_size, dst.st_ino) != self.dir_key or now - dst.st_mtime_ns < self.RACY_NS:
+            return self.scan(reported)
+        flags = 0
+        for name in self.others:
+            try:
+                st = os.stat(os.path.join(self.data, name))
+            except OSError:
+                return self.scan(reported)
+            if name == JOURNAL_FILE:
+                if st.st_size > JOURNAL_EMPTY:
+                    return self.scan(reported)
+                continue
+            changed, self.snap[name] = self.compare(name, st, now)
+            if changed:
+                flags |= file_store(name)[0]
+        for page in range(64):
+            if (reported >> page) & 1:
+                # counted as changed whatever the file shows; looked at (one or two files) so that the
+                # snapshot is what a full scan would leave and the next full scan does not count it again
+                name = page_file(page)
+                try:
+                    st = os.stat(os.path.join(self.data, name))
+                except OSError:
+                    return self.scan(reported)
+                _changed, self.snap[name] = self.compare(name, st, now)
+        self.light_looks += 1
+        self.bump(flags, reported)
+        return flags, reported
 
 
 class Seen:
@@ -1651,6 +1732,7 @@ class Front:
         self.stats_written = now
         stats = dict(self.turns.stats)
         stats["looks"] = self.turns.stores.looks
+        stats["light_looks"] = self.turns.stores.light_looks
         stats["sessions_started"] = self.serial
         stats["most_clients"] = self.most
         stats.update(self.locks.stats)
@@ -1697,6 +1779,7 @@ class Front:
     def start_turn(self, backend, shared, state, extra=0):
         """The turn is held: tell the process what to read again and what kind of turn this is."""
         flags, pages, changes = state["seen"].behind(self.turns.stores, not self.args.no_row_changes)
+        state["full_turn"] = bool(flags & STORE_T)
         # v0.9.15: what this turn reads may come from any write turn ended so far: its answers wait for them
         state["need"] = self.durable.written
         # every write turn handed out so far has ended (or is this one): the process is now up to date
@@ -1722,9 +1805,25 @@ class Front:
             state["fed"] = time.time()
 
     def end_write_turn(self, state):
-        """Still holding the turn alone: see what this session wrote, so the others read it again."""
-        flags, pages = self.turns.stores.scan()
-        self.turns.stores.note(pages, state.pop("written", None))
+        """Still holding the turn alone: see what this session wrote, so the others read it again.
+
+        v0.9.24: when the server process was asked to report its table-t writes (TURN_REPORT in the mode it
+        was last sent), the report says which pages it wrote, and the files need not all be looked at (see
+        Stores.look_reported). Not for the login, which runs before any mode is sent, nor for a turn that
+        began by reading everything again (a journal left by a stopped commit is finished then)."""
+        written = state.pop("written", False)
+        mode = state.get("mode")
+        stores = self.turns.stores
+        if (mode is not None and mode & TURN_REPORT and written is not None and not state.get("full_turn")
+                and not self.args.full_looks):
+            reported = 0
+            if written is not False:
+                for page in written[2]:
+                    reported |= 1 << page
+            flags, pages = stores.look_reported(reported)
+        else:
+            flags, pages = stores.scan()
+        self.turns.stores.note(pages, written if written is not False else None)
         state["seen"].wrote(self.turns.stores, flags, pages)
         if self.durable.mode != "off":
             # v0.9.15: before the turn passes on, so a session that reads these writes waits for them as well
@@ -2981,6 +3080,7 @@ class Front:
     def start_turn_tls(self, backend, state):
         """As start_turn, the private messages in records of type 251."""
         flags, pages, changes = state["seen"].behind(self.turns.stores, not self.args.no_row_changes)
+        state["full_turn"] = bool(flags & STORE_T)
         # v0.9.15: what this turn reads may come from any write turn ended so far: its answers wait for them
         state["need"] = self.durable.written
         state["synced"] = self.turns.writes
@@ -3142,6 +3242,8 @@ def main():
                         help="--sessions with a master key: keep the per-session event logs pg.<n>.log (plain "
                              "text of every session) in the data directory; without a key they are always kept")
     parser.add_argument("--spoil-row-changes", action="store_true", help=argparse.SUPPRESS)
+    # v0.9.24: list and compare every file after each write turn, as up to v0.9.23 (tests, measurement)
+    parser.add_argument("--full-looks", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--no-row-changes", action="store_true",
                     help="with --sessions: after another session's write, read the changed page files again "
                          "instead of applying the row changes the writer reported")

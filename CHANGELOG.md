@@ -4,6 +4,62 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.24] — The Front End Trusts the Server's Write Report
+
+A time breakdown of a one-row `UPDATE` at one client (1.50 ms in `v0.9.23`) showed that the largest single part, `0.39 ms`, was `kosha-front` looking at the data files after each write turn. It listed all of them and read and checksummed every file written in the last 10 ms. The server already reports which pages of table `t` it wrote; the front end now uses that report.
+
+### Changed
+- **After a write turn, the changed pages of table `t` come from the server's `w` report** (`scripts/kosha-front`, `Stores.look_reported`).
+  - The front end still looks at the data directory itself, the commit journal, the other stores' files (manifest, dynamic tables, vectors, graph, text, roles) and the reported pages' own files, by name.
+  - It falls back to looking at every file, as before, when:
+    - the directory changed since the last full look, or changed in the last 10 ms (a file made or removed, including the front end's own logs and stats file);
+    - the journal was left full (a commit stopped half-way);
+    - the turn was a login (no report is asked for yet) or began by reading everything again;
+    - no report was asked for (`--serial-transactions` or `--exclusive-reads` with one client).
+  - The server writes files in place (its machine has no rename), so an unchanged directory means no file was made or removed.
+  - Server image unchanged.
+- **`--full-looks`** (hidden) keeps the old way, for tests and measurement.
+- The stats file has a new counter, `light_looks`.
+
+### Where the time went (measured `2026-12-13`, `v0.9.23`, one client, one-row `UPDATE`, 1.50 ms)
+
+| Part | ms |
+|---|---:|
+| front end: look at the data files after a write | `0.39` |
+| front end: relaying, about 19 socket reads per transaction | `0.16` |
+| server: VM code (about 150K VM instructions) | `0.35` |
+| server: file writes (page, `कोषअग्रलेखः`, `कोषदैनिकी`) | `0.29` |
+| server: socket output, one system call per octet | `0.20` |
+| `pgbench`, kernel, loopback | `0.11` |
+
+### Cost (measured `2026-12-13`)
+`pgbench` through `kosha-front --sessions 8 --durable off`, one 64-page directory of 1,000 rows, 3 rounds, medians:
+
+| TPS | `--full-looks` | `v0.9.24` | Change |
+|---|---:|---:|---:|
+| `upd`, 1 client | `716` | `918` | `+28.2%` |
+| `upd`, 8 clients | `544` | `642` | `+18.0%` |
+| `txn`, 1 client | `298` | `320` | `+7.5%` |
+| `txn`, 8 clients | `372` | `423` | `+13.7%` |
+| `sel`, 1 / 8 clients | `2,694` / `6,594` | `2,706` / `6,719` | no change |
+
+### Known limits
+- One-row `UPDATE`s are still slower at 8 clients than at one.
+- The rest of the 1.5 ms is in the server: socket output costs one system call per octet, which only the Sassembly runtime can change; three files are written per commit, even with `--durable off`.
+- A login rewrites one page file with the same content (seen on page 40 of the test directory); not explained yet. It costs nothing at login, since that turn looks at every file anyway.
+- `--durable fsync` and `full` were not measured again.
+
+### Tests
+- New group `l24_look` (Test 73):
+  - `tools/sessions/look_check.py` (new): two sessions; one writes, the other reads at its next statement. The same row updated 30 times each way, a row on each of the 64 pages, a dynamic table made and filled row by row, deletes and `DROP TABLE`. It passes with the new look (which was used) and with `--full-looks`.
+  - `stale_check.py` with 8 sessions reads nothing stale; `pgbench` `UPDATE`s from 4 clients keep the sum exact, and more than 90% of their write turns take the new look.
+  - Two deliberately broken versions of the new look (reported pages ignored; other stores' files not looked at) each fail `look_check`.
+
+### Verification
+- The full suite passes (`ALL 73`).
+
+---
+
 ## [v0.9.23] — The CLI Places Rows by `id mod 64`
 
 Since `v0.9.21` the server has placed rows of table `t` on page `id mod 64`, but the CLI still used `id mod 8`. The CLI now uses the same 64 pages. Work on this found three server problems with tables whose rows are all on pages 8–63; they are fixed here.
