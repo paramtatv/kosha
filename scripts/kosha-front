@@ -2277,6 +2277,13 @@ class Front:
             from_backend = Framer()
             waiting = []                       # client messages held back until they may run
             statements = {}                    # prepared statement name -> its class (see statement_class)
+            # v0.9.26: the names Parsed in each request sent and not yet answered (one list per ReadyForQuery
+            # to come), and those of the request still being sent. After an error the server skips every
+            # message up to the Sync, a Parse too, so a name Parsed in a request that drew an error may name
+            # what it named before (or nothing): it is then held as "other" until it is Parsed again.
+            parsed = [[]]
+            parsing = []
+            batch_error = False
             turn_error = False
             in_transaction = False
             # None outside BEGIN..; "c" a transaction that runs beside those of other sessions (a turn per
@@ -2363,6 +2370,7 @@ class Front:
                                     "(fix: ALTER ROLE %s PASSWORD '...'; kosha auth-weak lists such roles)" % (serial, name, name))
                             elif kind == b"E":
                                 turn_error = True
+                                batch_error = True
                                 if is_fatal(message):
                                     # the process will answer nothing more (it does not close the
                                     # socket itself): end the session rather than wait for a
@@ -2376,6 +2384,11 @@ class Front:
                             elif kind == b"Z":
                                 pending = max(pending - 1, 0)
                                 status = message[5:6]
+                                names = parsed.pop(0) if parsed else []
+                                if batch_error:
+                                    for name in names:
+                                        statements[name] = ("other", True)
+                                    batch_error = False
                                 in_transaction = status in (b"T", b"E")
                                 state["status"] = status
                                 if pending == 0 and not state["logged_in"]:
@@ -2442,10 +2455,13 @@ class Front:
                             if len(parts) >= 2:
                                 statements[parts[0]] = statement_class(parts[1].decode("utf-8", "replace"),
                                                                        not self.args.exclusive_reads)
+                            parsing.append(parts[0])
                         if kind == b"X" and state["logged_in"]:
                             return               # sent at the end, under the turn (see finally)
                         if state["logged_in"] and kind in (b"Q", b"S", b"F"):
                             pending += 1
+                            parsed.append(parsing)
+                            parsing = []
                         backend.sendall(message)
                         state["fed"] = time.time()
                         continue
@@ -2516,6 +2532,11 @@ class Front:
                                                  None if extra or unit_kind == "end" else state["stop"])
                             if got == "stop":
                                 del waiting[:len(unit)]
+                                for message in unit:
+                                    if message[:1] == b"P":
+                                        # v0.9.26: noted by unit_class, never sent: the server keeps what
+                                        # the name named before
+                                        statements[message[5:].split(b"\0", 1)[0]] = ("other", True)
                                 code, text = self.stop_reason(state)
                                 status = self.failed_status(state)
                                 client.sendall(error_response(code, text) + pg_message(b"Z", status))
@@ -2537,6 +2558,12 @@ class Front:
                     del waiting[:count]
                     out = b"".join(unit)
                     pending += sum(1 for message in unit if message[:1] in (b"Q", b"S", b"F"))
+                    for message in unit:
+                        if message[:1] == b"P":
+                            parsing.append(message[5:].split(b"\0", 1)[0])
+                        elif message[:1] in (b"Q", b"S", b"F"):
+                            parsed.append(parsing)
+                            parsing = []
                     backend.sendall(out)
                     state["fed"] = time.time()
                     if unit[-1][:1] == b"X":
@@ -2610,17 +2637,23 @@ class Front:
             return ("other", [(TABLE, True)])   # also a Flush or a batch cut short: no ReadyForQuery to wait for
         else:
             describes = False
+            unsure = False
             for message in unit:
+                # v0.9.26: no return before the end of the batch: a Parse after a Bind the front end cannot
+                # read is still run by the server, and must be noted
                 kind = message[:1]
                 if kind == b"P":
                     parts = message[5:].split(b"\0", 2)
                     if len(parts) < 2:
-                        return ("other", [(TABLE, True)])
+                        unsure = True
+                        statements[parts[0]] = ("other", True)
+                        continue
                     statements[parts[0]] = statement_class(parts[1].decode("utf-8", "replace"), share)
                 elif kind == b"B":
                     bound = bind_values(message)
                     if bound is None:
-                        return ("other", [(TABLE, True)])
+                        unsure = True
+                        continue
                     found = statements.get(bound[0], ("other", True))
                     if found[0] in ("get", "row") and not isinstance(found[1], int):
                         index = int(found[1][1:]) - 1
@@ -2628,10 +2661,13 @@ class Front:
                         try:
                             found = (found[0], int(value)) + found[2:]
                         except (TypeError, ValueError):
-                            return ("other", [(TABLE, True)])
+                            unsure = True
+                            continue
                     found_all.append(found)
                 elif kind == b"D":
                     describes = True
+            if unsure:
+                return ("other", [(TABLE, True)])
             if not found_all:
                 return ("read" if describes and share else "other" if describes else "none", [])
         classes = set(found[0] for found in found_all)

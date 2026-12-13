@@ -253,6 +253,25 @@ xychart-beta
 
 *(Reads do not touch the journal; their change is within the spread of the runs. `--durable fsync` and `full` still empty the journal after each commit and were not measured again.)*
 
+**`v0.9.26`: prepared statements after an error (measured `2026-12-13`).** The front end now keeps the names each request Parses until its answer, to hold them as "other" when the answer has an error. `v0.9.25` against `v0.9.26`, a fresh copy of one 64-page directory of 1,000 rows for each run, `--sessions 8 --durable off`, `-T 10`, 3 rounds taking turns, simple and extended protocol, medians with range in brackets; load average `5.2–7.8`. Every run kept the sum exact; 0 failed. The last `v0.9.26` run had 0 page and full reloads.
+
+| TPS | Protocol | `v0.9.25` | `v0.9.26` | Change |
+|---|---|---:|---:|---:|
+| `upd`, 1 client | simple | `902` (`876–985`) | `984` (`923–996`) | `+9.1%` |
+| `upd`, 1 client | extended | `901` (`871–924`) | `929` (`917–947`) | `+3.1%` |
+| `upd`, 8 clients | simple | `687` (`587–693`) | `694` (`626–696`) | `+1.0%` |
+| `upd`, 8 clients | extended | `668` (`584–677`) | `669` (`642–672`) | `+0.1%` |
+| `txn`, 1 client | simple | `332` (`292–338`) | `335` (`328–339`) | `+1.0%` |
+| `txn`, 1 client | extended | `295` (`273–298`) | `296` (`296–298`) | `+0.4%` |
+| `txn`, 8 clients | simple | `426` (`406–434`) | `439` (`430–441`) | `+3.0%` |
+| `txn`, 8 clients | extended | `402` (`391–412`) | `418` (`414–420`) | `+4.0%` |
+| `sel`, 1 client | simple | `2,550` (`2,444–2,653`) | `2,696` (`2,662–2,704`) | `+5.7%` |
+| `sel`, 1 client | extended | `2,187` (`2,051–2,335`) | `2,334` (`2,284–2,378`) | `+6.7%` |
+| `sel`, 8 clients | simple | `5,879` (`4,993–6,454`) | `6,577` (`5,786–6,793`) | `+11.9%` |
+| `sel`, 8 clients | extended | `5,165` (`4,487–5,699`) | `5,817` (`4,337–6,201`) | `+12.6%` |
+
+*(The change only adds work, so it does not make anything faster: the gains are the load of the machine, which was high and uneven during these rounds, and the ranges overlap in most rows. What the table shows is that `v0.9.26` costs nothing measurable.)*
+
 **Power-loss sweep (Test 70, `tools/crash/powerloss.py`):** at every flush the front end keeps a copy of the data directory; every mixture of old and new files a power loss between two flushes can leave must open and show table `t` as at one of the two flushes. On the `v0.9.15` build: `23` flushes, `24` states checked, `0` failed. The control run, which drops the journal flush as if the server did not wait for it, must find torn states: `66` states, `16` failed (`15` of `58` on the `v0.9.14` development build). A write cut short inside a file is not modelled; it is left to the pages' CRC-32C and the journal's sums.
 
 ---

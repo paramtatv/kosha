@@ -4,6 +4,30 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.26] — Prepared Statements After an Error
+
+`kosha-front --sessions` decides each request's turn from the statements it names. For a Bind it uses what the statement's name was last Parsed as. After an error the server skips every message up to the Sync, a Parse too, so the name keeps what it named before. The front end noted such a Parse anyway. A client that prepared `s` as an `UPDATE`, then in one batch ran a statement that failed and Parsed `s` again as a `SELECT`, then Bound `s`, had its `UPDATE` run in a turn shared with readers. The other sessions were not brought up to date and kept reading the old value. This was so in every release with `--sessions`.
+
+### Fixed
+- **A name Parsed in a request that drew an error is held as "other"** (the turn alone, table `t` locked) until it is Parsed again (`scripts/kosha-front`). The front end keeps the names each request Parses until its ReadyForQuery; if an ErrorResponse came before it, those names are marked. This also covers a transaction that holds the turn alone, whose messages pass straight through.
+- **A request's Parses are all noted.** The front end stopped reading a batch at a Bind whose key it could not read (NULL, not an integer, binary) and so did not note the Parses after it. The server refuses each of those Binds with an error, so it skips those Parses too, and the rule above now holds such names as "other".
+- **A request stopped while it waits for its turn** (cancel, `statement_timeout`) was never sent, but its Parses had been noted: those names are held as "other" too.
+
+### Cost (measured `2026-12-13`)
+`pgbench` through `kosha-front --sessions 8 --durable off`, simple and extended protocol, 1 and 8 clients: no run of `v0.9.26` was slower than `v0.9.25` beyond the spread of the runs (see BENCHMARKS.md). Each request now keeps a short list of the names it Parses.
+
+### Tests
+- New group `b26_batch` (Test 75), `tools/sessions/batch_error_check.py` (new):
+  1. `s` prepared as an `UPDATE`, re-Parsed as a `SELECT` after an error, then Bound: the row changes and another session reads the new value;
+  2. the same inside a transaction that holds the turn alone, then `ROLLBACK`;
+  3. a Parse of `s` after a Bind with a NULL key, which the server refuses: the Parse is skipped and `s` is still the `SELECT`.
+  On `v0.9.25` cases 1 and 2 fail (the other session reads the old value).
+
+### Verification
+- The full suite passes (`ALL 75`).
+
+---
+
 ## [v0.9.25] — Commits Leave Their Journal (`--durable off`)
 
 Under `kosha-front --sessions`, every commit wrote its journal `कोषदैनिकी`, then the files it names, then emptied the journal again: three file writes for a one-page `UPDATE`. The emptying was there so that the front end could take a full journal as the sign of a commit stopped half-way. With `--durable off` the journal is now left on disk, and the front end tells a stopped commit from the server process that ended while it held the write turn.
