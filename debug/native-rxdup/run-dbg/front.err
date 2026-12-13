@@ -1,0 +1,5 @@
+kosha-front: listening on 127.0.0.1:19982 -> 127.0.0.1:5432 (TLS off, address signing off, one server process per session)
+kosha-front: server processes run natively (Sassembly v1.2.2 at ~/.local/sassembly-v1.2.2/lib)
+kosha-front: up to 8 sessions at once, each in its own server process; single SELECTs share the turn, transactions overlap on row locks, COMMIT holds it alone
+kosha-front: files changed in the last 10 ms are compared by content at the next look (file clock fine)
+kosha-front: 127.0.0.1: [Errno 54] Connection reset by peer
