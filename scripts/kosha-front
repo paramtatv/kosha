@@ -1771,9 +1771,18 @@ class Front:
         if self.args.session_log_dir:
             errors = open(os.path.join(self.args.session_log_dir, "session.%d.err" % serial), "wb")
         window = self.input_window()
-        proc = subprocess.Popen(["yantra-run", "--files", self.args.data, "--record-events", logfile,
-                                 "--listen", "127.0.0.1:%d" % port, self.args.pg_elf],
-                                env=env, stdout=subprocess.DEVNULL, stderr=errors,
+        if self.args.native_server:
+            # v0.9.28: the translated image itself, with the native runtime's contract for what yantra-run's
+            # --files, --record-events and --listen say (as the package's sassembly-run sets it)
+            env.update({"YANTRA_FILES": self.args.data, "YANTRA_LISTEN": "127.0.0.1:%d" % port,
+                        "YANTRA_RECORD_EVENTS": logfile})
+            for name in ("YANTRA_SOCK_REPLAY", "YANTRA_SOCK_SENT"):
+                env.pop(name, None)
+            command = [self.args.native_server]
+        else:
+            command = ["yantra-run", "--files", self.args.data, "--record-events", logfile,
+                       "--listen", "127.0.0.1:%d" % port, self.args.pg_elf]
+        proc = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL, stderr=errors,
                                 stdin=subprocess.PIPE if window is not None else None)
         if window is not None:
             try:
@@ -3282,6 +3291,7 @@ class Front:
             "on" if self.args.sign_address else "off",
             "one server process per session" if self.turns is not None else "sessions one at a time"))
         if self.turns is not None:
+            log("server processes run %s" % self.args.native_note)
             log("up to %d sessions at once, each in its own server process; %s" % (self.args.sessions,
                 "every statement takes the turn alone" if self.args.exclusive_reads else
                 "TLS passed through: every request takes the turn alone, a transaction to its end"
@@ -3328,6 +3338,104 @@ def make_cert(directory, name, kind="rsa"):
     print(key)
 
 
+# v0.9.28: the native targets of a Sassembly package's translator (its sassembly-run's codes)
+NATIVE_TARGETS = {("Linux", "x86_64"): 0, ("Linux", "aarch64"): 183, ("Darwin", "arm64"): 268,
+                  ("Darwin", "x86_64"): 263}
+NATIVE_SINCE = (1, 2, 2)       # the first release whose runtime serves a socket natively on macOS and Linux
+
+
+def package_version(lib):
+    """("v1.2.2", (1, 2, 2)) from a package's lib/VERSION; RuntimeError when it is not a package."""
+    try:
+        with open(os.path.join(lib, "VERSION")) as handle:
+            name = handle.read().split()[0]
+        return name, tuple(int(part) for part in name.lstrip("v").split("-")[0].split("."))
+    except (OSError, IndexError, ValueError):
+        raise RuntimeError("no Sassembly package at %s" % lib)
+
+
+def native_package():
+    """The lib directory of the newest ~/.local/sassembly-v*/ package that serves a socket natively."""
+    root = os.path.expanduser("~/.local")
+    found = []
+    for name in os.listdir(root) if os.path.isdir(root) else []:
+        if name.startswith("sassembly-v"):
+            lib = os.path.join(root, name, "lib")
+            try:
+                found.append((package_version(lib)[1], lib))
+            except RuntimeError:
+                pass
+    found = [item for item in found if item[0] >= NATIVE_SINCE]
+    if not found:
+        raise RuntimeError("no Sassembly v%s or later package in %s/sassembly-v*" % (".".join(map(str, NATIVE_SINCE)), root))
+    return max(found)[1]
+
+
+def native_image(image, lib):
+    """The server image translated for this machine by the package's translator, as the package's sassembly-run
+    translates it and in the same cache (so either makes it once). Returns its path; RuntimeError when it cannot
+    be had."""
+    import hashlib
+    import platform
+    if package_version(lib)[1] < NATIVE_SINCE:
+        raise RuntimeError("the package at %s is older than v%s, whose runtime first serves a socket natively"
+                           % (lib, ".".join(map(str, NATIVE_SINCE))))
+    code = NATIVE_TARGETS.get((platform.system(), platform.machine()))
+    if code is None:
+        raise RuntimeError("no native target for %s %s" % (platform.system(), platform.machine()))
+    translator = os.path.join(lib, "translator.native")
+
+    def sha(data):
+        return hashlib.sha256(data).hexdigest()
+    try:
+        with open(image, "rb") as handle:
+            image_sha = sha(handle.read())
+        with open(translator, "rb") as handle:
+            translator_sha = sha(handle.read())
+    except OSError as problem:
+        raise RuntimeError("cannot read %s" % problem.filename)
+    cache = os.environ.get("SASSEMBLY_NATIVE_CACHE", os.path.expanduser("~/.cache/sassembly-native"))
+    where = os.path.join(cache, image_sha, translator_sha[:16] + "-" + sha(image.encode())[:16])
+    native = os.path.join(where, "image.native")
+    try:
+        with open(native, "rb") as handle, open(native + ".sha256") as mark:
+            if sha(handle.read()) == mark.read().strip():
+                return native
+    except OSError:
+        pass
+    os.makedirs(where, exist_ok=True)
+    env = dict(os.environ, YANTRA_INPUT=image, YANTRA_INPUT_NAME=image, YANTRA_INPUT_TRACE=str(code),
+               YANTRA_RAM="2684354560", YANTRA_STEPS="10000000000000")
+    env.pop("YANTRA_INPUT_ENTRY", None)
+    # several front ends may start at once with an empty cache: each writes files of its own and renames
+    # them into place (a shared ".tmp" was renamed away under another one's feet)
+    tmp = "%s.%d.tmp" % (native, os.getpid())
+    log_path = os.path.join(where, "translate.%d.log" % os.getpid())
+    try:
+        with open(tmp, "wb") as out, open(log_path, "wb") as err:
+            subprocess.run([translator], env=env, stdout=out, stderr=err)
+        with open(log_path, "rb") as handle:
+            done = b"status: Some(0)" in handle.read()
+        if not done or os.path.getsize(tmp) == 0:
+            os.replace(log_path, os.path.join(where, "translate.log"))
+            raise RuntimeError("the translator refused %s; see %s" % (image, os.path.join(where, "translate.log")))
+        os.chmod(tmp, 0o755)
+        with open(tmp, "rb") as handle:
+            digest = sha(handle.read())
+        with open(tmp + ".sha256", "w") as handle:
+            handle.write(digest + "\n")
+        os.replace(tmp, native)
+        os.replace(tmp + ".sha256", native + ".sha256")
+        os.replace(log_path, os.path.join(where, "translate.log"))
+    finally:
+        for left in (tmp, tmp + ".sha256", log_path):
+            try:
+                os.remove(left)
+            except OSError:
+                pass
+    return native
+
+
 def main():
     parser = argparse.ArgumentParser(description="KoshaDB front end: TLS, queueing, signed client addresses")
     parser.add_argument("--listen", default="127.0.0.1:6432")
@@ -3349,6 +3457,14 @@ def main():
     # its client's connection, so the default there is 10^12 (v0.9.7: 4*10^9, spent after a few thousand
     # requests on a 6,000-row table)
     parser.add_argument("--steps", default=os.environ.get("PG_STEPS", ""))
+    parser.add_argument("--native", choices=("auto", "on", "off"), default=os.environ.get("KOSHA_NATIVE", "auto"),
+                        help="v0.9.28: run each session's server process natively, the server image translated to "
+                             "this machine by the translator of a Sassembly v1.2.2 (or later) package, instead of "
+                             "under yantra-run. auto (default): when such a package is found; on: or refuse to start; "
+                             "off: always yantra-run")
+    parser.add_argument("--native-lib", default=os.environ.get("KOSHA_NATIVE_LIB", ""),
+                        help="the lib directory of that package (default: the newest ~/.local/sassembly-v*/lib "
+                             "of v1.2.2 or later)")
     parser.add_argument("--turn-hook", default="")
     parser.add_argument("--session-log-dir", default="")
     parser.add_argument("--turn-hook-interval", type=float, default=5.0)
@@ -3415,6 +3531,17 @@ def main():
         args.steps = "1000000000000" if args.sessions else "4000000000"
     if args.keepalive <= 0 or args.keepalive > 25:
         parser.error("--keepalive must be above 0 and at most 25 seconds (the machine's limit is 30)")
+    # v0.9.28: the server processes run natively when a Sassembly package that serves a socket natively is found
+    args.native_server, args.native_note = "", "under yantra-run"
+    if args.sessions and args.native != "off":
+        try:
+            lib = args.native_lib or native_package()
+            args.native_server = native_image(args.pg_elf, lib)
+            args.native_note = "natively (Sassembly %s at %s)" % (package_version(lib)[0], lib)
+        except RuntimeError as problem:
+            if args.native == "on":
+                parser.error(str(problem))
+            args.native_note = "under yantra-run (%s)" % problem
     front = Front(args)
 
     def stop(signum, frame):

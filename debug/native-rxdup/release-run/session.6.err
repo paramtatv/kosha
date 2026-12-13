@@ -1,0 +1,6 @@
+args: not handed over — no argument interface in this image: the SASARGV tag (0x56475241534153) appears at no word. It was built without the argument globals — declare them, or do not pass arguments
+socket: listening on 127.0.0.1:54617
+socket: accepted 127.0.0.1:54633
+socket: the listener is closed; a second client is refused at connect
+halt: Finisher { value: 21845, status: Some(0) }
+socket: 208489 octets received in 3136 records, 86401 sent, sent sha256 @YANTRA_SOCK_SENT@
