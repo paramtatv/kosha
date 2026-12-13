@@ -240,6 +240,19 @@ xychart-beta
 
 *(Reads were never looked after, so they do not change. These rounds ran on a machine less loaded than the `v0.9.23` table above (load `5.2–6.4` there), which is why the old look's numbers are higher than that table's. `--durable fsync` and `full` were not measured.)*
 
+**`v0.9.25`: commits leave their journal under `--durable off` (measured `2026-12-13`).** A one-page commit through the front end wrote the journal, the page and an emptied journal; it now leaves the journal: two file writes instead of three. Traced over 200 one-row `UPDATE`s, the server's time in journal file calls (opens and writes) fell from `35.5 ms` to `19.0 ms` (`178` → `95 µs` per update). `v0.9.24` (server and front end) against `v0.9.25`, a fresh copy of one 64-page directory of 1,000 rows for each run, `--sessions 8 --durable off`, `-T 10`, 3 rounds taking turns, medians with range in brackets; load average `3.2–6.0`. Every run kept the sum exact; 0 failed. The last `v0.9.25` run had 0 page and full reloads and no process stopped inside a write turn.
+
+| TPS | `v0.9.24` | `v0.9.25` | Change |
+|---|---:|---:|---:|
+| `upd`, 1 client | `903` (`883–932`) | `1,002` (`975–1,028`) | `+11.0%` |
+| `upd`, 8 clients | `653` (`648–666`) | `689` (`673–703`) | `+5.5%` |
+| `txn`, 1 client | `317` (`317–330`) | `330` (`330–342`) | `+4.1%` |
+| `txn`, 8 clients | `419` (`411–428`) | `435` (`417–445`) | `+4.0%` |
+| `sel`, 1 client | `2,710` (`2,696–2,728`) | `2,656` (`2,621–2,720`) | `−2.0%` |
+| `sel`, 8 clients | `6,521` (`6,484–6,917`) | `6,628` (`6,454–6,690`) | `+1.6%` |
+
+*(Reads do not touch the journal; their change is within the spread of the runs. `--durable fsync` and `full` still empty the journal after each commit and were not measured again.)*
+
 **Power-loss sweep (Test 70, `tools/crash/powerloss.py`):** at every flush the front end keeps a copy of the data directory; every mixture of old and new files a power loss between two flushes can leave must open and show table `t` as at one of the two flushes. On the `v0.9.15` build: `23` flushes, `24` states checked, `0` failed. The control run, which drops the journal flush as if the server did not wait for it, must find torn states: `66` states, `16` failed (`15` of `58` on the `v0.9.14` development build). A write cut short inside a file is not modelled; it is left to the pages' CRC-32C and the journal's sums.
 
 ---

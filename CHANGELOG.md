@@ -4,6 +4,49 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.25] — Commits Leave Their Journal (`--durable off`)
+
+Under `kosha-front --sessions`, every commit wrote its journal `कोषदैनिकी`, then the files it names, then emptied the journal again: three file writes for a one-page `UPDATE`. The emptying was there so that the front end could take a full journal as the sign of a commit stopped half-way. With `--durable off` the journal is now left on disk, and the front end tells a stopped commit from the server process that ended while it held the write turn.
+
+### Changed
+- **The server leaves the journal after a commit** when the front end runs it with `--durable off` (`src/pgwire.t1` `कोषरक्षणम्`). A commit now writes the journal and the files it names: two writes for a one-page `UPDATE`. The server's time in journal file calls per one-row `UPDATE` fell from about `178 µs` to `95 µs` (200 traced updates).
+- **A left journal never undoes a later write.** A journal is finished again whenever a process finds it whole: at the login of a new session and at a full reload. A write that does not go through a journal (a row of a small dynamic table outside a transaction) would then be undone by an older journal of another process. So:
+  - the front end sets flag `65536` in its `r` message when the last write turn left a journal (`TURN_JOURNAL_LEFT`);
+  - a server process that holds the turn alone then empties the journal before its first write outside a journal (`src/security.t1` `दैनिकीशेषनिर्धारणम्`, `दैनिकीसहभागनिर्धारणम्`);
+  - when no `r` message is sent, nobody else has written since this process did, and it knows the journal's state itself.
+- **A stopped commit is found from the process, not from the journal.** When a server process ends with a status other than 0 while it holds the write turn, the front end makes every session read everything again (as a full journal did before); the first process that then holds the turn alone finishes the journal. The stats file has a new counter, `stopped_writes`.
+- **`--durable fsync` and `full` are unchanged:** the journal is still emptied after each commit, between the flushes.
+- Server image `1,017,352` → `1,017,520` octets (about `3,180` octets of room left). CLI image `+8` octets.
+
+### Cost (measured `2026-12-13`)
+`pgbench` through `kosha-front --sessions 8 --durable off`, one 64-page directory of 1,000 rows, 3 rounds, medians:
+
+| TPS | `v0.9.24` | `v0.9.25` | Change |
+|---|---:|---:|---:|
+| `upd`, 1 client | `903` | `1,002` | `+11.0%` |
+| `upd`, 8 clients | `653` | `689` | `+5.5%` |
+| `txn`, 1 client | `317` | `330` | `+4.1%` |
+| `txn`, 8 clients | `419` | `435` | `+4.0%` |
+| `sel`, 1 / 8 clients | `2,710` / `6,521` | `2,656` / `6,628` | no change (reads do not touch the journal) |
+
+### Known limits
+- A server process still empties the journal once, before the first write of the WAL file `कोषअग्रलेखः` after its first commit.
+- Each session's server process writes one line of its event log (`pg.<n>.log`, which `yantra-run --listen` needs) per statement it receives: one more file write per statement.
+- The page-40 rewrite at login noted in `v0.9.24` is now explained: the base directory's last commit, made by a server without the front end, left a one-page journal, which each new session's process finished once at its login. With `--durable off` every new session's process now finishes the left journal once at its login, rewriting that commit's files with the same content.
+- A full reload in a turn shared with other readers reads through a whole journal, and the process keeps doing so at each turn it is told to reload in until it holds the turn alone.
+
+### Tests
+- New group `j25_journal` (Test 74):
+  - an `UPDATE` leaves a whole journal under `--durable off` and an emptied one under `--durable fsync`;
+  - `tools/sessions/journal_check.py` (new): session A commits a transaction that changes table `t` and a dynamic table (its journal is left); session B sets that dynamic-table row outside a transaction; a new session must read B's value. Without flag `65536` the check fails (30 of 30 reads wrong);
+  - `tools/crash/sweep_sessions.py --durable off` (new option): a session's server process ended at points inside its `COMMIT`; the session connected throughout and a new server see the same state, all of the commit or none. A full sweep by hand (37 stop points) had 0 failures.
+- The existing session crash sweep (`crash2`) runs under the front end's default `--durable fsync`, so it did not cover a left journal.
+
+### Verification
+- The full suite passes (`ALL 74`).
+
+---
+
 ## [v0.9.24] — The Front End Trusts the Server's Write Report
 
 A time breakdown of a one-row `UPDATE` at one client (1.50 ms in `v0.9.23`) showed that the largest single part, `0.39 ms`, was `kosha-front` looking at the data files after each write turn. It listed all of them and read and checksummed every file written in the last 10 ms. The server already reports which pages of table `t` it wrote; the front end now uses that report.

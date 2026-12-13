@@ -1,11 +1,12 @@
 > This is the full technical reference that used to be the README. Start at the [README](../README.md) for the overview.
 
-# कोषDB (KoshaDB) v0.9.24 — Unified Relational + `pgvector` + Apache AGE + Hybrid GraphRAG + Enterprise Auth (`SCRAM-SHA-256`, `Ed25519` `.pem` Keys, IPv4 Ringfencing, Tenant RLS & ChaCha20 TDE) in 100% Pure Sanskrit (Sassembly `v1.2.1`)
+# कोषDB (KoshaDB) v0.9.25 — Unified Relational + `pgvector` + Apache AGE + Hybrid GraphRAG + Enterprise Auth (`SCRAM-SHA-256`, `Ed25519` `.pem` Keys, IPv4 Ringfencing, Tenant RLS & ChaCha20 TDE) in 100% Pure Sanskrit (Sassembly `v1.2.1`)
 
 **कोषDB (`KoshaDB`)** is a **100% pure Sassembly** multi-model database engine combining **MVCC Relational Tables with Dynamic `CREATE TABLE`/`DROP TABLE` & 8 PostgreSQL Data Types (`सारणीकोषः`)**, **`pgvector`-compatible Vector Similarity & `IVFFlat` ANN (`सदिश-कोषः`)**, **Apache AGE-compatible Property Graphs & `cypher()` (`आलेख-कोषः`)**, and **Native Hybrid GraphRAG** — served live over official **`psql 17.12`** TCP (`pgwire` v3.0) with **zero Python, zero C, zero Rust runtime, zero OpenSSL, zero FPU/float dependencies** in the engine and server. (The optional host-side front end `scripts/kosha-front`, which serves several clients at once, signs client addresses and can terminate TLS, is a Python script that uses Python's `ssl` module. Since `v0.9.6` the server can also speak TLS 1.3 itself, in pure `.t1`.)
 
-With **v0.9.24**, KoshaDB spans **16 pure `.t1` engine modules, a pure `.t1` TLS 1.3 module, a dynamic-table SQL module + 1 live `pgwire` v3.0 TCP server** (`45,569` total lines compiled natively on **[Sassembly `v1.2.1`](https://github.com/paramtatv/sassembly)**):
-- **New in `v0.9.24` (see [CHANGELOG.md](../CHANGELOG.md)):** after a write turn, `kosha-front --sessions` takes the pages of table `t` that changed from the server's own report instead of listing every data file and reading the recently written ones again; it still looks at the directory, the journal and the other stores' files. `pgbench` one-row `UPDATE`s `+28%` TPS at one client (`716` → `918`) and `+18%` at 8 (`544` → `642`); transactions `+8%` / `+14%`. `--full-looks` keeps the old way.
+With **v0.9.25**, KoshaDB spans **16 pure `.t1` engine modules, a pure `.t1` TLS 1.3 module, a dynamic-table SQL module + 1 live `pgwire` v3.0 TCP server** (`45,588` total lines compiled natively on **[Sassembly `v1.2.1`](https://github.com/paramtatv/sassembly)**):
+- **New in `v0.9.25` (see [CHANGELOG.md](../CHANGELOG.md)):** with `kosha-front --sessions --durable off`, a commit leaves its journal on disk instead of emptying it: one file write fewer per commit. The front end tells each server process when the last write turn left a journal, so a later write outside a journal empties it first, and it finds a stopped commit from the server process that ended while it held the write turn. `pgbench` one-row `UPDATE`s `+11%` TPS at one client (`903` → `1,002`) and `+5.5%` at 8; transactions `+4%`. `--durable fsync` and `full` are unchanged.
+- **New in `v0.9.24`:** after a write turn, `kosha-front --sessions` takes the pages of table `t` that changed from the server's own report instead of listing every data file and reading the recently written ones again; it still looks at the directory, the journal and the other stores' files. `pgbench` one-row `UPDATE`s `+28%` TPS at one client (`716` → `918`) and `+18%` at 8 (`544` → `642`); transactions `+8%` / `+14%`. `--full-looks` keeps the old way.
 - **New in `v0.9.23`:** the CLI places rows of table `t` on page `id mod 64`, as the server has since `v0.9.21`, and reads a page file faster (`find` on 1,000 rows over 64 pages `60.5M` → `19.6M` VM instructions). The server skips pages whose key-mod-64 mask cannot hold a short `BETWEEN` range (`21.3M` → `7.7M` in the test), gives tables under 1,024 rows no page-summary file, and no longer fails an open transaction with `40001` when another session commits to a table with no rows on pages 0–7.
 - **New in `v0.9.22`:** rows of directories written before `v0.9.21` move to page `id mod 64` when the server first updates them. The first `UPDATE` of such a row costs `706K` VM instructions (`480K` before); later `UPDATE`s of it `90K` (`483K` before). A directory whose rows have all been updated runs at the TPS of one filled by `v0.9.21`.
 - **New in `v0.9.21`:** the server places new rows of table `t` on 64 pages (`id mod 64`) instead of 8, so a commit rewrites a page of about 1/64 of the table: one-row `UPDATE` `483K` → `136K` VM instructions on 1,000 rows. `kosha-front` measures the file clock and re-reads only files changed in the last few ticks (10 ms on APFS) instead of the last 2 s. `pgbench` through the front end: `+41–57%` TPS for one-row `UPDATE`s, `+59–77%` for transactions. Existing rows stay on their pages.
@@ -222,11 +223,11 @@ xychart-beta
 
 ```mermaid
 pie showData
-    title KoshaDB v0.9.24 Pure Sassembly Codebase by Module (Lines)
-    "pgwire.t1 (SQL/SCRAM/PEM/Ringfence/Sessions)" : 14394
+    title KoshaDB v0.9.25 Pure Sassembly Codebase by Module (Lines)
+    "pgwire.t1 (SQL/SCRAM/PEM/Ringfence/Sessions)" : 14398
     "dyn_sql.t1 (Dynamic-Table SQL/Hash Index/Expressions)" : 6351
     "tls13.t1 (TLS 1.3/x25519/P-256/AES-GCM/X.509)" : 5861
-    "security.t1 (RBAC/RLS/Files at Rest/Journal)" : 3547
+    "security.t1 (RBAC/RLS/Files at Rest/Journal)" : 3562
     "kosha.t1 (MVCC/ARIES/CLI/TPC-B)" : 3387
     "auth_catalog.t1 (Roles/HBA/Audit/Policy)" : 2132
     "schema_catalog.t1 (CREATE TABLE/8 Types)" : 1857
@@ -361,7 +362,7 @@ make serve-pg PGPORT=5432                 # Terminal 1: start live pgwire v3.0 T
 #   make cli ARGS="keygen-ed bot - 2 1" && scripts/kosha-psql --key bot.pem -U bot -h 127.0.0.1 -p 5432 -d kosha
 psql -h 127.0.0.1 -p 5432 -U paramtatv -d kosha -c "SELECT * FROM graphrag('[10,20,30,40]', 1, 2);"
 make replay-pg                            # Deterministically replay the live psql session offline!
-make test && make postgresbench           # Run all 70 test groups & PostgresBench-style benchmark vs PG 17.12
+make test && make postgresbench           # Run all 74 test groups & PostgresBench-style benchmark vs PG 17.12
 ```
 
 ---
@@ -414,6 +415,7 @@ make test && make postgresbench           # Run all 70 test groups & PostgresBen
 - [x] **v0.9.22 — Existing rows move to 64 pages:** a row on its `v0.9.20` page moves to page `id mod 64` at its first `UPDATE` through the server; other sessions see the move. Still to come: moving rows that are never updated, the CLI's own placement, a journal that commits append to.
 - [x] **v0.9.23 — The CLI places rows by `id mod 64`:** CLI inserts go to page `id mod 64`; the server prunes short ranges by the key-mod-64 mask. Still to come: moving rows that are never updated, a journal that commits append to.
 - [x] **v0.9.24 — The front end trusts the server's write report:** after a write turn only the directory, the journal and the other stores' files are looked at; the changed pages of table `t` come from the server's report. Still to come: one system call per octet of socket output (a Sassembly runtime matter), a journal that commits append to.
+- [x] **v0.9.25 — Commits leave their journal (`--durable off`):** a commit writes the journal and its files and leaves the journal; a left journal is emptied before any later write outside a journal, and a stopped commit is found from its server process. Still to come: one system call per octet of socket output and several connections per process (Sassembly runtime matters), one event-log write per statement.
 
 ### Next (`v0.9.x` → `v1.0 GA`)
 - Writes that do not wait for each other at `COMMIT`, overlapping requests under TLS pass-through, RSA server keys and AES-CCM in the server's TLS, an index file that is not encrypted again on every write, put-backs detected without an `--anchor` record, `INSERT … SELECT`, subqueries, joins with table `t` and expressions compiled once per statement for dynamic tables, HNSW multi-layer vector graph, and unbounded multi-GB `fdatasync` NVMe pages (`100K`–`1M+` accounts).

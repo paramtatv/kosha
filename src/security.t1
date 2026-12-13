@@ -2764,6 +2764,21 @@
     यदि पूर्व अधिकम् ० आदि
         पूर्व भवति दैनिकीस्वयम् ।
     इति
+    ॰ v0.9.25: with --durable off a commit leaves its journal (pgwire कोषरक्षणम्), possibly another
+    ॰ process's: a turn held alone empties it before its first write outside a journal, so a journal is
+    ॰ never older than the files it names and finishing it again changes nothing
+    यदि क समम् ० आदि
+        यदि दैनिकीशेषः असमम् ० आदि
+            दैनिकीदशा भवति १ ।
+        इति
+    इति
+    प्रत्यागमनम् क ।
+इति
+
+॰ v0.9.25: the front end says whether the last write turn left a journal on disk (flag 65536 of 'r')
+चरः दैनिकीशेषः ॱॱ न६४ भवति ० ।
+सार्वजनिक वृत्तिः दैनिकीशेषनिर्धारणम् आदाय क ॱॱ न६४ ददाति न६४ आदि
+    दैनिकीशेषः भवति क ।
     प्रत्यागमनम् क ।
 इति
 

@@ -1889,7 +1889,9 @@
     नियन्त्रणक्रमः भवति अग्रलेखक्रमः ।
 
     ॰ everything written from here to the end of this routine is one commit
-    अ भवति सुरक्षाॱदैनिकीरीतिः चक्रसक्रियम् ।
+    ॰ v0.9.25: under the front end with --durable off the journal is left after the commit (one write
+    ॰ fewer); the turn-start rule in सुरक्षाॱदैनिकीसहभागनिर्धारणम् keeps it from outliving the files it names
+    अ भवति सुरक्षाॱदैनिकीरीतिः आरभ्य चक्रसक्रियम् युक् सुरक्षाॱस्थिरसक्रिया समाप्तम् ।
     अ भवति सुरक्षाॱदैनिकीआरम्भः ।
     ॰ the page and manifest buffers below are made for one write each and not touched again: handed over
     अ भवति सुरक्षाॱदैनिकीदानरीतिः १ ।
@@ -4138,6 +4140,8 @@
         अ भवति अधिकारकोषःॱरक्षणस्थगनस्थापनम् ० ।
     इति
     ॰ v0.9.9: a shared turn never applies a journal left on disk; it reads through it (src/security.t1)
+    ॰ v0.9.25: flag 65536 = a journal was left on disk by the last write turn (kosha-front --durable off)
+    अ भवति सुरक्षाॱदैनिकीशेषनिर्धारणम् आरभ्य ध्वज युक् ६५५३६ समाप्तम् ।
     अ भवति सुरक्षाॱदैनिकीसहभागनिर्धारणम् अधिकारकोषःॱरक्षणस्थगनम् ।
     यदि भाग असमम् ० आदि
         अ भवति चक्रनवीकरणम् आरभ्य भाग ऽ पृष्ठ समाप्तम् ।

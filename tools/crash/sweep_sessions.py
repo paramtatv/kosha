@@ -13,13 +13,17 @@ tried one by one (instruction counts under the front end vary a little from run 
 dense rather than exact). Each line shows the size of the journal A left and, per file the commit changes,
 b = still as before, a = as after, x = neither.
 
+v0.9.25: --durable off (the front end's default is fsync): every commit leaves its journal on disk, so the
+journal is not looked at; B and a new server must still see the same state, all of the commit or none.
+
 usage: sweep_sessions.py --psql PATH [--port N (N and N+1 are used)] [--work DIR] [--elf build/kosha_pg.elf]
-                         [--from -600] [--to 1500] [--step 12]
+                         [--from -600] [--to 1500] [--step 12] [--durable off|fsync|full]
 exit status 1 when a check failed"""
 import argparse, os, shutil, signal, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 W = ELF = PSQL = None
+DURABLE = None
 PORT = 0
 BIG = 10 ** 12
 JN = "कोषदैनिकी"
@@ -103,7 +107,8 @@ def run(base, steps):
     shutil.copytree(base, d)
     err = open(os.path.join(W, "front.err"), "w")
     front = subprocess.Popen([HERE + "/scripts/kosha-front", "--listen", "127.0.0.1:%d" % PORT, "--sessions", "4", "--data", d,
-                              "--pg-elf", ELF, "--steps", str(steps), "--stats-file", os.path.join(W, "stats.json")],
+                              "--pg-elf", ELF, "--steps", str(steps), "--stats-file", os.path.join(W, "stats.json")]
+                             + (["--durable", DURABLE] if DURABLE else []),
                              stdout=subprocess.DEVNULL, stderr=err, cwd=HERE)
     try:
         for _ in range(200):
@@ -138,7 +143,7 @@ def run(base, steps):
 
 
 def main():
-    global W, ELF, PSQL, PORT
+    global W, ELF, PSQL, PORT, DURABLE
     ap = argparse.ArgumentParser()
     ap.add_argument("--psql", required=True)
     ap.add_argument("--port", type=int, default=16260)
@@ -147,7 +152,9 @@ def main():
     ap.add_argument("--from", dest="lo", type=int, default=-600)
     ap.add_argument("--to", dest="hi", type=int, default=1500)
     ap.add_argument("--step", type=int, default=12)
+    ap.add_argument("--durable", choices=("off", "fsync", "full"))
     a = ap.parse_args()
+    DURABLE = a.durable
     W, ELF, PSQL, PORT = a.work or tempfile.mkdtemp(prefix="kosha_sess_crash."), os.path.abspath(a.elf), a.psql, a.port
     os.makedirs(W, exist_ok=True)
     base = os.path.join(W, "base")
@@ -182,7 +189,7 @@ def main():
         which2 = "after" if fresh == after else "before" if fresh == before else "OTHER"
         left_size = int(left.split()[0])
         ok = (which != "OTHER" and which == which2 and (not a_ok or which == "after")
-              and (after_b <= 64 or (which == "after" and after_b == left_size)))
+              and (a.durable == "off" or after_b <= 64 or (which == "after" and after_b == left_size)))
         fails += 0 if ok else 1
         print("budget %+7d: A %s | journal left by A %s | B sees %s | journal then %d | new server sees %s | %s"
               % (delta, "committed" if a_ok else "ended", left, which, after_b, which2, "ok" if ok else "FAIL"))

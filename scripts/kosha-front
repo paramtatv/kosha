@@ -156,6 +156,7 @@ TURN_DEADLOCK = 4096              # the session's next statement is to fail with
 TURN_LOCK_TIMEOUT = 8192          # ... with 55P03: it waited longer than --lock-timeout for a row
 TURN_RESIDENT = 16384             # from this BEGIN on, every page of table t stays in the process's memory
 TURN_DURABLE = 32768              # v0.9.14: ask this process to flush ('f') before and after the files of a commit
+TURN_JOURNAL_LEFT = 65536         # v0.9.25: the last write turn left its journal on disk (--durable off)
                                   # (v0.9.8; v0.9.9 sends it no more: see the server's 'l' report)
 PRIVATE_REPLIES = (b"w", b"l", b"v", b"f")  # the server's private messages to this process, kept from the client
                                   # (v0.9.11: 'v' = the login used a password verifier below 4096 iterations)
@@ -184,6 +185,8 @@ FILES_UNREAD = ("कोषअग्रलेखः", "कोषवृक्ष�
 # v0.9.8 commit journal: written and emptied again inside every commit of several files, so a change of it
 # says nothing. Left longer than an emptied one (8 octets, 64 when encrypted) it is the commit of a process
 # that ended half-way: every process then reads everything again, and the first to do so finishes it.
+# v0.9.25: not with --durable off, where every commit leaves its journal (Stores.keep_journal); a process
+# that ended while it held the write turn says it instead (Stores.stopped).
 JOURNAL_FILE = "कोषदैनिकी"
 JOURNAL_EMPTY = 64
 DYN_PREFIX = "कोषसारण"                       # dynamic tables: catalog, segments, value chunks, totals
@@ -1218,6 +1221,12 @@ class Stores:
         self.light_looks = 0
         self.dir_key = None                   # the directory's (mtime, size, inode) when the last scan began
         self.others = []                      # files of the last scan that are not table-t pages
+        # v0.9.25: with --durable off a server process leaves its commit's journal on disk (one write fewer
+        # per commit), so a full journal no longer says a commit stopped half-way. That is told instead by a
+        # process that ended while it held the turn alone (`stopped`, set by the session as it ends).
+        self.keep_journal = False
+        self.stopped = False
+        self.journal_left = False             # the journal was longer than an emptied one at the last look
         self.scan()
 
     LOG_KEEP = 160                # page epochs kept per page (v0.9.10: 48 → 160, 16 sessions fell behind 48)
@@ -1293,6 +1302,7 @@ class Stores:
         now = time.time_ns()
         seen = {}
         others = []
+        journal_left = False
         try:
             # before the listing: a file made while it is read leaves the directory newer than this key
             dst = os.stat(self.data)
@@ -1310,7 +1320,8 @@ class Stores:
                     left = entry.stat().st_size > JOURNAL_EMPTY
                 except OSError:
                     left = False
-                if left:
+                journal_left = left
+                if left and not self.keep_journal:
                     flags |= STORE_ALL
                 continue
             kind = file_store(entry.name)
@@ -1333,6 +1344,11 @@ class Stores:
                 kind = file_store(name)
                 if kind is not None:
                     flags |= STORE_T if kind[1] >= 0 else kind[0]
+        if self.stopped:
+            # every process reads everything again; the first to hold the turn alone finishes the journal
+            flags |= STORE_ALL
+            self.stopped = False
+        self.journal_left = journal_left
         self.snap = seen
         self.others = others
         self.bump(flags, pages)
@@ -1346,8 +1362,9 @@ class Stores:
         last scan still holds the same files. Only the files of the other stores, the journal and the
         reported pages are looked at, by name. Anything else leads to a full scan: the directory changed (a
         file made or removed, also the front end's own pg.<n>.log or a stats file), it changed within the
-        racy window, or the journal was left full (a commit stopped half-way)."""
-        if self.dir_key is None:
+        racy window, the journal was left full (a commit stopped half-way; not with --durable off, where every
+        commit leaves it), or a server process ended while it held the write turn (`stopped`)."""
+        if self.dir_key is None or self.stopped:
             return self.scan(reported)
         now = time.time_ns()
         try:
@@ -1357,14 +1374,16 @@ class Stores:
         if (dst.st_mtime_ns, dst.st_size, dst.st_ino) != self.dir_key or now - dst.st_mtime_ns < self.RACY_NS:
             return self.scan(reported)
         flags = 0
+        journal_left = self.journal_left
         for name in self.others:
             try:
                 st = os.stat(os.path.join(self.data, name))
             except OSError:
                 return self.scan(reported)
             if name == JOURNAL_FILE:
-                if st.st_size > JOURNAL_EMPTY:
+                if st.st_size > JOURNAL_EMPTY and not self.keep_journal:
                     return self.scan(reported)
+                journal_left = st.st_size > JOURNAL_EMPTY
                 continue
             changed, self.snap[name] = self.compare(name, st, now)
             if changed:
@@ -1379,6 +1398,7 @@ class Stores:
                 except OSError:
                     return self.scan(reported)
                 _changed, self.snap[name] = self.compare(name, st, now)
+        self.journal_left = journal_left
         self.light_looks += 1
         self.bump(flags, reported)
         return flags, reported
@@ -1454,7 +1474,7 @@ class Turns:
         self.stats = {"shared": 0, "exclusive": 0, "reloads": 0, "page_reloads": 0, "full_reloads": 0,
                       "manifest_reloads": 0,
                       "keepalives": 0, "audit_flushes": 0, "max_readers": 0, "row_change_turns": 0,
-                      "statements_without_turn": 0}
+                      "statements_without_turn": 0, "stopped_writes": 0}
         self.path = os.path.join(data, ".turn")
         self.stores = Stores(data)
         # The file marks the directory as served by this process (kosha-serve removes it at exit). It holds
@@ -1559,6 +1579,8 @@ class Front:
         self.turns = Turns(args.data) if args.sessions else None
         if self.turns is not None and args.spoil_row_changes:
             self.turns.stores.spoil = True
+        if self.turns is not None and args.durable == "off":
+            self.turns.stores.keep_journal = True
         self.slots = threading.Semaphore(args.sessions) if args.sessions else None
         self.locks = RowLocks()
         # transactions of different sessions overlap unless told otherwise (then: one at a time, as in v0.9.7)
@@ -1787,6 +1809,10 @@ class Front:
         mode = self.turn_mode(shared)
         out = b""
         if flags or pages or extra or state.get("mode") != mode:
+            # v0.9.25: a turn held alone then empties a journal left by another process before it writes a
+            # file outside a journal (when no message is sent, nobody else has written since this process did)
+            if self.turns.stores.journal_left and self.turns.stores.keep_journal:
+                extra |= TURN_JOURNAL_LEFT
             out = reload_message(flags | mode | extra, pages, self.turns.token)
             state["mode"] = mode
             if flags or pages:
@@ -2541,6 +2567,10 @@ class Front:
             # the process finishes its last writes and exits before the turn passes on
             self.reap(proc, 30 if held == "w" else 2)
             if held == "w":
+                if proc is not None and proc.returncode != 0:
+                    # v0.9.25: it may have stopped inside a commit whose journal is left on disk
+                    self.turns.stores.stopped = True
+                    self.turns.stats["stopped_writes"] += 1
                 self.end_write_turn(state)
             elif held == "r":
                 self.turns.release(True)
@@ -3058,6 +3088,10 @@ class Front:
                     pass
             self.reap(proc, 30 if held == "w" else 2)
             if held == "w":
+                if proc is not None and proc.returncode != 0:
+                    # v0.9.25: it may have stopped inside a commit whose journal is left on disk
+                    self.turns.stores.stopped = True
+                    self.turns.stats["stopped_writes"] += 1
                 self.end_write_turn(state)
             self.slots.release()
             self.write_stats(True)
