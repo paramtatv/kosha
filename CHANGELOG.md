@@ -4,6 +4,45 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.27] — The Statement an Execute Runs
+
+`kosha-front --sessions` classified an extended-protocol request by the statements its Binds named. The server does not work that way: it keeps one current statement, the one the next Execute runs, with the values of the last Bind, whatever the portal names. A Parse makes its text the current statement; a Bind or a Describe of a named statement makes that one current. So a request could run an `UPDATE` that none of its Binds named, in a turn shared with readers or in no turn at all, and the other sessions kept reading the old value. Seven such forms were found and checked; six of them failed on `v0.9.26`.
+
+### Fixed
+- **A request is classified by what its Executes run** (`scripts/kosha-front`, `note_message`). The front end keeps a copy of the server's state for each session: the class of the current statement and the values of the last Bind. Each message updates it as the server would:
+  - a Parse makes its text current (and files it under its name);
+  - a Bind of a named statement, or a Describe of one, makes that statement current; the unnamed name leaves the current one;
+  - a Close of a named statement makes it "other";
+  - an Execute runs the current statement, its `$n` replaced by the value of the last Bind.
+- **A request that only runs an earlier portal** (Execute and Sync, no Bind) needed no turn at all; it now takes the turn its statement needs.
+- **A batch that ends in a Flush** is still "other", but its Parses are now noted: a statement Parsed again in such a batch kept its earlier class.
+- **Names are cut to 31 octets, as the server cuts them:** two names that share their first 31 octets are one statement.
+- **After an error**, the current statement and the bound values are unknown too: a Parse the server skips still makes its text current (`v0.9.26` held the Parsed names as "other").
+- A request with Binds but no Execute runs nothing and now needs no turn (it took the turn of the statements it Bound).
+
+### Cost (measured `2026-12-13`)
+`pgbench` through `kosha-front --sessions 8 --durable off`, simple, extended and prepared protocol, 1 and 8 clients, 3 rounds: every median within `3.4%` of `v0.9.26`, inside the spread of the runs (see BENCHMARKS.md). The front end notes each message as it did each Parse.
+
+### Known limits
+- The server's way differs from PostgreSQL's: PostgreSQL keeps each portal apart and drops them at the end of a transaction, and an Execute runs its own portal. A client that relies on two open portals at once gets the last one Bound. The front end now follows the server; changing the server is left for later.
+
+### Tests
+- New group `c27_current` (Test 76), `tools/sessions/current_check.py` (new). Each case writes a row; session B, which read the row before, must read the new value:
+  1. `P s UPDATE`, `B "p" s`, Sync; then `E "p"`, Sync;
+  2. the same inside `BEGIN .. COMMIT`;
+  3. `P s SELECT`, Sync; `P s UPDATE`, Flush, Sync; then `B s`, `E`, Sync;
+  4. `P g SELECT`, `B g`, `P s UPDATE`, `E`, Sync;
+  5. `P s UPDATE`, Sync; then `P g SELECT`, `B g`, `D S s`, `E`, Sync;
+  6. `P g SELECT`, `B g`, `P s UPDATE`, Sync; then `E`, Sync;
+  7. two names that share their first 31 octets, a `SELECT` and an `UPDATE`; then a Bind of the first.
+  On `v0.9.26` cases 1 and 3–7 fail (case 2 passes because `COMMIT` takes the turn alone).
+- `tools/sessions/batch_error_check.py` can be imported by other checks.
+
+### Verification
+- The full suite passes (`ALL 76`).
+
+---
+
 ## [v0.9.26] — Prepared Statements After an Error
 
 `kosha-front --sessions` decides each request's turn from the statements it names. For a Bind it uses what the statement's name was last Parsed as. After an error the server skips every message up to the Sync, a Parse too, so the name keeps what it named before. The front end noted such a Parse anyway. A client that prepared `s` as an `UPDATE`, then in one batch ran a statement that failed and Parsed `s` again as a `SELECT`, then Bound `s`, had its `UPDATE` run in a turn shared with readers. The other sessions were not brought up to date and kept reading the old value. This was so in every release with `--sessions`.

@@ -272,6 +272,31 @@ xychart-beta
 
 *(The change only adds work, so it does not make anything faster: the gains are the load of the machine, which was high and uneven during these rounds, and the ranges overlap in most rows. What the table shows is that `v0.9.26` costs nothing measurable.)*
 
+**`v0.9.27`: the statement an Execute runs (measured `2026-12-13`).** The front end now notes every message of an extended batch (its copy of the server's current statement and bound values) and classifies a request by its Executes. `v0.9.26` against `v0.9.27`, a fresh copy of one 64-page directory of 1,000 rows for each run, `--sessions 8 --durable off`, `-T 10`, 3 rounds taking turns, simple, extended and prepared protocol (`-M prepared` sends Bind of a named statement, Execute, Sync), medians with range in brackets; load average `6.3–9.1`. Every run kept the sum exact; 0 failed. The last `v0.9.27` run had 0 page and full reloads.
+
+| TPS | Protocol | `v0.9.26` | `v0.9.27` | Change |
+|---|---|---:|---:|---:|
+| `upd`, 1 client | simple | `1,002` (`1,001–1,023`) | `1,008` (`996–1,018`) | `+0.6%` |
+| `upd`, 1 client | extended | `929` (`925–950`) | `950` (`912–953`) | `+2.3%` |
+| `upd`, 1 client | prepared | `982` (`976–996`) | `1,002` (`1,001–1,009`) | `+2.1%` |
+| `upd`, 8 clients | simple | `693` (`684–706`) | `693` (`688–695`) | `+0.1%` |
+| `upd`, 8 clients | extended | `663` (`648–679`) | `673` (`672–677`) | `+1.6%` |
+| `upd`, 8 clients | prepared | `687` (`678–693`) | `696` (`692–696`) | `+1.2%` |
+| `txn`, 1 client | simple | `336` (`325–337`) | `334` (`333–335`) | `−0.5%` |
+| `txn`, 1 client | extended | `299` (`296–299`) | `299` (`292–301`) | `−0.1%` |
+| `txn`, 1 client | prepared | `310` (`301–313`) | `310` (`309–313`) | `+0.2%` |
+| `txn`, 8 clients | simple | `437` (`423–445`) | `438` (`436–442`) | `+0.2%` |
+| `txn`, 8 clients | extended | `416` (`393–419`) | `413` (`413–415`) | `−0.6%` |
+| `txn`, 8 clients | prepared | `424` (`393–427`) | `423` (`422–423`) | `−0.2%` |
+| `sel`, 1 client | simple | `2,690` (`2,667–2,694`) | `2,691` (`2,646–2,720`) | `+0.0%` |
+| `sel`, 1 client | extended | `2,353` (`2,334–2,362`) | `2,367` (`2,333–2,369`) | `+0.6%` |
+| `sel`, 1 client | prepared | `2,433` (`2,411–2,464`) | `2,445` (`2,439–2,477`) | `+0.5%` |
+| `sel`, 8 clients | simple | `6,680` (`6,449–6,704`) | `6,638` (`6,632–6,652`) | `−0.6%` |
+| `sel`, 8 clients | extended | `5,880` (`5,831–6,123`) | `6,078` (`6,019–6,208`) | `+3.4%` |
+| `sel`, 8 clients | prepared | `5,845` (`5,533–5,970`) | `5,785` (`5,767–5,889`) | `−1.0%` |
+
+*(Every change is inside the spread of the runs: the change costs nothing measurable.)*
+
 **Power-loss sweep (Test 70, `tools/crash/powerloss.py`):** at every flush the front end keeps a copy of the data directory; every mixture of old and new files a power loss between two flushes can leave must open and show table `t` as at one of the two flushes. On the `v0.9.15` build: `23` flushes, `24` states checked, `0` failed. The control run, which drops the journal flush as if the server did not wait for it, must find torn states: `66` states, `16` failed (`15` of `58` on the `v0.9.14` development build). A write cut short inside a file is not modelled; it is left to the pages' CRC-32C and the journal's sums.
 
 ---

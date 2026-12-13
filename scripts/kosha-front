@@ -1046,6 +1046,68 @@ def result_formats(message):
 
 
 TABLE = "t"                              # the lock on table t as a whole
+# v0.9.27: the server keeps ONE current statement, the one the next Execute runs, with the values of the last
+# Bind (whatever the portal names). A Parse makes its text the current statement (even while the server skips
+# the rest of a batch after an error); a Bind or a Describe of a named statement makes that one current. These
+# two keys of a session's table of statements (beside the names, which are bytes) hold its class and the
+# values. The server keeps 31 octets of a name.
+CURRENT = ("current",)
+VALUES = ("values",)
+NAME_OCTETS = 31
+
+
+def note_message(message, statements, share):
+    """Apply one message of the extended protocol to the session's copy of the server's statements (see
+    CURRENT). Returns (found, unsure): `found` = the class of what an Execute runs, its $n replaced by the bound
+    value (None for other messages); `unsure` = the front end cannot tell (the request is then "other" with
+    table t)."""
+    kind = message[:1]
+    if kind == b"P":
+        parts = message[5:].split(b"\0", 2)
+        found = statement_class(parts[1].decode("utf-8", "replace"), share) if len(parts) >= 2 else ("other", True)
+        statements[CURRENT] = found
+        if parts[0]:
+            statements[parts[0][:NAME_OCTETS]] = found
+        return None, len(parts) < 2
+    if kind == b"B":
+        bound = bind_values(message)
+        if bound is None:
+            statements[CURRENT] = ("other", True)
+            statements[VALUES] = None
+            return None, True
+        if bound[0]:
+            statements[CURRENT] = statements.get(bound[0][:NAME_OCTETS], ("other", True))
+        statements[VALUES] = bound[1]
+        return None, False
+    if kind == b"D" or kind == b"C":
+        name = message[6:].split(b"\0", 1)[0]
+        if message[5:6] == b"S" and name:
+            if kind == b"D":
+                statements[CURRENT] = statements.get(name[:NAME_OCTETS], ("other", True))
+            else:
+                statements[name[:NAME_OCTETS]] = ("other", True)
+        return None, False
+    if kind == b"E":
+        found = statements.get(CURRENT, ("other", True))
+        if found[0] in ("get", "row") and not isinstance(found[1], int):
+            index = int(found[1][1:]) - 1
+            values = statements.get(VALUES) or []
+            value = values[index] if 0 <= index < len(values) else None
+            try:
+                found = (found[0], int(value)) + found[2:]
+            except (TypeError, ValueError):
+                return None, True
+        return found, False
+    return None, False
+
+
+def batch_failed(names, statements):
+    """After a request that drew an error: the server skipped its messages after the error (a Parse still made
+    its text the current statement). Every name it Parsed, the current statement and the values are unknown."""
+    for name in names:
+        statements[name] = ("other", True)
+    statements[CURRENT] = ("other", True)
+    statements[VALUES] = None
 
 
 class RowLocks:
@@ -2056,7 +2118,8 @@ class Front:
         if state.get("aborted"):
             # PostgreSQL: until the transaction ends nothing runs; COMMIT ends it as ROLLBACK
             ends = any(END_SQL.match(text) for text in texts) or any(
-                message[:1] == b"B" and statements.get(message[5:].split(b"\0", 2)[1], ("",))[0] == "end"
+                message[:1] == b"B" and statements.get(message[5:].split(b"\0", 2)[1][:NAME_OCTETS]
+                                                       or CURRENT, ("",))[0] == "end"
                 for message in unit if len(message[5:].split(b"\0", 2)) >= 2)
             if ends:
                 state.pop("aborted", None)
@@ -2281,6 +2344,7 @@ class Front:
             # to come), and those of the request still being sent. After an error the server skips every
             # message up to the Sync, a Parse too, so a name Parsed in a request that drew an error may name
             # what it named before (or nothing): it is then held as "other" until it is Parsed again.
+            # v0.9.27: and the current statement (see CURRENT).
             parsed = [[]]
             parsing = []
             batch_error = False
@@ -2386,8 +2450,7 @@ class Front:
                                 status = message[5:6]
                                 names = parsed.pop(0) if parsed else []
                                 if batch_error:
-                                    for name in names:
-                                        statements[name] = ("other", True)
+                                    batch_failed(names, statements)
                                     batch_error = False
                                 in_transaction = status in (b"T", b"E")
                                 state["status"] = status
@@ -2450,12 +2513,10 @@ class Front:
                         kind = message[:1]
                         if state["logged_in"]:
                             message = without_for_update(message)
-                        if kind == b"P" and state["logged_in"]:
-                            parts = message[5:].split(b"\0", 2)
-                            if len(parts) >= 2:
-                                statements[parts[0]] = statement_class(parts[1].decode("utf-8", "replace"),
-                                                                       not self.args.exclusive_reads)
-                            parsing.append(parts[0])
+                        if kind in (b"P", b"B", b"D", b"C") and state["logged_in"]:
+                            note_message(message, statements, not self.args.exclusive_reads)
+                            if kind == b"P":
+                                parsing.append(message[5:].split(b"\0", 1)[0][:NAME_OCTETS])
                         if kind == b"X" and state["logged_in"]:
                             return               # sent at the end, under the turn (see finally)
                         if state["logged_in"] and kind in (b"Q", b"S", b"F"):
@@ -2532,11 +2593,10 @@ class Front:
                                                  None if extra or unit_kind == "end" else state["stop"])
                             if got == "stop":
                                 del waiting[:len(unit)]
-                                for message in unit:
-                                    if message[:1] == b"P":
-                                        # v0.9.26: noted by unit_class, never sent: the server keeps what
-                                        # the name named before
-                                        statements[message[5:].split(b"\0", 1)[0]] = ("other", True)
+                                # v0.9.26: noted by unit_class, never sent: the server keeps what the names
+                                # named before
+                                batch_failed([message[5:].split(b"\0", 1)[0][:NAME_OCTETS]
+                                              for message in unit if message[:1] == b"P"], statements)
                                 code, text = self.stop_reason(state)
                                 status = self.failed_status(state)
                                 client.sendall(error_response(code, text) + pg_message(b"Z", status))
@@ -2560,7 +2620,7 @@ class Front:
                     pending += sum(1 for message in unit if message[:1] in (b"Q", b"S", b"F"))
                     for message in unit:
                         if message[:1] == b"P":
-                            parsing.append(message[5:].split(b"\0", 1)[0])
+                            parsing.append(message[5:].split(b"\0", 1)[0][:NAME_OCTETS])
                         elif message[:1] in (b"Q", b"S", b"F"):
                             parsed.append(parsing)
                             parsing = []
@@ -2625,7 +2685,8 @@ class Front:
         single SELECT, "store" SELECTs that do not name table t, "get" SELECTs of single rows of table t, "row" statements that each write one row of
         table t (single-row SELECTs may be among them), "begin" / "end" open / end a transaction, "other"
         anything else. `locks` = [(key, exclusive)] for "get" and "row"; for "other" it is [(TABLE, True)]
-        when the request may touch table t. Parse messages are noted in `statements` on the way."""
+        when the request may touch table t. The messages are noted in `statements` on the way (note_message);
+        v0.9.27: an extended batch is classified by what its Executes run (before, by its Binds)."""
         share = not self.args.exclusive_reads
         kind = unit[0][:1]
         found_all = []
@@ -2633,38 +2694,21 @@ class Front:
             found_all.append(statement_class(unit[0][5:].rstrip(b"\0").decode("utf-8", "replace"), share))
         elif kind == b"X":
             return ("none", [])
-        elif kind not in (b"P", b"B", b"D", b"E", b"C", b"H", b"S") or unit[-1][:1] != b"S":
-            return ("other", [(TABLE, True)])   # also a Flush or a batch cut short: no ReadyForQuery to wait for
+        elif kind not in (b"P", b"B", b"D", b"E", b"C", b"H", b"S"):
+            return ("other", [(TABLE, True)])
         else:
             describes = False
-            unsure = False
+            # v0.9.27: a Flush or a batch cut short (no ReadyForQuery to wait for) is "other", but its Parses
+            # and Binds are noted all the same: before, a statement Parsed again in a batch that ended in a
+            # Flush kept its earlier class
+            unsure = unit[-1][:1] != b"S"
             for message in unit:
-                # v0.9.26: no return before the end of the batch: a Parse after a Bind the front end cannot
-                # read is still run by the server, and must be noted
-                kind = message[:1]
-                if kind == b"P":
-                    parts = message[5:].split(b"\0", 2)
-                    if len(parts) < 2:
-                        unsure = True
-                        statements[parts[0]] = ("other", True)
-                        continue
-                    statements[parts[0]] = statement_class(parts[1].decode("utf-8", "replace"), share)
-                elif kind == b"B":
-                    bound = bind_values(message)
-                    if bound is None:
-                        unsure = True
-                        continue
-                    found = statements.get(bound[0], ("other", True))
-                    if found[0] in ("get", "row") and not isinstance(found[1], int):
-                        index = int(found[1][1:]) - 1
-                        value = bound[1][index] if 0 <= index < len(bound[1]) else None
-                        try:
-                            found = (found[0], int(value)) + found[2:]
-                        except (TypeError, ValueError):
-                            unsure = True
-                            continue
+                # v0.9.26: no return before the end of the batch: every message is noted
+                found, odd = note_message(message, statements, share)
+                unsure = unsure or odd
+                if found is not None:
                     found_all.append(found)
-                elif kind == b"D":
+                elif message[:1] == b"D":
                     describes = True
             if unsure:
                 return ("other", [(TABLE, True)])

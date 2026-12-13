@@ -1,11 +1,11 @@
 > This is the full technical reference that used to be the README. Start at the [README](../README.md) for the overview.
 
-# कोषDB (KoshaDB) v0.9.26 — Unified Relational + `pgvector` + Apache AGE + Hybrid GraphRAG + Enterprise Auth (`SCRAM-SHA-256`, `Ed25519` `.pem` Keys, IPv4 Ringfencing, Tenant RLS & ChaCha20 TDE) in 100% Pure Sanskrit (Sassembly `v1.2.1`)
+# कोषDB (KoshaDB) v0.9.27 — Unified Relational + `pgvector` + Apache AGE + Hybrid GraphRAG + Enterprise Auth (`SCRAM-SHA-256`, `Ed25519` `.pem` Keys, IPv4 Ringfencing, Tenant RLS & ChaCha20 TDE) in 100% Pure Sanskrit (Sassembly `v1.2.1`)
 
 **कोषDB (`KoshaDB`)** is a **100% pure Sassembly** multi-model database engine combining **MVCC Relational Tables with Dynamic `CREATE TABLE`/`DROP TABLE` & 8 PostgreSQL Data Types (`सारणीकोषः`)**, **`pgvector`-compatible Vector Similarity & `IVFFlat` ANN (`सदिश-कोषः`)**, **Apache AGE-compatible Property Graphs & `cypher()` (`आलेख-कोषः`)**, and **Native Hybrid GraphRAG** — served live over official **`psql 17.12`** TCP (`pgwire` v3.0) with **zero Python, zero C, zero Rust runtime, zero OpenSSL, zero FPU/float dependencies** in the engine and server. (The optional host-side front end `scripts/kosha-front`, which serves several clients at once, signs client addresses and can terminate TLS, is a Python script that uses Python's `ssl` module. Since `v0.9.6` the server can also speak TLS 1.3 itself, in pure `.t1`.)
 
-With **v0.9.26**, KoshaDB spans **16 pure `.t1` engine modules, a pure `.t1` TLS 1.3 module, a dynamic-table SQL module + 1 live `pgwire` v3.0 TCP server** (`45,588` total lines compiled natively on **[Sassembly `v1.2.1`](https://github.com/paramtatv/sassembly)**):
-- **New in `v0.9.26` (see [CHANGELOG.md](../CHANGELOG.md)):** `kosha-front --sessions` no longer classifies a prepared statement by a Parse the server skipped. After an error the server skips every message up to the Sync, a Parse too; the front end noted such a Parse anyway, so a later Bind of an `UPDATE` could run in a shared read turn and other sessions kept reading the old value. A name Parsed in a request that drew an error is now held as "other" (the turn alone, table `t` locked) until it is Parsed again.
+With **v0.9.27**, KoshaDB spans **16 pure `.t1` engine modules, a pure `.t1` TLS 1.3 module, a dynamic-table SQL module + 1 live `pgwire` v3.0 TCP server** (`45,588` total lines compiled natively on **[Sassembly `v1.2.1`](https://github.com/paramtatv/sassembly)**):
+- **New in `v0.9.27` (see [CHANGELOG.md](../CHANGELOG.md)):** `kosha-front --sessions` classifies an extended-protocol request by the statement its Executes run. The server keeps one current statement (a Parse makes its text current, a Bind or Describe of a named statement makes that one current) and runs it with the values of the last Bind, whatever the portal names; the front end now keeps a copy of that state. Before, a request could run an `UPDATE` none of its Binds named, in a turn shared with readers or in no turn, and other sessions kept reading the old value (six forms, all checked by Test 76).
 - **New in `v0.9.24`:** after a write turn, `kosha-front --sessions` takes the pages of table `t` that changed from the server's own report instead of listing every data file and reading the recently written ones again; it still looks at the directory, the journal and the other stores' files. `pgbench` one-row `UPDATE`s `+28%` TPS at one client (`716` → `918`) and `+18%` at 8 (`544` → `642`); transactions `+8%` / `+14%`. `--full-looks` keeps the old way.
 - **New in `v0.9.23`:** the CLI places rows of table `t` on page `id mod 64`, as the server has since `v0.9.21`, and reads a page file faster (`find` on 1,000 rows over 64 pages `60.5M` → `19.6M` VM instructions). The server skips pages whose key-mod-64 mask cannot hold a short `BETWEEN` range (`21.3M` → `7.7M` in the test), gives tables under 1,024 rows no page-summary file, and no longer fails an open transaction with `40001` when another session commits to a table with no rows on pages 0–7.
 - **New in `v0.9.22`:** rows of directories written before `v0.9.21` move to page `id mod 64` when the server first updates them. The first `UPDATE` of such a row costs `706K` VM instructions (`480K` before); later `UPDATE`s of it `90K` (`483K` before). A directory whose rows have all been updated runs at the TPS of one filled by `v0.9.21`.
@@ -223,7 +223,7 @@ xychart-beta
 
 ```mermaid
 pie showData
-    title KoshaDB v0.9.26 Pure Sassembly Codebase by Module (Lines)
+    title KoshaDB v0.9.27 Pure Sassembly Codebase by Module (Lines)
     "pgwire.t1 (SQL/SCRAM/PEM/Ringfence/Sessions)" : 14398
     "dyn_sql.t1 (Dynamic-Table SQL/Hash Index/Expressions)" : 6351
     "tls13.t1 (TLS 1.3/x25519/P-256/AES-GCM/X.509)" : 5861
@@ -362,7 +362,7 @@ make serve-pg PGPORT=5432                 # Terminal 1: start live pgwire v3.0 T
 #   make cli ARGS="keygen-ed bot - 2 1" && scripts/kosha-psql --key bot.pem -U bot -h 127.0.0.1 -p 5432 -d kosha
 psql -h 127.0.0.1 -p 5432 -U paramtatv -d kosha -c "SELECT * FROM graphrag('[10,20,30,40]', 1, 2);"
 make replay-pg                            # Deterministically replay the live psql session offline!
-make test && make postgresbench           # Run all 75 test groups & PostgresBench-style benchmark vs PG 17.12
+make test && make postgresbench           # Run all 76 test groups & PostgresBench-style benchmark vs PG 17.12
 ```
 
 ---
@@ -417,6 +417,7 @@ make test && make postgresbench           # Run all 75 test groups & PostgresBen
 - [x] **v0.9.24 — The front end trusts the server's write report:** after a write turn only the directory, the journal and the other stores' files are looked at; the changed pages of table `t` come from the server's report. Still to come: one system call per octet of socket output (a Sassembly runtime matter), a journal that commits append to.
 - [x] **v0.9.25 — Commits leave their journal (`--durable off`):** a commit writes the journal and its files and leaves the journal; a left journal is emptied before any later write outside a journal, and a stopped commit is found from its server process. Still to come: one system call per octet of socket output and several connections per process (Sassembly runtime matters), one event-log write per statement.
 - [x] **v0.9.26 — Prepared statements after an error:** a Parse the server skipped after an error never decides the turn of a later Bind. Still to come: one system call per octet of socket output and several connections per process (Sassembly runtime matters), one event-log write per statement.
+- [x] **v0.9.27 — The statement an Execute runs:** requests are classified by what their Executes run, from the front end's copy of the server's current statement and bound values. Still to come: one system call per octet of socket output and several connections per process (Sassembly runtime matters), one event-log write per statement.
 
 ### Next (`v0.9.x` → `v1.0 GA`)
 - Writes that do not wait for each other at `COMMIT`, overlapping requests under TLS pass-through, RSA server keys and AES-CCM in the server's TLS, an index file that is not encrypted again on every write, put-backs detected without an `--anchor` record, `INSERT … SELECT`, subqueries, joins with table `t` and expressions compiled once per statement for dynamic tables, HNSW multi-layer vector graph, and unbounded multi-GB `fdatasync` NVMe pages (`100K`–`1M+` accounts).

@@ -1204,6 +1204,7 @@ echo "✓ Test 30: 64-page row pool (6,000+ rows on page id mod 64, manifest for
 . tests/groups/l24_look.sh
 . tests/groups/j25_journal.sh
 . tests/groups/b26_batch.sh
+. tests/groups/c27_current.sh
 
 echo ""
-echo "ALL 75 KOSHADB v$(cat VERSION) SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"
+echo "ALL 76 KOSHADB v$(cat VERSION) SECURITY + SCRAM + PEM + RINGFENCE + RELATIONAL + VECTOR + GRAPH TESTS PASSED!"
