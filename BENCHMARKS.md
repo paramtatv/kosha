@@ -212,7 +212,20 @@ xychart-beta
 
 **`v0.9.22`: rows of an old directory move when updated (measured `2026-12-12`).** A directory filled by the CLI (rows on page `id mod 8`). The first `UPDATE` of a row moves it to page `id mod 64`: `706K` VM instructions against `480K` without the move (two pages and the manifest are written). Later `UPDATE`s of that row: `90K` against `483K`. After every row has been updated once, `pgbench` through `kosha-front --sessions 8 --durable off` runs `upd` at `654` TPS (1 client) and `512` (8 clients), the same as a directory filled by `v0.9.21`. Under 8 sessions the sum stayed exact (`upd` 5,400 transactions, sum `+5,400`; `txn` 3,759 transactions, sum unchanged; 0 failed).
 
-**`v0.9.23`: the CLI places rows by `id mod 64` (measured `2026-12-13`).** VM instructions for one CLI command on a directory of 1,000 rows. A page file is read without first zeroing its 20,600-octet buffer one octet at a time (about `0.6M` per file). `find` over 64 pages `60.5M` → `19.6M`; over 8 pages `21.0M` → `15.9M`. `insert` and `update` `30–32M` (the `v0.9.22` CLI on its own 8-page layout: `34–35M`). In the server, a `BETWEEN` of fewer than 64 keys loads only the pages whose key-mod-64 mask meets the range: `BETWEEN 4990 AND 5010` on 6,000 rows `21.25M` → `7.7M`. `pgbench` TPS and the `--durable` modes were not measured again; a directory filled by this CLI has the layout of one filled by the `v0.9.21` server.
+**`v0.9.23`: the CLI places rows by `id mod 64` (measured `2026-12-13`).** VM instructions for one CLI command on a directory of 1,000 rows. A page file is read without first zeroing its 20,600-octet buffer one octet at a time (about `0.6M` per file). `find` over 64 pages `60.5M` → `19.6M`; over 8 pages `21.0M` → `15.9M`. `insert` and `update` `30–32M` (the `v0.9.22` CLI on its own 8-page layout: `34–35M`). In the server, a `BETWEEN` of fewer than 64 keys loads only the pages whose key-mod-64 mask meets the range: `BETWEEN 4990 AND 5010` on 6,000 rows `21.25M` → `7.7M`. A directory filled by this CLI has the layout of one filled by the `v0.9.21` server.
+
+`pgbench` TPS, `v0.9.22` against `v0.9.23` (measured `2026-12-13`): one 64-page directory (a new CLI directory, ids 1–1,000 inserted through the server), a fresh copy for each run; `kosha-front --sessions 8 --durable off`, `-T 10`, 3 rounds taking turns, medians with range in brackets; load average `5.2–6.4`. Every run checked `UPDATE 1`; the sum rose by exactly the number of `upd` transactions; 0 failed.
+
+| TPS | `v0.9.22` | `v0.9.23` | Change |
+|---|---:|---:|---:|
+| `upd`, 1 client | `688` (`675–694`) | `694` (`691–695`) | `+0.9%` |
+| `upd`, 8 clients | `528` (`527–530`) | `520` (`517–522`) | `−1.5%` |
+| `txn`, 1 client | `280` (`278–283`) | `278` (`278–281`) | `−0.7%` |
+| `txn`, 8 clients | `364` (`363–365`) | `362` (`357–363`) | `−0.5%` |
+| `sel`, 1 client | `2,604` (`2,566–2,608`) | `2,590` (`2,583–2,622`) | `−0.5%` |
+| `sel`, 8 clients | `5,798` (`5,733–5,822`) | `5,880` (`5,839–5,894`) | `+1.4%` |
+
+*(No change beyond the spread of the runs: `v0.9.23` does not touch the commit path or point reads. One-row `UPDATE`s are still slower at 8 clients than at 1, because commits are applied one at a time and each changed page is re-read by the other sessions. The `--durable` modes were not measured again.)*
 
 **Power-loss sweep (Test 70, `tools/crash/powerloss.py`):** at every flush the front end keeps a copy of the data directory; every mixture of old and new files a power loss between two flushes can leave must open and show table `t` as at one of the two flushes. On the `v0.9.15` build: `23` flushes, `24` states checked, `0` failed. The control run, which drops the journal flush as if the server did not wait for it, must find torn states: `66` states, `16` failed (`15` of `58` on the `v0.9.14` development build). A write cut short inside a file is not modelled; it is left to the pages' CRC-32C and the journal's sums.
 
