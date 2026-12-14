@@ -6,7 +6,10 @@
 //   +0x808 rx      RX loads executed (the guest's load of 0x1000_0114)
 //   +0x810 pend    1 after a NEXT, 0 after an RX load
 //   +0x818 anom    RX loads with no NEXT since the previous RX load (counted; the first 16 are listed)
-//   +0x820 anomaly list: 16 x {guest pc offset, octets popped so far}
+//   +0x820 anomaly list: 8 x {guest pc offset, octets popped so far, guest pc offset of the last NEXT store, NEXTs so far}
+//   +0xb20 guest pc offset of the last NEXT store that reached the pop code (set by _hn)
+//   +0xb28 octets popped at that NEXT (head before the pop)
+//   +0xb30 dumped flag (the dump runs once, whichever exit path calls it first)
 //   +0x920 ring of the last 32 RX loads: slot (rx & 31) x {guest pc offset, octets popped so far}
 //   +0xb40 line buffer (1 KB), +0xf00 digit scratch, +0xff0 saved lr (dump), +0xff8 saved x17 (rx hook)
 // guest pc offset = [sp+0x2b0] (the cold stub stores it before the call): guest pc = image base + offset
@@ -21,6 +24,10 @@ _hn:
         str     x17, [x15, #0x800]
         mov     x17, #1
         str     x17, [x15, #0x810]
+        ldr     x17, [sp, #0x2b0]
+        str     x17, [x15, #0xb20]
+        ldr     x17, [sp, #0xc80]
+        str     x17, [x15, #0xb28]
         ret
 // hook before the RX load returns its address: x17 = the caller's lr (restored by the caller), x15/x16 free
 _hr:
@@ -42,14 +49,18 @@ _hr:
         ldr     x17, [x15, #0x818]
         add     x17, x17, #1
         str     x17, [x15, #0x818]
-        cmp     x17, #16
+        cmp     x17, #8
         b.hi    1f
         sub     x17, x17, #1
-        add     x16, x15, x17, lsl #4
+        add     x16, x15, x17, lsl #5
         ldr     x17, [sp, #0x2b0]
         str     x17, [x16, #0x820]
         ldr     x17, [sp, #0xc80]
         str     x17, [x16, #0x828]
+        ldr     x17, [x15, #0xb20]
+        str     x17, [x16, #0x830]
+        ldr     x17, [x15, #0x800]
+        str     x17, [x16, #0x838]
 1:      str     xzr, [x15, #0x810]
         ldr     x17, [x15, #0xff8]
         ret
@@ -57,6 +68,10 @@ _hr:
 // x1 cursor, x2 line start, x15 = B0; clobbers x0-x13, x16, x17; returns to x30 as given
 _hd:
         add     x15, sp, #0x53, lsl #12
+        ldr     x16, [x15, #0xb30]
+        cbnz    x16, hd_done
+        mov     x16, #1
+        str     x16, [x15, #0xb30]
         str     x30, [x15, #0xff0]
         adr     x3, s_hdr
         bl      begin
@@ -74,24 +89,42 @@ _hd:
         bl      puts
         ldr     x0, [x15, #0x818]
         bl      putd
+        adr     x3, s_lnp
+        bl      puts
+        ldr     x0, [x15, #0xb20]
+        bl      putx
+        adr     x3, s_lnh
+        bl      puts
+        ldr     x0, [x15, #0xb28]
+        bl      putd
         bl      endl
         // anomalies
         ldr     x9, [x15, #0x818]
-        cmp     x9, #16
-        mov     x10, #16
+        cmp     x9, #8
+        mov     x10, #8
         csel    x9, x9, x10, ls
         mov     x8, #0
 2:      cmp     x8, x9
         b.hs    3f
         adr     x3, s_anl
         bl      begin
-        add     x11, x15, x8, lsl #4
+        add     x11, x15, x8, lsl #5
         ldr     x0, [x11, #0x820]
         bl      putx
         adr     x3, s_pop2
         bl      puts
-        add     x11, x15, x8, lsl #4
+        add     x11, x15, x8, lsl #5
         ldr     x0, [x11, #0x828]
+        bl      putd
+        adr     x3, s_lnp
+        bl      puts
+        add     x11, x15, x8, lsl #5
+        ldr     x0, [x11, #0x830]
+        bl      putx
+        adr     x3, s_nx
+        bl      puts
+        add     x11, x15, x8, lsl #5
+        ldr     x0, [x11, #0x838]
         bl      putd
         bl      endl
         add     x8, x8, #1
@@ -123,7 +156,7 @@ _hd:
         add     x8, x8, #1
         b       4b
 5:      ldr     x30, [x15, #0xff0]
-        ret
+hd_done: ret
 // begin: cursor = line buffer, then puts(x3)
 begin:  add     x1, x15, #0xb40
         mov     x2, x1
@@ -176,4 +209,7 @@ s_anl:  .asciz  "rxaudit: ANOMALY (RX load with no NEXT since the previous RX) p
 s_pop2: .asciz  " popped="
 s_rl:   .asciz  "rxaudit: rx#"
 s_pc:   .asciz  " pcoff=0x"
+s_lnp:  .asciz  " lastnextpcoff=0x"
+s_lnh:  .asciz  " lastnext_popped="
+s_nx:   .asciz  " nexts="
         .balign 4
