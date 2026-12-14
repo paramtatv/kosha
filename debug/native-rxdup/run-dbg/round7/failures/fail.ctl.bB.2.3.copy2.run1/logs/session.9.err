@@ -1,0 +1,41 @@
+args: not handed over — no argument interface in this image: the SASARGV tag (0x56475241534153) appears at no word. It was built without the argument globals — declare them, or do not pass arguments
+socket: listening on 127.0.0.1:61220
+socket: accepted 127.0.0.1:61226
+socket: the listener is closed; a second client is refused at connect
+halt: Wait { pc: 2148189580 }
+socket: 199344 octets received in 2791 records, 76768 sent, sent sha256 @YANTRA_SOCK_SENT@
+events: REFUSED — the socket was IDLE for more than 30 s at wait index 2791 (the store at pc 0x800ac58c): nothing arrived and the peer did not close (W-377)
+rxaudit: nexts=202136 rx=202137 popped=199344 anomalies=1 lastnextpcoff=0x000ac508 lastnext_popped=199344
+rxaudit: ANOMALY (RX load with no NEXT since the previous RX) pcoff=0x000ac520 popped=199113 lastnextpcoff=0x000ac508 nexts=201903
+rxaudit: rx#202106 pcoff=0x000ac520 popped=199314
+rxaudit: rx#202107 pcoff=0x000ac520 popped=199315
+rxaudit: rx#202108 pcoff=0x000ac520 popped=199316
+rxaudit: rx#202109 pcoff=0x000ac520 popped=199317
+rxaudit: rx#202110 pcoff=0x000ac520 popped=199318
+rxaudit: rx#202111 pcoff=0x000ac520 popped=199319
+rxaudit: rx#202112 pcoff=0x000ac520 popped=199320
+rxaudit: rx#202113 pcoff=0x000ac520 popped=199321
+rxaudit: rx#202114 pcoff=0x000ac520 popped=199322
+rxaudit: rx#202115 pcoff=0x000ac520 popped=199323
+rxaudit: rx#202116 pcoff=0x000ac520 popped=199324
+rxaudit: rx#202117 pcoff=0x000ac520 popped=199325
+rxaudit: rx#202118 pcoff=0x000ac520 popped=199326
+rxaudit: rx#202119 pcoff=0x000ac520 popped=199327
+rxaudit: rx#202120 pcoff=0x000ac520 popped=199328
+rxaudit: rx#202121 pcoff=0x000ac520 popped=199329
+rxaudit: rx#202122 pcoff=0x000ac520 popped=199330
+rxaudit: rx#202123 pcoff=0x000ac520 popped=199331
+rxaudit: rx#202124 pcoff=0x000ac520 popped=199332
+rxaudit: rx#202125 pcoff=0x000ac520 popped=199333
+rxaudit: rx#202126 pcoff=0x000ac520 popped=199334
+rxaudit: rx#202127 pcoff=0x000ac520 popped=199335
+rxaudit: rx#202128 pcoff=0x000ac520 popped=199336
+rxaudit: rx#202129 pcoff=0x000ac520 popped=199337
+rxaudit: rx#202130 pcoff=0x000ac520 popped=199338
+rxaudit: rx#202131 pcoff=0x000ac520 popped=199339
+rxaudit: rx#202132 pcoff=0x000ac520 popped=199340
+rxaudit: rx#202133 pcoff=0x000ac520 popped=199341
+rxaudit: rx#202134 pcoff=0x000ac520 popped=199342
+rxaudit: rx#202135 pcoff=0x000ac520 popped=199343
+rxaudit: rx#202136 pcoff=0x000ac520 popped=199344
+rxaudit: rx#202137 pcoff=0x000ac520 popped=199344

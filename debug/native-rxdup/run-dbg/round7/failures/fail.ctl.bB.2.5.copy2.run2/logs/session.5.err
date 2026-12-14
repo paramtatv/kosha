@@ -1,0 +1,40 @@
+args: not handed over — no argument interface in this image: the SASARGV tag (0x56475241534153) appears at no word. It was built without the argument globals — declare them, or do not pass arguments
+socket: listening on 127.0.0.1:63907
+socket: accepted 127.0.0.1:63914
+socket: the listener is closed; a second client is refused at connect
+halt: Finisher { value: 21845, status: Some(0) }
+socket: 55325 octets received in 607 records, 19279 sent, sent sha256 @YANTRA_SOCK_SENT@
+rxaudit: nexts=55922 rx=55923 popped=55315 anomalies=1 lastnextpcoff=0x000ac508 lastnext_popped=55314
+rxaudit: ANOMALY (RX load with no NEXT since the previous RX) pcoff=0x000ac520 popped=55301 lastnextpcoff=0x000ac508 nexts=55908
+rxaudit: rx#55892 pcoff=0x000ac520 popped=55285
+rxaudit: rx#55893 pcoff=0x000ac520 popped=55286
+rxaudit: rx#55894 pcoff=0x000ac520 popped=55287
+rxaudit: rx#55895 pcoff=0x000ac520 popped=55288
+rxaudit: rx#55896 pcoff=0x000ac520 popped=55289
+rxaudit: rx#55897 pcoff=0x000ac520 popped=55290
+rxaudit: rx#55898 pcoff=0x000ac520 popped=55291
+rxaudit: rx#55899 pcoff=0x000ac520 popped=55292
+rxaudit: rx#55900 pcoff=0x000ac520 popped=55293
+rxaudit: rx#55901 pcoff=0x000ac520 popped=55294
+rxaudit: rx#55902 pcoff=0x000ac520 popped=55295
+rxaudit: rx#55903 pcoff=0x000ac520 popped=55296
+rxaudit: rx#55904 pcoff=0x000ac520 popped=55297
+rxaudit: rx#55905 pcoff=0x000ac520 popped=55298
+rxaudit: rx#55906 pcoff=0x000ac520 popped=55299
+rxaudit: rx#55907 pcoff=0x000ac520 popped=55300
+rxaudit: rx#55908 pcoff=0x000ac520 popped=55301
+rxaudit: rx#55909 pcoff=0x000ac520 popped=55301
+rxaudit: rx#55910 pcoff=0x000ac520 popped=55302
+rxaudit: rx#55911 pcoff=0x000ac520 popped=55303
+rxaudit: rx#55912 pcoff=0x000ac520 popped=55304
+rxaudit: rx#55913 pcoff=0x000ac520 popped=55305
+rxaudit: rx#55914 pcoff=0x000ac520 popped=55306
+rxaudit: rx#55915 pcoff=0x000ac520 popped=55307
+rxaudit: rx#55916 pcoff=0x000ac520 popped=55308
+rxaudit: rx#55917 pcoff=0x000ac520 popped=55309
+rxaudit: rx#55918 pcoff=0x000ac520 popped=55310
+rxaudit: rx#55919 pcoff=0x000ac520 popped=55311
+rxaudit: rx#55920 pcoff=0x000ac520 popped=55312
+rxaudit: rx#55921 pcoff=0x000ac520 popped=55313
+rxaudit: rx#55922 pcoff=0x000ac520 popped=55314
+rxaudit: rx#55923 pcoff=0x000ac520 popped=55315

@@ -1,0 +1,18 @@
+pgbench (17.12 (Homebrew), server 17.0)
+pgbench: error: client 0 aborted in command 6 (SQL) of script 0; perhaps the backend died while processing
+pgbench: error: client 5 script 0 aborted in command 5 query 0: ERROR:  statement not supported
+transaction type: ~/SassemblyDemo/kosha_work/r7/A/rel1/upd.sql
+scaling factor: 1
+query mode: simple
+number of clients: 7
+number of threads: 7
+maximum number of tries: 1
+number of transactions per client: 300
+number of transactions actually processed: 1884/2100
+number of failed transactions: 0 (0.000%)
+number of serialization failures: 0 (0.000%)
+number of deadlock failures: 0 (0.000%)
+latency average = 29.042 ms
+initial connection time = 36.557 ms
+tps = 241.034298 (without initial connection time)
+pgbench: error: Run was aborted; the above results are incomplete.

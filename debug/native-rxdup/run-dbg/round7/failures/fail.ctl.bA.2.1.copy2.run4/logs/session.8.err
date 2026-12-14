@@ -1,0 +1,40 @@
+args: not handed over — no argument interface in this image: the SASARGV tag (0x56475241534153) appears at no word. It was built without the argument globals — declare them, or do not pass arguments
+socket: listening on 127.0.0.1:64177
+socket: accepted 127.0.0.1:64180
+socket: the listener is closed; a second client is refused at connect
+halt: Finisher { value: 21845, status: Some(0) }
+socket: 18551 octets received in 197 records, 6429 sent, sent sha256 @YANTRA_SOCK_SENT@
+rxaudit: nexts=18737 rx=18738 popped=18540 anomalies=1 lastnextpcoff=0x000ac508 lastnext_popped=18539
+rxaudit: ANOMALY (RX load with no NEXT since the previous RX) pcoff=0x000ac520 popped=18524 lastnextpcoff=0x000ac508 nexts=18720
+rxaudit: rx#18707 pcoff=0x000ac520 popped=18511
+rxaudit: rx#18708 pcoff=0x000ac520 popped=18512
+rxaudit: rx#18709 pcoff=0x000ac520 popped=18513
+rxaudit: rx#18710 pcoff=0x000ac520 popped=18514
+rxaudit: rx#18711 pcoff=0x000ac520 popped=18515
+rxaudit: rx#18712 pcoff=0x000ac520 popped=18516
+rxaudit: rx#18713 pcoff=0x000ac520 popped=18517
+rxaudit: rx#18714 pcoff=0x000ac520 popped=18518
+rxaudit: rx#18715 pcoff=0x000ac520 popped=18519
+rxaudit: rx#18716 pcoff=0x000ac520 popped=18520
+rxaudit: rx#18717 pcoff=0x000ac520 popped=18521
+rxaudit: rx#18718 pcoff=0x000ac520 popped=18522
+rxaudit: rx#18719 pcoff=0x000ac520 popped=18523
+rxaudit: rx#18720 pcoff=0x000ac520 popped=18524
+rxaudit: rx#18721 pcoff=0x000ac520 popped=18524
+rxaudit: rx#18722 pcoff=0x000ac520 popped=18525
+rxaudit: rx#18723 pcoff=0x000ac520 popped=18526
+rxaudit: rx#18724 pcoff=0x000ac520 popped=18527
+rxaudit: rx#18725 pcoff=0x000ac520 popped=18528
+rxaudit: rx#18726 pcoff=0x000ac520 popped=18529
+rxaudit: rx#18727 pcoff=0x000ac520 popped=18530
+rxaudit: rx#18728 pcoff=0x000ac520 popped=18531
+rxaudit: rx#18729 pcoff=0x000ac520 popped=18532
+rxaudit: rx#18730 pcoff=0x000ac520 popped=18533
+rxaudit: rx#18731 pcoff=0x000ac520 popped=18534
+rxaudit: rx#18732 pcoff=0x000ac520 popped=18535
+rxaudit: rx#18733 pcoff=0x000ac520 popped=18536
+rxaudit: rx#18734 pcoff=0x000ac520 popped=18537
+rxaudit: rx#18735 pcoff=0x000ac520 popped=18538
+rxaudit: rx#18736 pcoff=0x000ac520 popped=18538
+rxaudit: rx#18737 pcoff=0x000ac520 popped=18539
+rxaudit: rx#18738 pcoff=0x000ac520 popped=18540

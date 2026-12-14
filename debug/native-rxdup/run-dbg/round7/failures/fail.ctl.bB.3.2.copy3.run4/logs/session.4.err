@@ -1,0 +1,41 @@
+args: not handed over — no argument interface in this image: the SASARGV tag (0x56475241534153) appears at no word. It was built without the argument globals — declare them, or do not pass arguments
+socket: listening on 127.0.0.1:60283
+socket: accepted 127.0.0.1:60310
+socket: the listener is closed; a second client is refused at connect
+halt: Wait { pc: 2148189580 }
+socket: 137073 octets received in 1777 records, 50605 sent, sent sha256 @YANTRA_SOCK_SENT@
+events: REFUSED — the socket was IDLE for more than 30 s at wait index 1777 (the store at pc 0x800ac58c): nothing arrived and the peer did not close (W-377)
+rxaudit: nexts=138851 rx=138852 popped=137073 anomalies=1 lastnextpcoff=0x000ac508 lastnext_popped=137073
+rxaudit: ANOMALY (RX load with no NEXT since the previous RX) pcoff=0x000ac520 popped=136830 lastnextpcoff=0x000ac508 nexts=138606
+rxaudit: rx#138821 pcoff=0x000ac520 popped=137043
+rxaudit: rx#138822 pcoff=0x000ac520 popped=137044
+rxaudit: rx#138823 pcoff=0x000ac520 popped=137045
+rxaudit: rx#138824 pcoff=0x000ac520 popped=137046
+rxaudit: rx#138825 pcoff=0x000ac520 popped=137047
+rxaudit: rx#138826 pcoff=0x000ac520 popped=137048
+rxaudit: rx#138827 pcoff=0x000ac520 popped=137049
+rxaudit: rx#138828 pcoff=0x000ac520 popped=137050
+rxaudit: rx#138829 pcoff=0x000ac520 popped=137051
+rxaudit: rx#138830 pcoff=0x000ac520 popped=137052
+rxaudit: rx#138831 pcoff=0x000ac520 popped=137053
+rxaudit: rx#138832 pcoff=0x000ac520 popped=137054
+rxaudit: rx#138833 pcoff=0x000ac520 popped=137055
+rxaudit: rx#138834 pcoff=0x000ac520 popped=137056
+rxaudit: rx#138835 pcoff=0x000ac520 popped=137057
+rxaudit: rx#138836 pcoff=0x000ac520 popped=137058
+rxaudit: rx#138837 pcoff=0x000ac520 popped=137059
+rxaudit: rx#138838 pcoff=0x000ac520 popped=137060
+rxaudit: rx#138839 pcoff=0x000ac520 popped=137061
+rxaudit: rx#138840 pcoff=0x000ac520 popped=137062
+rxaudit: rx#138841 pcoff=0x000ac520 popped=137063
+rxaudit: rx#138842 pcoff=0x000ac520 popped=137064
+rxaudit: rx#138843 pcoff=0x000ac520 popped=137065
+rxaudit: rx#138844 pcoff=0x000ac520 popped=137066
+rxaudit: rx#138845 pcoff=0x000ac520 popped=137067
+rxaudit: rx#138846 pcoff=0x000ac520 popped=137068
+rxaudit: rx#138847 pcoff=0x000ac520 popped=137069
+rxaudit: rx#138848 pcoff=0x000ac520 popped=137070
+rxaudit: rx#138849 pcoff=0x000ac520 popped=137071
+rxaudit: rx#138850 pcoff=0x000ac520 popped=137072
+rxaudit: rx#138851 pcoff=0x000ac520 popped=137073
+rxaudit: rx#138852 pcoff=0x000ac520 popped=137073

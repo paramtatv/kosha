@@ -1,0 +1,13 @@
+round 7 (ACTION-KOSHA-7, 1c25aad) - 2026-12-14 08:59Z-09:39Z, Kosha Mac (same host as round 6)
+arm  phase copies runs fail  sessions anomalous-sessions  sessions-without-audit-line
+fix  A     3      150  0     1500     0                   1
+fix  B     3      150  0     1500     0                   2
+ctl  A     3      150  14    1500     14 (13 runs)        0
+ctl  B     3      150  10    1500     11 (11 runs)        0
+fix  total        300  0     3000     0                   3
+ctl  total        300  24    3000     25 (24 runs)        0
+Fisher exact two-sided, 0/300 vs 24/300 failed runs: p = 7.4e-08
+every control anomaly: anomalies=1; 24 at RX pcoff 0xac520 after the last NEXT at 0xac508, 1 at RX 0xdd2e8 after NEXT 0xdd2cc (fail.ctl.bA.1.2.copy1.run2 session 6)
+control: 23 failing runs had an anomaly; 1 failing run had none (fail.ctl.bA.2.7.copy2.run8: session 3 halted Wait, IDLE > 30 s at wait index 594, store pc 0x800ac58c - the round-5 hang); 1 passing run had an anomaly (ctl bB.1.10 copy1 run3 session.10, the run's last session; audit line in audit-lines/B.txt, files not kept)
+phase A control failed 14 (> 1), so phase B stayed at 3 copies
+sockq.sh (Sassembly origin/main 2f8d46cb), 3 runs per translator beside phase B: fix rc 0,0,0; ctl rc 0,0,0 (all PASS)

@@ -1,0 +1,40 @@
+args: not handed over — no argument interface in this image: the SASARGV tag (0x56475241534153) appears at no word. It was built without the argument globals — declare them, or do not pass arguments
+socket: listening on 127.0.0.1:51805
+socket: accepted 127.0.0.1:51816
+socket: the listener is closed; a second client is refused at connect
+halt: Finisher { value: 21845, status: Some(0) }
+socket: 154290 octets received in 2082 records, 59029 sent, sent sha256 @YANTRA_SOCK_SENT@
+rxaudit: nexts=156364 rx=156365 popped=154282 anomalies=1 lastnextpcoff=0x000ac508 lastnext_popped=154281
+rxaudit: ANOMALY (RX load with no NEXT since the previous RX) pcoff=0x000ac520 popped=154274 lastnextpcoff=0x000ac508 nexts=156356
+rxaudit: rx#156334 pcoff=0x000ac520 popped=154252
+rxaudit: rx#156335 pcoff=0x000ac520 popped=154253
+rxaudit: rx#156336 pcoff=0x000ac520 popped=154254
+rxaudit: rx#156337 pcoff=0x000ac520 popped=154255
+rxaudit: rx#156338 pcoff=0x000ac520 popped=154256
+rxaudit: rx#156339 pcoff=0x000ac520 popped=154257
+rxaudit: rx#156340 pcoff=0x000ac520 popped=154258
+rxaudit: rx#156341 pcoff=0x000ac520 popped=154259
+rxaudit: rx#156342 pcoff=0x000ac520 popped=154260
+rxaudit: rx#156343 pcoff=0x000ac520 popped=154261
+rxaudit: rx#156344 pcoff=0x000ac520 popped=154262
+rxaudit: rx#156345 pcoff=0x000ac520 popped=154263
+rxaudit: rx#156346 pcoff=0x000ac520 popped=154264
+rxaudit: rx#156347 pcoff=0x000ac520 popped=154265
+rxaudit: rx#156348 pcoff=0x000ac520 popped=154266
+rxaudit: rx#156349 pcoff=0x000ac520 popped=154267
+rxaudit: rx#156350 pcoff=0x000ac520 popped=154268
+rxaudit: rx#156351 pcoff=0x000ac520 popped=154269
+rxaudit: rx#156352 pcoff=0x000ac520 popped=154270
+rxaudit: rx#156353 pcoff=0x000ac520 popped=154271
+rxaudit: rx#156354 pcoff=0x000ac520 popped=154272
+rxaudit: rx#156355 pcoff=0x000ac520 popped=154273
+rxaudit: rx#156356 pcoff=0x000ac520 popped=154274
+rxaudit: rx#156357 pcoff=0x000ac520 popped=154274
+rxaudit: rx#156358 pcoff=0x000ac520 popped=154275
+rxaudit: rx#156359 pcoff=0x000ac520 popped=154276
+rxaudit: rx#156360 pcoff=0x000ac520 popped=154277
+rxaudit: rx#156361 pcoff=0x000ac520 popped=154278
+rxaudit: rx#156362 pcoff=0x000ac520 popped=154279
+rxaudit: rx#156363 pcoff=0x000ac520 popped=154280
+rxaudit: rx#156364 pcoff=0x000ac520 popped=154281
+rxaudit: rx#156365 pcoff=0x000ac520 popped=154282

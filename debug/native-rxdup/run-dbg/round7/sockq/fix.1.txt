@@ -1,0 +1,9 @@
+ok   nat: echo == stream (152941 octets)
+ok   nat: event log (every read) == stream
+ok   nat: 152941 octets received
+ok   ora: echo == stream (152941 octets)
+ok   ora: event log (every read) == stream
+ok   ora: 152941 octets received
+ok   native echo == oracle echo
+ok   control: mutated echo detected
+PASS

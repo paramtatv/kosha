@@ -1,0 +1,13 @@
+pgbench (17.12 (Homebrew), server 17.0)
+transaction type: ~/SassemblyDemo/kosha_work/r7/B/rel2/ins.sql
+scaling factor: 1
+query mode: simple
+number of clients: 1
+number of threads: 1
+maximum number of tries: 1
+number of transactions per client: 1
+number of transactions actually processed: 1/1
+number of failed transactions: 0 (0.000%)
+latency average = 40221.602 ms
+initial connection time = 38.405 ms
+tps = 0.024862 (without initial connection time)

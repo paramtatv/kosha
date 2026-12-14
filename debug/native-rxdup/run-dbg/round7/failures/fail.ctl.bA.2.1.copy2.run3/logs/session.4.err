@@ -1,0 +1,39 @@
+args: not handed over — no argument interface in this image: the SASARGV tag (0x56475241534153) appears at no word. It was built without the argument globals — declare them, or do not pass arguments
+socket: listening on 127.0.0.1:64062
+socket: accepted 127.0.0.1:64072
+socket: the listener is closed; a second client is refused at connect
+halt: Finisher { value: 21845, status: Some(0) }
+socket: 206785 octets received in 3120 records, 86896 sent, sent sha256 @YANTRA_SOCK_SENT@
+rxaudit: nexts=209905 rx=209905 popped=206785 anomalies=0 lastnextpcoff=0x000ac508 lastnext_popped=206784
+rxaudit: rx#209874 pcoff=0x000ac520 popped=206757
+rxaudit: rx#209875 pcoff=0x000ac520 popped=206758
+rxaudit: rx#209876 pcoff=0x000ac520 popped=206759
+rxaudit: rx#209877 pcoff=0x000ac520 popped=206760
+rxaudit: rx#209878 pcoff=0x000ac520 popped=206761
+rxaudit: rx#209879 pcoff=0x000ac520 popped=206762
+rxaudit: rx#209880 pcoff=0x000dd2e8 popped=206763
+rxaudit: rx#209881 pcoff=0x000dd2e8 popped=206764
+rxaudit: rx#209882 pcoff=0x000dd2e8 popped=206765
+rxaudit: rx#209883 pcoff=0x000dd2e8 popped=206766
+rxaudit: rx#209884 pcoff=0x000dd2e8 popped=206767
+rxaudit: rx#209885 pcoff=0x000dd2e8 popped=206768
+rxaudit: rx#209886 pcoff=0x000dd2e8 popped=206769
+rxaudit: rx#209887 pcoff=0x000dd2e8 popped=206770
+rxaudit: rx#209888 pcoff=0x00052b88 popped=206770
+rxaudit: rx#209889 pcoff=0x00052b88 popped=206771
+rxaudit: rx#209890 pcoff=0x00052b88 popped=206772
+rxaudit: rx#209891 pcoff=0x00052b88 popped=206773
+rxaudit: rx#209892 pcoff=0x00052b88 popped=206774
+rxaudit: rx#209893 pcoff=0x00052b88 popped=206775
+rxaudit: rx#209894 pcoff=0x00052b88 popped=206775
+rxaudit: rx#209895 pcoff=0x00052b88 popped=206776
+rxaudit: rx#209896 pcoff=0x00052b88 popped=206777
+rxaudit: rx#209897 pcoff=0x00052b88 popped=206778
+rxaudit: rx#209898 pcoff=0x00052b88 popped=206779
+rxaudit: rx#209899 pcoff=0x00052b88 popped=206780
+rxaudit: rx#209900 pcoff=0x000ac520 popped=206780
+rxaudit: rx#209901 pcoff=0x000ac520 popped=206781
+rxaudit: rx#209902 pcoff=0x000ac520 popped=206782
+rxaudit: rx#209903 pcoff=0x000ac520 popped=206783
+rxaudit: rx#209904 pcoff=0x000ac520 popped=206784
+rxaudit: rx#209905 pcoff=0x000ac520 popped=206785

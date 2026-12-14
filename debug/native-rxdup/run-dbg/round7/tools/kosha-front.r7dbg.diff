@@ -1,0 +1,23 @@
+--- ../a6dbg/scripts/kosha-front	2026-12-14 02:57:25
++++ kosha-front	2026-12-14 14:28:43
+@@ -1794,16 +1794,20 @@
+             errors.close()
+         with self.children_lock:
+             self.children.add(proc)
++        sys.stderr.write("kosha-front: r7dbg spawn session %d pid %d\n" % (serial, proc.pid)); sys.stderr.flush()
+         return proc, port
+ 
+     def reap(self, proc, wait=2):
+         if proc is None:
+             return
++        killed = False
+         try:
+             proc.wait(timeout=wait)
+         except subprocess.TimeoutExpired:
++            killed = True
+             proc.kill()
+             proc.wait()
++        sys.stderr.write("kosha-front: r7dbg reap pid %d rc %s killed %s\n" % (proc.pid, proc.returncode, killed)); sys.stderr.flush()
+         with self.children_lock:
+             self.children.discard(proc)
+ 

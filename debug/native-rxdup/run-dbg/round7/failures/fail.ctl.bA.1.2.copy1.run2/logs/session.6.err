@@ -1,0 +1,40 @@
+args: not handed over — no argument interface in this image: the SASARGV tag (0x56475241534153) appears at no word. It was built without the argument globals — declare them, or do not pass arguments
+socket: listening on 127.0.0.1:64674
+socket: accepted 127.0.0.1:64685
+socket: the listener is closed; a second client is refused at connect
+halt: Finisher { value: 21845, status: Some(0) }
+socket: 165294 octets received in 2295 records, 63879 sent, sent sha256 @YANTRA_SOCK_SENT@
+rxaudit: nexts=167589 rx=167590 popped=165294 anomalies=1 lastnextpcoff=0x000ac508 lastnext_popped=165293
+rxaudit: ANOMALY (RX load with no NEXT since the previous RX) pcoff=0x000dd2e8 popped=165266 lastnextpcoff=0x000dd2cc nexts=167561
+rxaudit: rx#167559 pcoff=0x000dd2e8 popped=165264
+rxaudit: rx#167560 pcoff=0x000dd2e8 popped=165265
+rxaudit: rx#167561 pcoff=0x000dd2e8 popped=165266
+rxaudit: rx#167562 pcoff=0x000dd2e8 popped=165266
+rxaudit: rx#167563 pcoff=0x000dd2e8 popped=165267
+rxaudit: rx#167564 pcoff=0x000dd2e8 popped=165268
+rxaudit: rx#167565 pcoff=0x000dd2e8 popped=165269
+rxaudit: rx#167566 pcoff=0x000dd2e8 popped=165270
+rxaudit: rx#167567 pcoff=0x000dd2e8 popped=165271
+rxaudit: rx#167568 pcoff=0x000dd2e8 popped=165272
+rxaudit: rx#167569 pcoff=0x000dd2e8 popped=165273
+rxaudit: rx#167570 pcoff=0x000dd2e8 popped=165274
+rxaudit: rx#167571 pcoff=0x000dd2e8 popped=165275
+rxaudit: rx#167572 pcoff=0x000dd2e8 popped=165276
+rxaudit: rx#167573 pcoff=0x000dd2e8 popped=165277
+rxaudit: rx#167574 pcoff=0x000dd2e8 popped=165278
+rxaudit: rx#167575 pcoff=0x000dd2e8 popped=165279
+rxaudit: rx#167576 pcoff=0x000dd2e8 popped=165280
+rxaudit: rx#167577 pcoff=0x000dd2e8 popped=165281
+rxaudit: rx#167578 pcoff=0x000dd2e8 popped=165282
+rxaudit: rx#167579 pcoff=0x000dd2e8 popped=165283
+rxaudit: rx#167580 pcoff=0x000dd2e8 popped=165284
+rxaudit: rx#167581 pcoff=0x000dd2e8 popped=165285
+rxaudit: rx#167582 pcoff=0x000dd2e8 popped=165286
+rxaudit: rx#167583 pcoff=0x000dd2e8 popped=165287
+rxaudit: rx#167584 pcoff=0x000dd2e8 popped=165288
+rxaudit: rx#167585 pcoff=0x000dd2e8 popped=165289
+rxaudit: rx#167586 pcoff=0x000dd2e8 popped=165290
+rxaudit: rx#167587 pcoff=0x000dd2e8 popped=165291
+rxaudit: rx#167588 pcoff=0x000dd2e8 popped=165292
+rxaudit: rx#167589 pcoff=0x000dd2e8 popped=165293
+rxaudit: rx#167590 pcoff=0x000ac520 popped=165294

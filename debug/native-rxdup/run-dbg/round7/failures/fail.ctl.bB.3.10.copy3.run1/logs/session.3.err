@@ -1,0 +1,41 @@
+args: not handed over — no argument interface in this image: the SASARGV tag (0x56475241534153) appears at no word. It was built without the argument globals — declare them, or do not pass arguments
+socket: listening on 127.0.0.1:52874
+socket: accepted 127.0.0.1:52888
+socket: the listener is closed; a second client is refused at connect
+halt: Wait { pc: 2148189580 }
+socket: 170202 octets received in 2354 records, 66807 sent, sent sha256 @YANTRA_SOCK_SENT@
+events: REFUSED — the socket was IDLE for more than 30 s at wait index 2354 (the store at pc 0x800ac58c): nothing arrived and the peer did not close (W-377)
+rxaudit: nexts=172557 rx=172558 popped=170202 anomalies=1 lastnextpcoff=0x000ac508 lastnext_popped=170202
+rxaudit: ANOMALY (RX load with no NEXT since the previous RX) pcoff=0x000ac520 popped=170137 lastnextpcoff=0x000ac508 nexts=172490
+rxaudit: rx#172527 pcoff=0x000ac520 popped=170173
+rxaudit: rx#172528 pcoff=0x000ac520 popped=170174
+rxaudit: rx#172529 pcoff=0x000ac520 popped=170175
+rxaudit: rx#172530 pcoff=0x000ac520 popped=170176
+rxaudit: rx#172531 pcoff=0x000ac520 popped=170177
+rxaudit: rx#172532 pcoff=0x000ac520 popped=170178
+rxaudit: rx#172533 pcoff=0x000ac520 popped=170179
+rxaudit: rx#172534 pcoff=0x000ac520 popped=170180
+rxaudit: rx#172535 pcoff=0x000ac520 popped=170181
+rxaudit: rx#172536 pcoff=0x000ac520 popped=170182
+rxaudit: rx#172537 pcoff=0x000ac520 popped=170183
+rxaudit: rx#172538 pcoff=0x000ac520 popped=170184
+rxaudit: rx#172539 pcoff=0x000ac520 popped=170185
+rxaudit: rx#172540 pcoff=0x000ac520 popped=170186
+rxaudit: rx#172541 pcoff=0x000ac520 popped=170187
+rxaudit: rx#172542 pcoff=0x000ac520 popped=170188
+rxaudit: rx#172543 pcoff=0x000ac520 popped=170189
+rxaudit: rx#172544 pcoff=0x000ac520 popped=170189
+rxaudit: rx#172545 pcoff=0x000ac520 popped=170190
+rxaudit: rx#172546 pcoff=0x000ac520 popped=170191
+rxaudit: rx#172547 pcoff=0x000ac520 popped=170192
+rxaudit: rx#172548 pcoff=0x000ac520 popped=170193
+rxaudit: rx#172549 pcoff=0x000ac520 popped=170194
+rxaudit: rx#172550 pcoff=0x000ac520 popped=170195
+rxaudit: rx#172551 pcoff=0x000ac520 popped=170196
+rxaudit: rx#172552 pcoff=0x000ac520 popped=170197
+rxaudit: rx#172553 pcoff=0x000ac520 popped=170198
+rxaudit: rx#172554 pcoff=0x000ac520 popped=170199
+rxaudit: rx#172555 pcoff=0x000ac520 popped=170200
+rxaudit: rx#172556 pcoff=0x000ac520 popped=170201
+rxaudit: rx#172557 pcoff=0x000ac520 popped=170202
+rxaudit: rx#172558 pcoff=0x000ac520 popped=170202

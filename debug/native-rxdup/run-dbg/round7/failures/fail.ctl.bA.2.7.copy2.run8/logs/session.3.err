@@ -1,0 +1,40 @@
+args: not handed over — no argument interface in this image: the SASARGV tag (0x56475241534153) appears at no word. It was built without the argument globals — declare them, or do not pass arguments
+socket: listening on 127.0.0.1:54725
+socket: accepted 127.0.0.1:54741
+socket: the listener is closed; a second client is refused at connect
+halt: Wait { pc: 2148189580 }
+socket: 53154 octets received in 594 records, 11003 sent, sent sha256 @YANTRA_SOCK_SENT@
+events: REFUSED — the socket was IDLE for more than 30 s at wait index 594 (the store at pc 0x800ac58c): nothing arrived and the peer did not close (W-377)
+rxaudit: nexts=53749 rx=53749 popped=53154 anomalies=0 lastnextpcoff=0x000ac508 lastnext_popped=53154
+rxaudit: rx#53718 pcoff=0x000dd2e8 popped=53126
+rxaudit: rx#53719 pcoff=0x000dd2e8 popped=53127
+rxaudit: rx#53720 pcoff=0x000dd2e8 popped=53128
+rxaudit: rx#53721 pcoff=0x000dd2e8 popped=53129
+rxaudit: rx#53722 pcoff=0x000dd2e8 popped=53130
+rxaudit: rx#53723 pcoff=0x000dd2e8 popped=53131
+rxaudit: rx#53724 pcoff=0x000dd2e8 popped=53132
+rxaudit: rx#53725 pcoff=0x000dd2e8 popped=53133
+rxaudit: rx#53726 pcoff=0x000dd2e8 popped=53134
+rxaudit: rx#53727 pcoff=0x000dd2e8 popped=53135
+rxaudit: rx#53728 pcoff=0x000dd2e8 popped=53136
+rxaudit: rx#53729 pcoff=0x000dd2e8 popped=53137
+rxaudit: rx#53730 pcoff=0x000dd2e8 popped=53138
+rxaudit: rx#53731 pcoff=0x000dd2e8 popped=53139
+rxaudit: rx#53732 pcoff=0x000dd2e8 popped=53140
+rxaudit: rx#53733 pcoff=0x000dd2e8 popped=53141
+rxaudit: rx#53734 pcoff=0x000dd2e8 popped=53142
+rxaudit: rx#53735 pcoff=0x000dd2e8 popped=53143
+rxaudit: rx#53736 pcoff=0x000dd2e8 popped=53144
+rxaudit: rx#53737 pcoff=0x00052b88 popped=53144
+rxaudit: rx#53738 pcoff=0x00052b88 popped=53145
+rxaudit: rx#53739 pcoff=0x00052b88 popped=53146
+rxaudit: rx#53740 pcoff=0x00052b88 popped=53147
+rxaudit: rx#53741 pcoff=0x00052b88 popped=53148
+rxaudit: rx#53742 pcoff=0x00052b88 popped=53149
+rxaudit: rx#53743 pcoff=0x00052b88 popped=53149
+rxaudit: rx#53744 pcoff=0x00052b88 popped=53150
+rxaudit: rx#53745 pcoff=0x00052b88 popped=53151
+rxaudit: rx#53746 pcoff=0x00052b88 popped=53152
+rxaudit: rx#53747 pcoff=0x00052b88 popped=53153
+rxaudit: rx#53748 pcoff=0x00052b88 popped=53154
+rxaudit: rx#53749 pcoff=0x000ac520 popped=53154

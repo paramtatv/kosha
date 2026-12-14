@@ -1,0 +1,39 @@
+args: not handed over — no argument interface in this image: the SASARGV tag (0x56475241534153) appears at no word. It was built without the argument globals — declare them, or do not pass arguments
+socket: listening on 127.0.0.1:53056
+socket: accepted 127.0.0.1:53061
+socket: the listener is closed; a second client is refused at connect
+halt: Finisher { value: 21845, status: Some(0) }
+socket: 69 octets received in 3 records, 54 sent, sent sha256 @YANTRA_SOCK_SENT@
+rxaudit: nexts=72 rx=72 popped=69 anomalies=0 lastnextpcoff=0x000ac508 lastnext_popped=68
+rxaudit: rx#41 pcoff=0x000ac520 popped=39
+rxaudit: rx#42 pcoff=0x000ac520 popped=40
+rxaudit: rx#43 pcoff=0x000ac520 popped=41
+rxaudit: rx#44 pcoff=0x000ac520 popped=42
+rxaudit: rx#45 pcoff=0x000ac520 popped=43
+rxaudit: rx#46 pcoff=0x000ac520 popped=44
+rxaudit: rx#47 pcoff=0x000ac520 popped=45
+rxaudit: rx#48 pcoff=0x000ac520 popped=46
+rxaudit: rx#49 pcoff=0x000ac520 popped=47
+rxaudit: rx#50 pcoff=0x000ac520 popped=48
+rxaudit: rx#51 pcoff=0x000ac520 popped=49
+rxaudit: rx#52 pcoff=0x000ac520 popped=50
+rxaudit: rx#53 pcoff=0x000ac520 popped=51
+rxaudit: rx#54 pcoff=0x000ac520 popped=52
+rxaudit: rx#55 pcoff=0x000ac520 popped=53
+rxaudit: rx#56 pcoff=0x000ac520 popped=54
+rxaudit: rx#57 pcoff=0x000ac520 popped=55
+rxaudit: rx#58 pcoff=0x000ac520 popped=56
+rxaudit: rx#59 pcoff=0x000ac520 popped=57
+rxaudit: rx#60 pcoff=0x000ac520 popped=58
+rxaudit: rx#61 pcoff=0x000ac520 popped=59
+rxaudit: rx#62 pcoff=0x000ac520 popped=60
+rxaudit: rx#63 pcoff=0x000ac520 popped=61
+rxaudit: rx#64 pcoff=0x000ac520 popped=62
+rxaudit: rx#65 pcoff=0x000ac520 popped=63
+rxaudit: rx#66 pcoff=0x000ac520 popped=64
+rxaudit: rx#67 pcoff=0x000ac520 popped=64
+rxaudit: rx#68 pcoff=0x000ac520 popped=65
+rxaudit: rx#69 pcoff=0x000ac520 popped=66
+rxaudit: rx#70 pcoff=0x000ac520 popped=67
+rxaudit: rx#71 pcoff=0x000ac520 popped=68
+rxaudit: rx#72 pcoff=0x000ac520 popped=69

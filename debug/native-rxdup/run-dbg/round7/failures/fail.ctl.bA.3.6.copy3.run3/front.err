@@ -1,0 +1,24 @@
+kosha-front: listening on 127.0.0.1:19983 -> 127.0.0.1:5432 (TLS off, address signing off, one server process per session)
+kosha-front: server processes run natively (Sassembly v1.2.2 at ~/SassemblyDemo/kosha_work/r7/../r6/pkgctl/lib)
+kosha-front: up to 8 sessions at once, each in its own server process; single SELECTs share the turn, transactions overlap on row locks, COMMIT holds it alone
+kosha-front: files changed in the last 10 ms are compared by content at the next look (file clock fine)
+kosha-front: r7dbg spawn session 1 pid 83484
+kosha-front: r7dbg spawn session 2 pid 83487
+kosha-front: r7dbg reap pid 83484 rc 0 killed False
+kosha-front: r7dbg reap pid 83487 rc 0 killed False
+kosha-front: r7dbg spawn session 5 pid 83488
+kosha-front: r7dbg spawn session 3 pid 83489
+kosha-front: r7dbg spawn session 4 pid 83491
+kosha-front: r7dbg spawn session 6 pid 83490
+kosha-front: r7dbg spawn session 9 pid 83492
+kosha-front: r7dbg spawn session 7 pid 83493
+kosha-front: r7dbg spawn session 8 pid 83494
+kosha-front: r7dbg spawn session 10 pid 83495
+kosha-front: session 7: server process closed the connection
+kosha-front: r7dbg reap pid 83493 rc 1 killed False
+kosha-front: r7dbg reap pid 83495 rc 0 killed False
+kosha-front: r7dbg reap pid 83492 rc 0 killed False
+kosha-front: r7dbg reap pid 83490 rc 0 killed False
+kosha-front: r7dbg reap pid 83491 rc 0 killed False
+kosha-front: r7dbg reap pid 83494 rc 0 killed False
+kosha-front: r7dbg reap pid 83488 rc 0 killed False

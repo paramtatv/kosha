@@ -1,0 +1,17 @@
+pgbench (17.12 (Homebrew), server 17.0)
+pgbench: error: client 3 script 0 aborted in command 7 query 0: FATAL:  terminating connection: the server process of this session has ended (it may have spent its instruction budget, --steps 1000000000000)
+transaction type: ~/SassemblyDemo/kosha_work/r7/A/rel1/upd.sql
+scaling factor: 1
+query mode: simple
+number of clients: 7
+number of threads: 7
+maximum number of tries: 1
+number of transactions per client: 300
+number of transactions actually processed: 1882/2100
+number of failed transactions: 4 (0.212%)
+number of serialization failures: 4 (0.212%)
+number of deadlock failures: 0 (0.000%)
+latency average = 141.933 ms (including failures)
+initial connection time = 39.567 ms
+tps = 49.214504 (without initial connection time)
+pgbench: error: Run was aborted; the above results are incomplete.

@@ -1,0 +1,41 @@
+args: not handed over — no argument interface in this image: the SASARGV tag (0x56475241534153) appears at no word. It was built without the argument globals — declare them, or do not pass arguments
+socket: listening on 127.0.0.1:51065
+socket: accepted 127.0.0.1:51074
+socket: the listener is closed; a second client is refused at connect
+halt: Wait { pc: 2148189580 }
+socket: 171033 octets received in 2355 records, 65486 sent, sent sha256 @YANTRA_SOCK_SENT@
+events: REFUSED — the socket was IDLE for more than 30 s at wait index 2355 (the store at pc 0x800ac58c): nothing arrived and the peer did not close (W-377)
+rxaudit: nexts=173389 rx=173390 popped=171033 anomalies=1 lastnextpcoff=0x000ac508 lastnext_popped=171033
+rxaudit: ANOMALY (RX load with no NEXT since the previous RX) pcoff=0x000ac520 popped=170692 lastnextpcoff=0x000ac508 nexts=173046
+rxaudit: rx#173359 pcoff=0x000ac520 popped=171004
+rxaudit: rx#173360 pcoff=0x000ac520 popped=171005
+rxaudit: rx#173361 pcoff=0x000ac520 popped=171006
+rxaudit: rx#173362 pcoff=0x000ac520 popped=171007
+rxaudit: rx#173363 pcoff=0x000ac520 popped=171008
+rxaudit: rx#173364 pcoff=0x000ac520 popped=171009
+rxaudit: rx#173365 pcoff=0x000ac520 popped=171010
+rxaudit: rx#173366 pcoff=0x000ac520 popped=171011
+rxaudit: rx#173367 pcoff=0x000ac520 popped=171012
+rxaudit: rx#173368 pcoff=0x000ac520 popped=171013
+rxaudit: rx#173369 pcoff=0x000ac520 popped=171014
+rxaudit: rx#173370 pcoff=0x000ac520 popped=171015
+rxaudit: rx#173371 pcoff=0x000ac520 popped=171016
+rxaudit: rx#173372 pcoff=0x000ac520 popped=171017
+rxaudit: rx#173373 pcoff=0x000ac520 popped=171018
+rxaudit: rx#173374 pcoff=0x000ac520 popped=171019
+rxaudit: rx#173375 pcoff=0x000ac520 popped=171020
+rxaudit: rx#173376 pcoff=0x000ac520 popped=171021
+rxaudit: rx#173377 pcoff=0x000ac520 popped=171021
+rxaudit: rx#173378 pcoff=0x000ac520 popped=171022
+rxaudit: rx#173379 pcoff=0x000ac520 popped=171023
+rxaudit: rx#173380 pcoff=0x000ac520 popped=171024
+rxaudit: rx#173381 pcoff=0x000ac520 popped=171025
+rxaudit: rx#173382 pcoff=0x000ac520 popped=171026
+rxaudit: rx#173383 pcoff=0x000ac520 popped=171027
+rxaudit: rx#173384 pcoff=0x000ac520 popped=171028
+rxaudit: rx#173385 pcoff=0x000ac520 popped=171029
+rxaudit: rx#173386 pcoff=0x000ac520 popped=171030
+rxaudit: rx#173387 pcoff=0x000ac520 popped=171031
+rxaudit: rx#173388 pcoff=0x000ac520 popped=171032
+rxaudit: rx#173389 pcoff=0x000ac520 popped=171033
+rxaudit: rx#173390 pcoff=0x000ac520 popped=171033
