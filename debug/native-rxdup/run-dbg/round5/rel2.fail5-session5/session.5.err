@@ -1,0 +1,40 @@
+args: not handed over — no argument interface in this image: the SASARGV tag (0x56475241534153) appears at no word. It was built without the argument globals — declare them, or do not pass arguments
+socket: listening on 127.0.0.1:53590
+socket: accepted 127.0.0.1:53599
+socket: the listener is closed; a second client is refused at connect
+halt: Wait { pc: 2148189580 }
+socket: 63075 octets received in 726 records, 22681 sent, sent sha256 @YANTRA_SOCK_SENT@
+events: REFUSED — the socket was IDLE for more than 30 s at wait index 726 (the store at pc 0x800ac58c): nothing arrived and the peer did not close (W-377)
+rxaudit: nexts=63802 rx=63802 popped=63075 anomalies=0
+rxaudit: rx#63771 pcoff=0x000ac520 popped=63048
+rxaudit: rx#63772 pcoff=0x000ac520 popped=63049
+rxaudit: rx#63773 pcoff=0x000ac520 popped=63050
+rxaudit: rx#63774 pcoff=0x000ac520 popped=63051
+rxaudit: rx#63775 pcoff=0x000ac520 popped=63052
+rxaudit: rx#63776 pcoff=0x000ac520 popped=63052
+rxaudit: rx#63777 pcoff=0x000ac520 popped=63053
+rxaudit: rx#63778 pcoff=0x000ac520 popped=63054
+rxaudit: rx#63779 pcoff=0x000ac520 popped=63055
+rxaudit: rx#63780 pcoff=0x000ac520 popped=63056
+rxaudit: rx#63781 pcoff=0x000ac520 popped=63057
+rxaudit: rx#63782 pcoff=0x000dd2e8 popped=63058
+rxaudit: rx#63783 pcoff=0x000dd2e8 popped=63059
+rxaudit: rx#63784 pcoff=0x000dd2e8 popped=63060
+rxaudit: rx#63785 pcoff=0x000dd2e8 popped=63061
+rxaudit: rx#63786 pcoff=0x000dd2e8 popped=63062
+rxaudit: rx#63787 pcoff=0x000dd2e8 popped=63063
+rxaudit: rx#63788 pcoff=0x000dd2e8 popped=63064
+rxaudit: rx#63789 pcoff=0x000dd2e8 popped=63065
+rxaudit: rx#63790 pcoff=0x00052b88 popped=63065
+rxaudit: rx#63791 pcoff=0x00052b88 popped=63066
+rxaudit: rx#63792 pcoff=0x00052b88 popped=63067
+rxaudit: rx#63793 pcoff=0x00052b88 popped=63068
+rxaudit: rx#63794 pcoff=0x00052b88 popped=63069
+rxaudit: rx#63795 pcoff=0x00052b88 popped=63070
+rxaudit: rx#63796 pcoff=0x00052b88 popped=63070
+rxaudit: rx#63797 pcoff=0x00052b88 popped=63071
+rxaudit: rx#63798 pcoff=0x00052b88 popped=63072
+rxaudit: rx#63799 pcoff=0x00052b88 popped=63073
+rxaudit: rx#63800 pcoff=0x00052b88 popped=63074
+rxaudit: rx#63801 pcoff=0x00052b88 popped=63075
+rxaudit: rx#63802 pcoff=0x000ac520 popped=63075

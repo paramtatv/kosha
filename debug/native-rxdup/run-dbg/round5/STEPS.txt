@@ -1,0 +1,10 @@
+STEP 0a rc=0 stage1 compile of the unpatched translator source (b85b6b55ed10)
+STEP 0b rc=0 rebuilt translator == shipped translator.native (d578a2b98518827e)
+STEP 1a rc=0 dbgpatch2 dbgpatch2: wrote ~/SassemblyDemo/kosha_work/r5/out/w.JncgzF/anuvada.audit.t1 (HN 28, HR 116, HD 572 octets)
+STEP 1b rc=0 stage1 compile of the audit source
+STEP 1c rc=0 translator.audit.native 95fcf8d2e17eb7be
+STEP 2a rc=0 kosha_pg.elf shipped translation 313421361807c9e0
+STEP 2b rc=0 kosha_pg.elf audit translation b6bb3d551195a5d6
+sizes: shipped 22027136 audit 22027136 (+0 octets)
+~/SassemblyDemo/kosha_work/r5/out/w.JncgzF/img.shipped ~/SassemblyDemo/kosha_work/r5/out/w.JncgzF/img.audit differ: char 217, line 2
+BUILD-AUDIT PASS
