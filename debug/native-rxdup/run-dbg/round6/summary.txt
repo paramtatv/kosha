@@ -1,0 +1,5 @@
+fix: 60 ok of 60
+control: 30 ok of 30
+ctl2 (ctl): 60 ok of 60, anomalies>0 sessions: 0
+fix2 (fix): 60 ok of 60, anomalies>0 sessions: 0
+ctl3 (ctl): 59 ok of 60, anomalies>0 sessions: 3

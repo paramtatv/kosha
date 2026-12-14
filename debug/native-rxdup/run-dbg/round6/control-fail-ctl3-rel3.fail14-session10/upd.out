@@ -1,0 +1,15 @@
+pgbench (17.12 (Homebrew), server 17.0)
+transaction type: ~/SassemblyDemo/kosha_work/r6/ctl3/rel3/upd.sql
+scaling factor: 1
+query mode: simple
+number of clients: 7
+number of threads: 7
+maximum number of tries: 1
+number of transactions per client: 300
+number of transactions actually processed: 2099/2100
+number of failed transactions: 1 (0.048%)
+number of serialization failures: 1 (0.048%)
+number of deadlock failures: 0 (0.000%)
+latency average = 135.340 ms (including failures)
+initial connection time = 49.382 ms
+tps = 51.696846 (without initial connection time)
