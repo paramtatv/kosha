@@ -8,6 +8,8 @@
 #   2. KOSHA_ELF translated by the shipped translator and by the audit translator: the shipped one must equal the cached
 #      shipped image (if any), the audit image differs from it only in the runtime (size, first/last differing octet reported);
 #   3. a live echo (ECHO_ELF) through a copy of the package with the audit translator: echo intact, "rxaudit:" lines present.
+# Needs on PATH: python3, shasum, xxd, nc, awk (macOS arm64 only; nothing is host specific, every path is an argument).
+# Step 0 (unpatched identity) must pass: the script stops there otherwise. ECHO_ELF is optional (any echo image that pops every octet).
 # Exit 0 only if every step holds. Prints one "STEP n rc" line per step.
 set -u
 [ $# -ge 4 ] || { echo "usage: build-audit.sh PKGDIR SRC_ANUVADA_T1 KOSHA_ELF OUTDIR [ECHO_ELF]" >&2; exit 64; }
@@ -29,6 +31,7 @@ step 0a $rc "stage1 compile of the unpatched translator source ($(sha "$SRC" | c
 translate_with "$PKG/lib/translator.native" "$W/anu0.elf" "$W/translator0.native" anu.elf; rc=$?
 if [ $rc = 0 ] && [ "$(sha "$W/translator0.native")" = "$(sha "$PKG/lib/translator.native")" ]; then rc=0; else rc=1; fi
 step 0b $rc "rebuilt translator == shipped translator.native ($(sha "$PKG/lib/translator.native" | cut -c1-16))"
+[ $fail = 0 ] || { echo "BUILD-AUDIT FAIL: the unpatched-identity check (step 0) must pass before anything else; stop here"; exit 1; }
 # 1. the audit translator
 python3 -I "$HERE/dbgpatch2.py" "$SRC" "$W/anuvada.audit.t1" > "$W/p.log" 2>&1; rc=$?; step 1a $rc "dbgpatch2 $(tail -1 "$W/p.log")"
 sh "$PKG/bin/sassembly-build" --entry अनुवाद मुख्यम् -o "$W/anu1.elf" "$W/anuvada.audit.t1" > "$W/b1.log" 2>&1; rc=$?; step 1b $rc "stage1 compile of the audit source"
