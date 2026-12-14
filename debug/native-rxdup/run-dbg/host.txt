@@ -1,0 +1,35 @@
+# host.txt: the Kosha Mac (ACTION-KOSHA-2), 2026-12-14
+
+## 1. OS
+ProductName:		macOS
+ProductVersion:		27.0.1
+BuildVersion:		26A434
+Darwin <host> 27.0.0 Darwin Kernel Version 27.0.0: Tue Aug 11 21:06:40 PDT 2026; root:xnu-13432.1.9~1/RELEASE_ARM64_T6050 arm64
+
+## 2. CPU
+Apple M5 Max
+18
+137438953472
+perflevel0 (P) physical cores: 6, perflevel1 (E): 12
+
+## 3. Register test (svc_regs.s, built with clang from this branch)
+svc_regs rc=0 (idle)
+svc_regs rc=0 (under load)
+(under load = during the 3-copy repro of round 3, started 60 s into it)
+
+## 4. Repro on mains power
+Now drawing from 'AC Power'
+Other running apps: WindowServer, Firefox, VS Code (the agent's editor), no other heavy load.
+Round 3 (same instrumented image as round 2, sha256 7912284f…): fails 3 of 30. Still occurs on mains power: yes.
+All four captures (round 2 + round 3): one octet repeated, both reads from the socket (source 1), stash 0, mid-record:
+  rel2.fail5 (r2) s6: octet 03 at stream index 122762 (record starts 122749)
+  rel2.fail9 (r3) s5: octet 22 at 101602 (record 101415)
+  rel3.fail6 (r3) s8: octet ee at 57761 (record 57737)
+  rel3.fail9 (r3) s3: octet 04 at 153138 (record 153130)
+
+## 5. Host difference worth checking: endpoint security with a network extension
+	*	PXPZ95SK77	com.paloaltonetworks.traps.networkextension (9.2.1/330)	TrapsNetworkExtension	[activated enabled]
+	*	PXPZ95SK77	com.paloaltonetworks.traps.securityextension (9.2.1/330)	TrapsSecurityExtension	[activated enabled]
+Palo Alto Networks Cortex XDR (Traps) 9.2.1 is active on this Mac: an Endpoint Security extension and a Network Extension. It is managed by the organisation; it was not changed.
+
+Note: the instrumented image is a local build of a6's dbgpatch.py (+ e-print.patch), not a6's kosha_pg.dbg.elf, which differs from a local build of the same patch in 1,322 octets (see README.md).

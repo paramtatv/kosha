@@ -1,0 +1,17 @@
+pgbench (17.12 (Homebrew), server 17.0)
+pgbench: error: client 3 aborted in command 5 (SQL) of script 0; perhaps the backend died while processing
+transaction type: ~/SassemblyDemo/kosha_work/a6run/rel3/upd.sql
+scaling factor: 1
+query mode: simple
+number of clients: 7
+number of threads: 7
+maximum number of tries: 1
+number of transactions per client: 300
+number of transactions actually processed: 1997/2100
+number of failed transactions: 0 (0.000%)
+number of serialization failures: 0 (0.000%)
+number of deadlock failures: 0 (0.000%)
+latency average = 28.043 ms
+initial connection time = 42.046 ms
+tps = 249.620226 (without initial connection time)
+pgbench: error: Run was aborted; the above results are incomplete.
