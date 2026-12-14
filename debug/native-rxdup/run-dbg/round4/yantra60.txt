@@ -1,0 +1,5 @@
+# round 4 (ACTION-KOSHA-3), the Kosha Mac, 2026-12-14, same instrumented image (sha256 7912284f…), same load
+native-on  (--native on,  3 copies x 20): 4 failed / 60
+native-off (--native off, 3 copies x 20): 0 failed / 60
+# then, with a loopback capture running (sudo tcpdump -i lo0 ... tcp, started by the user):
+native-on  (--native on,  3 copies x 10): 1 failed / 30   -> capture below
