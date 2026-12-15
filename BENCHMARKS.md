@@ -1,6 +1,11 @@
 # कोषDB (KoshaDB) `v0.9.10` vs. PostgreSQL `17.12` — PostgresBench-Style Performance Report
 
-> **`v0.9.16`:** section 3.3 (writes flushed to the disk, `v0.9.14` and `v0.9.15`, and the `v0.9.16` front end against `v0.9.15`) and its scorecard row are new; everything else is the `v0.9.10` report.
+> **Read this first (`v0.9.27`):**
+> - **Most of this report is old.** The comparisons with PostgreSQL in sections 1, 3.1, 4, 5, 6 and 7 were measured on `v0.9.10` (`2026-12-11`) and have not been re-run on a later release. Section 3.3 was added with `v0.9.14` to `v0.9.24` (`2026-12-12` and `2026-12-13`); its PostgreSQL figures were measured then, with `initdb` defaults. Section 3.2 counts KoshaDB instructions up to `v0.9.10`.
+> - **PostgreSQL was not tuned.** Only Tier 1 (`tests/postgresbench.sh`) starts it with `shared_buffers=256MB`. Tiers 2 to 4 (`tests/bench.sh`, `tests/bench_complex.sh`, `tests/bench_vec_graph.sh`) and section 3.3 use `initdb`'s defaults.
+> - **Only PostgreSQL was measured.** No other database, MySQL included, appears in any script in this repository.
+> - **Workloads B and C are not lookup timings.** Each figure is one timed batch: inserts, an index build, primary-key lookups and a checkpoint together (section 4).
+> - **The `VACUUM` in Workload A and `Q6` is the embedded engine's.** KoshaDB runs both workloads in the CLI image, in process. The `pgwire` server has no `VACUUM`: it answers `VACUUM` with `statement not supported`. Its own `DELETE`s and `UPDATE`s leave no dead rows; dead rows from the CLI's transactions are removed by the CLI command `vacuum` (see [docs/reference.md](docs/reference.md)). PostgreSQL runs `VACUUM` in Workload A and `VACUUM FULL` in `Q6`.
 
 > **Methodology Reference:** Modeled after ClickHouse's open-source [**PostgresBench**](https://clickhouse.com/blog/postgresbench) philosophy — **100% reproducible scripts, real local PostgreSQL `17.12` + `pgbench` on matched hardware, exact result cross-verification, tail latencies (`P50`/`P95`/`P99`), and full disclosure of every architectural boundary and trade-off.**
 
@@ -29,10 +34,10 @@ flowchart LR
 | **Live TCP Wire TPC-B (`500` txns sustained via `psql 17.12`)** | **`714–820 TPS`** (`0.61–0.70 s` over 3 runs, median `725`; **`14.76M` insns = `29.1K`/txn**; `28.4K` in `v0.9.8`, `+2.3%` per session) | **`5,556 TPS`** (`0.09 s` in all 3 runs, native C TCP + WAL) | **PostgreSQL `17.12`** (awaits native Mach-O TCP in Sassembly) |
 | **Live TCP Wire TPC-B (`50` txns, Extended `\bind` `PQexecParams`)** | **`250–278 TPS`** (`0.18–0.20 s` over 3 runs, median `263`; **`2.75M` insns**; `2.77M` in `v0.9.9`, `−0.8%`; `2.67M` in `v0.9.8`, `+2.7%`; `2.39M` in `v0.9.6`, `+14.8%`) | **`2,500 TPS`** (`0.02 s` in all 3 runs, native C TCP + WAL) | **PostgreSQL `17.12`** (full Extended Query parity) |
 | **Relational OLTP Workload A (`20` runs: MVCC + `JOIN` + `GROUP BY` + `ORDER BY`)** | **`11.5 ms`** avg (cold OS + 256-table CRC-32C SSD; `11.0–11.5 ms` over 3 runs) | `27.5 ms` avg (warm server; `27.0–28.5 ms`) | **KoshaDB (`2.39×` faster)** |
-| **Relational Scale B (`1,000` inserts + index + `10,000` PK lookups + `CHECKPOINT`)** | **`16.0 ms`** avg (`175,075,000` sum; `16.0 ms` in all 3 runs) | `46.0 ms` avg (`45.0–46.0 ms`) | **KoshaDB (`2.88×` faster)** |
-| **Relational Scale C (`4,000` inserts + index + `20,000` PK lookups + `CHECKPOINT`)** | **`26.0 ms`** avg (`800,150,000` sum; `25.0–26.0 ms` over 3 runs) | `51.0 ms` avg (`51.0–52.0 ms`) | **KoshaDB (`1.96×` faster)** |
+| **Relational Scale B, one timed batch (`1,000` inserts + index build + `10,000` PK lookups + `CHECKPOINT`; not a lookup timing)** | **`16.0 ms`** avg (`175,075,000` sum; `16.0 ms` in all 3 runs) | `46.0 ms` avg (`45.0–46.0 ms`) | **KoshaDB (`2.88×` faster)** |
+| **Relational Scale C, one timed batch (`4,000` inserts + index build + `20,000` PK lookups + `CHECKPOINT`; not a lookup timing)** | **`26.0 ms`** avg (`800,150,000` sum; `25.0–26.0 ms` over 3 runs) | `51.0 ms` avg (`51.0–52.0 ms`) | **KoshaDB (`1.96×` faster)** |
 | **Complex Analytical SQL `Q1–Q5` (`400` complex queries/run)** | **`18.0 ms`** E2E (**`9.0 ms`** compute) | `41.0 ms` E2E (`18.10 ms` compute) | **KoshaDB (`2.28×` E2E / `2.01×` compute)** |
-| **Mixed OLTP+OLAP `Q6` (`200` `UPDATE` + `100` `DELETE` + `VACUUM` + `JOIN`)** | **`9.0 ms`** | `29.0 ms` | **KoshaDB (`3.22×` faster)** |
+| **Mixed OLTP+OLAP `Q6` (`200` `UPDATE` + `100` `DELETE` + `VACUUM` + `JOIN`; KoshaDB's in-process vacuum against PostgreSQL's `VACUUM FULL`)** | **`9.0 ms`** | `29.0 ms` | **KoshaDB (`3.22×` faster)** |
 | **Vector Similarity & ANN (`500×16d`: `50×` L2 + `50×` Cos + Index + `50×` KNN)** | **`24.0 ms`** E2E (**`19.0 ms`** compute; L2²=`20,799,129`) | `60.75 ms` compute (C `cube` + SQL Cos + GiST, because `pgvector` is not installed on this host; L2²=`20,799,129`) | **KoshaDB (`3.20×` faster compute)** |
 | **Property Graph (`500V/2,000E`: CSR + `100×` 2-hop + `50×` BFS + `50×` Dijk + PR)** | **`30.0 ms`** E2E (**`25.0 ms`** compute; `1,691` / `249`) | `3,396.00 ms` (plain SQL `WITH RECURSIVE` with no visited set, not Apache AGE: 2-hop `7.49 ms` + BFS `3,388.63 ms`; `1,691` / `249`) | **KoshaDB (`136×` faster compute)** |
 | **Active Memory Footprint (RSS)** | **`5.31–5.62 MB`** peak RSS (`1.67 MB` footprint) | `61.81 MB` (`make postgresbench`) / `65.53 MB` (`make bench`) benchmark cluster RSS: postmaster and its children, counted this way since `v0.9.10` | **KoshaDB (`11.0–12.3×` less RAM)** |
@@ -63,7 +68,7 @@ Every number in this report was measured locally with zero synthetic extrapolati
 
 - **Host:** Apple M5 Max (`18` CPU cores, `Darwin arm64`), local Apple SSD; on AC power with `powermode 0` for the `v0.9.7` to `v0.9.10` runs (on battery in Low Power Mode for the `v0.9.5` and `v0.9.6` reports)
 - **KoshaDB:** `v0.9.10` (`16` pure `.t1` engine modules, `18,754` lines, + the `5,861`-line TLS 1.3 module, the `6,344`-line dynamic-table SQL module and the `14,139`-line `pgwire` v3.0 Simple & Extended Query server = `45,098` lines; `547 KB` ELF64 (`559,677 B`) → native Mach-O `arm64` printed as `12M` by the scripts (`11,822,720 B` in `v0.9.9`); `984 KB` `pgwire` ELF64 (`1,007,936 B`; the toolchain accepts `1,047,213 B`); CLI compile `6.18–6.32 s` over 3 runs, median `6.26 s`, against `5.78–5.85 s` for `v0.9.9`)
-- **PostgreSQL:** Official Homebrew `PostgreSQL 17.12` + `pgbench 17.12` + `psql 17.12`, freshly initialized ephemeral cluster (`shared_buffers=256MB`, loopback `127.0.0.1`, `--auth=trust`)
+- **PostgreSQL:** Official Homebrew `PostgreSQL 17.12` + `pgbench 17.12` + `psql 17.12`, freshly initialized ephemeral cluster (loopback `127.0.0.1`, `--auth=trust`). Tier 1 (`tests/postgresbench.sh`) starts it with `shared_buffers=256MB` and `max_connections=100`; Tiers 2 to 4 use `initdb`'s defaults. No setting was tuned for these workloads
 - **Reproduce Everything With 5 Commands:**
   ```bash
   make test             # 65 verification groups (incl. SCRAM-SHA-256, .pem & Ed25519 auth, launcher, TLS in the server (AES-256-GCM, name constraints) and the front end and passed through to several sessions, damaged and missing pages, role statements in transactions, durability, overlapping transactions across sessions, files at rest, crash points and the commit journal, 32K pool and dynamic tables, extended protocol, unsupported statements, ringfence, RLS, audit, live psql 17.12 Simple + Extended \bind, Vector, Cypher, GraphRAG & replay)
@@ -348,7 +353,7 @@ xychart-beta
 | **Q5a (`50×`): Correlated Above-Dept-Avg Subquery** (literal SQL, `500` / `10,628,750`) | **`~1.0–2.0 ms`** | `410.49 ms` *(SubPlan)* | **`~205–410×`** |
 | **Q5b (`50×`): Decorrelated Above-Dept-Avg CTE/`JOIN`** (fair match, `500` / `10,628,750`) | **`~1.0–2.0 ms`** | `5.58 ms` | **`~2.8–5.6×`** |
 | **Q1–Q5 Combined (`400` queries/run, fair Q5b)** | **`9.0 ms`** (`18.0 ms` E2E; `17.0–18.0 ms` over 3 runs) | `18.10 ms` (`18.01–18.65 ms`, the sum of `Q1`–`Q4` and `Q5b`; `41.0 ms` E2E, `41.0–42.0 ms`) | **`2.01×` compute / `2.28×` E2E** (`1.94×` / `2.29×` in `v0.9.9`) |
-| **Q6: Mixed OLTP+OLAP (`200` `UPDATE` + `100` `DELETE` + `VACUUM` + `JOIN`)** | **`9.0 ms`** E2E (`8.0–9.0 ms` over 3 runs) | `29.0 ms` E2E (`28.0–30.0 ms`) | **`3.22×` E2E** |
+| **Q6: Mixed OLTP+OLAP (`200` `UPDATE` + `100` `DELETE` + `VACUUM` + `JOIN`; KoshaDB's in-process vacuum, PostgreSQL `VACUUM FULL`)** | **`9.0 ms`** E2E (`8.0–9.0 ms` over 3 runs) | `29.0 ms` E2E (`28.0–30.0 ms`) | **`3.22×` E2E** |
 
 *(Per-query KoshaDB compute is a difference of two timings that each resolve `1 ms`, so single queries are shown as the range seen over 3 runs, and the five ranges do not add up to the combined figure. The combined `Q1–Q5` figure is the reliable one; its compute is `9.0 ms` as in `v0.9.9` (reload baseline `9.0 ms` in all 3 runs, `8.0 ms` in `v0.9.9`). `Q6` at `9.0 ms` equals the reload baseline at this resolution, i.e. its compute cost is under `1 ms`.)*
 
