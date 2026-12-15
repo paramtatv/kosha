@@ -4,6 +4,37 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.29] — The CLI's Page Arrays Grow Once
+
+`v0.9.28`'s re-measured embedded TPC-B (`tpcb`) was slower and larger than in `v0.9.10` (`13.58` against `5.66 MB` peak RSS). Timing the tags puts the step at `v0.9.23`, like the Workload B/C step. The cost is per run, not per transaction: `10,000` transactions cost `7.12M` VM instructions on `v0.9.22` and on `v0.9.28` alike. Two things make up the rest: the CLI grew its arrays one page at a time (fixed here), and the checkpoint of a fresh table creates `64` page files instead of `8` (not changed).
+
+### Fixed
+- **The CLI grows its row and index arrays to all 64 pages at once** (`src/kosha.t1`, `पृष्ठविस्तारः`). It grew the 5 row arrays and the 8 index arrays one page at a time, each time a row went to a page past the last one. Rows are placed on page `id mod 64` since `v0.9.23`, so a table reaches page 63 by its 64th row, and the arrays were copied 56 times as they grew towards 32,768 slots. Start-up did the same for every overflow page of an existing directory. Measured on `tpcb 1` from an empty directory:
+
+| Part of the run | `v0.9.22` | `v0.9.28` | `v0.9.29` |
+|---|---:|---:|---:|
+| Start-up | `2.35M` | `2.35M` | `2.35M` |
+| `1,000` inserts and their commit | `1.02M` | `6.25M` | `1.61M` |
+| Index build | `9.40M` | `7.18M` | `7.18M` |
+| Checkpoint | `8.01M` | `10.19M` | `10.19M` |
+| Peak RSS | `5.17 MB` | `12.22 MB` | `7.30 MB` |
+
+  `tpcb 10000`: `33.1M` → `28.5M` VM instructions; peak RSS as `make postgresbench` measures it `13.58` → `8.64 MB` (`v0.9.10`: `5.66 MB`). `find 5` on a directory filled by `tpcb`: `18.4M` → `13.7M`, `12.77` → `7.80 MB`. A table whose rows stay on pages 0–7 pays nothing more; one that reaches page 8 holds the arrays for all 64 pages. The output and every file written are identical to `v0.9.28` for `tpcb 10000` and `bench-ops` 1,000, 4,000 and 32,000. The server sized its arrays for 64 pages at start-up already.
+
+### Cost
+CLI image `563,085` octets (`−8`); the server image is unchanged.
+
+### Known limits
+- **Wall time did not change measurably.** `4.6M` VM instructions are 1–2 ms natively. The rest of the embedded TPC-B's gap to `v0.9.22` (about `18–25 ms` per run) is its final checkpoint: `5.3 ms` with `13` files, `26.5 ms` with `69`, about `0.38 ms` per extra page file on this host (a plain create and write of a small file costs about `0.19 ms` here, measured outside KoshaDB). The TPS figures of `tpcb` mostly time this fixed part, not the transactions.
+
+### Tests
+- **`tests/groups/sessions2.sh`, case (a):** transaction A commits when the test releases it, not after a fixed 3 s sleep. On a loaded machine (load average 22–48, a psql call taking 1.3–1.6 s instead of 0.7 s) the sleep ran out before the check that A's row was not yet visible, and the check failed on `v0.9.28` (3 runs of 4) as on this release. Cases (b) to (f), where the other session waits in the foreground, keep fixed times, now 2.5–3× longer (6–10 s); the group takes about 30 s longer. Under that load the group then passed 2 runs of 2.
+
+### Verification
+- The full suite passes (`ALL 76`).
+
+---
+
 ## [v0.9.28] — The Index Sort on 64 Pages
 
 Workloads B and C of `make bench` took twice as long on `v0.9.27` as on `v0.9.10` (B `16.0` → `31.0 ms`, C `26.0` → `44.0 ms`). Timing the engine of every tag from `v0.9.10` on (each run from an empty directory, as `tests/bench.sh` does) puts the whole step at `v0.9.23`, which made the CLI place rows on page `id mod 64`. Two things came with it: the index sort became slow on that layout (fixed here), and a fresh table is `64` small files instead of `8` (not changed).

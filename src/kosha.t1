@@ -432,6 +432,9 @@
 
 ॰ Make page `प` (and every page below it) exist: zero its counters and grow the row arrays and the index
 ॰ arrays to cover it. Only ever called for a page at or above `पृष्ठसीमा`, i.e. one that holds no rows yet.
+॰ v0.9.29: the arrays are grown to all 64 pages (32,768 slots) at the first call. Keys go to page key mod 64,
+॰ so a table of 64 rows already reaches page 63, and growing one page at a time copied every array 56 times:
+॰ about 4.6M instructions and 5 MB of memory in each CLI run on such a table.
 वृत्तिः पृष्ठविस्तारः आदाय प ॱॱ न६४ ददाति न६४ आदि
     यदि प न्यूनम् पृष्ठसीमा आदि
         प्रत्यागमनम् ० ।
@@ -447,8 +450,7 @@
         पृष्ठक्रमः अङ्कः क अन्तः भवति ० ।
         क भवति क योगः १ ।
     इति
-    चरः शीर्षम् ॱॱ न६४ भवति नवसीमा गुणनम् ५१२ ।
-    शीर्षम् भवति शीर्षम् वियोगः १ ।
+    चरः शीर्षम् ॱॱ न६४ भवति ३२७६७ ।
     कुञ्जी अङ्कः शीर्षम् अन्तः भवति ० ।
     सृष्टिः अङ्कः शीर्षम् अन्तः भवति ० ।
     नाशः अङ्कः शीर्षम् अन्तः भवति ० ।

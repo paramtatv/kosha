@@ -23,8 +23,10 @@ if [ -n "$PG_BIN" ]; then
     "$PG_BIN/psql" "$(s2_conn 16520)" -At -f "$TEST_DIR/s2_seed.sql" > /dev/null 2>&1
 
     # (a) two transactions on different rows run side by side: B begins, writes and commits while A, which
-    #     began first and has written another row, is still open; nobody sees A's row before its COMMIT
-    printf 'BEGIN;\nUPDATE t SET val1 = 111 WHERE id = 60001;\n\\! touch %s\n\\! sleep 3\nCOMMIT;\n' "$TEST_DIR/s2_go" > "$TEST_DIR/s2_a.sql"
+    #     began first and has written another row, is still open; nobody sees A's row before its COMMIT.
+    #     A commits only when the test releases it (v0.9.29): a fixed 3 s sleep ran out before the checks
+    #     on a loaded machine, and the check of A's row then saw it committed
+    printf 'BEGIN;\nUPDATE t SET val1 = 111 WHERE id = 60001;\n\\! touch %s\n\\! for i in $(seq 1 600); do [ -e %s ] && break; sleep 0.05; done\nCOMMIT;\n' "$TEST_DIR/s2_go" "$TEST_DIR/s2_release" > "$TEST_DIR/s2_a.sql"
     "$PG_BIN/psql" "$(s2_conn 16520)" -At -f "$TEST_DIR/s2_a.sql" > "$TEST_DIR/s2_a.out" 2>&1 &
     S2_A=$!
     s2_go
@@ -34,13 +36,17 @@ if [ -n "$PG_BIN" ]; then
     [ "$(s2_q 16520 'SELECT id, val1 FROM t WHERE id = 60002;')" = "60002|222" ]
     [ "$(s2_q 16520 'SELECT id, val1 FROM t WHERE id = 60001;')" = "60001|100" ]
     kill -0 "$S2_A"
+    touch "$TEST_DIR/s2_release"
     wait "$S2_A"
+    rm -f "$TEST_DIR/s2_release"
     [ "$(tr '\n' ' ' < "$TEST_DIR/s2_a.out")" = "BEGIN UPDATE 1 COMMIT " ]
     [ "$(s2_q 16520 'SELECT id, val1 FROM t WHERE id = 60001;')" = "60001|111" ]
 
     # (b) the same row: B's UPDATE waits for A's COMMIT (a row lock), then runs on the committed row. A
-    #     single-row SELECT inside B sees A's value once B has the row; SELECT .. FOR UPDATE is accepted
-    printf 'BEGIN;\nUPDATE t SET val1 = 333 WHERE id = 60003;\n\\! touch %s\n\\! sleep 2.5\nCOMMIT;\n' "$TEST_DIR/s2_go" > "$TEST_DIR/s2_a.sql"
+    #     single-row SELECT inside B sees A's value once B has the row; SELECT .. FOR UPDATE is accepted.
+    #     In (b) to (f) B waits in the foreground, so A still holds its rows for a fixed time; v0.9.29 made
+    #     those times 2.5-3x longer (a psql call took 1.3-1.6 s on a loaded machine instead of 0.7 s)
+    printf 'BEGIN;\nUPDATE t SET val1 = 333 WHERE id = 60003;\n\\! touch %s\n\\! sleep 8\nCOMMIT;\n' "$TEST_DIR/s2_go" > "$TEST_DIR/s2_a.sql"
     "$PG_BIN/psql" "$(s2_conn 16520)" -At -f "$TEST_DIR/s2_a.sql" > "$TEST_DIR/s2_a.out" 2>&1 &
     S2_A=$!
     s2_go
@@ -63,8 +69,8 @@ if [ -n "$PG_BIN" ]; then
 
     # (c) deadlock: A holds 60004 and wants 60005, B holds 60005 and wants 60004. One of them is refused
     #     with 40P01 and its transaction is failed until ROLLBACK; the other commits
-    printf 'BEGIN;\nUPDATE t SET val1 = 1 WHERE id = 60004;\n\\! touch %s\n\\! sleep 2\nUPDATE t SET val1 = 1 WHERE id = 60005;\nCOMMIT;\n' "$TEST_DIR/s2_go" > "$TEST_DIR/s2_d1.sql"
-    printf 'BEGIN;\nUPDATE t SET val1 = 2 WHERE id = 60005;\n\\! sleep 2\nUPDATE t SET val1 = 2 WHERE id = 60004;\nSELECT 1;\nCOMMIT;\n' > "$TEST_DIR/s2_d2.sql"
+    printf 'BEGIN;\nUPDATE t SET val1 = 1 WHERE id = 60004;\n\\! touch %s\n\\! sleep 6\nUPDATE t SET val1 = 1 WHERE id = 60005;\nCOMMIT;\n' "$TEST_DIR/s2_go" > "$TEST_DIR/s2_d1.sql"
+    printf 'BEGIN;\nUPDATE t SET val1 = 2 WHERE id = 60005;\n\\! sleep 6\nUPDATE t SET val1 = 2 WHERE id = 60004;\nSELECT 1;\nCOMMIT;\n' > "$TEST_DIR/s2_d2.sql"
     "$PG_BIN/psql" "$(s2_conn 16520)" -At -f "$TEST_DIR/s2_d1.sql" > "$TEST_DIR/s2_d1.out" 2>&1 &
     S2_A=$!
     s2_go
@@ -81,7 +87,7 @@ if [ -n "$PG_BIN" ]; then
 
     # (d) a statement that cannot be tied to one row runs alone: inside BEGIN.. it waits for the open
     #     transactions of other sessions, and they for it
-    printf 'BEGIN;\nUPDATE t SET val1 = 600 WHERE id = 60006;\n\\! touch %s\n\\! sleep 2.5\nCOMMIT;\n' "$TEST_DIR/s2_go" > "$TEST_DIR/s2_a.sql"
+    printf 'BEGIN;\nUPDATE t SET val1 = 600 WHERE id = 60006;\n\\! touch %s\n\\! sleep 6\nCOMMIT;\n' "$TEST_DIR/s2_go" > "$TEST_DIR/s2_a.sql"
     "$PG_BIN/psql" "$(s2_conn 16520)" -At -f "$TEST_DIR/s2_a.sql" > /dev/null 2>&1 &
     S2_A=$!
     s2_go
@@ -92,7 +98,7 @@ if [ -n "$PG_BIN" ]; then
 
     # (e) --lock-timeout: a statement that waits longer for a row is refused with 55P03
     s2_front "$S2_D" 16521 --lock-timeout 1
-    printf 'BEGIN;\nUPDATE t SET val1 = 601 WHERE id = 60006;\n\\! touch %s\n\\! sleep 4\nCOMMIT;\n' "$TEST_DIR/s2_go" > "$TEST_DIR/s2_a.sql"
+    printf 'BEGIN;\nUPDATE t SET val1 = 601 WHERE id = 60006;\n\\! touch %s\n\\! sleep 10\nCOMMIT;\n' "$TEST_DIR/s2_go" > "$TEST_DIR/s2_a.sql"
     "$PG_BIN/psql" "$(s2_conn 16521)" -At -f "$TEST_DIR/s2_a.sql" > /dev/null 2>&1 &
     S2_A=$!
     s2_go
@@ -104,7 +110,7 @@ if [ -n "$PG_BIN" ]; then
 
     # (f) --serial-transactions keeps the behaviour of v0.9.7: a reader waits for an open transaction
     s2_front "$S2_D" 16522 --serial-transactions
-    printf 'BEGIN;\nINSERT INTO t VALUES (60011, 1, 7);\n\\! touch %s\n\\! sleep 2.5\nINSERT INTO t VALUES (60012, 1, 7);\nCOMMIT;\n' "$TEST_DIR/s2_go" > "$TEST_DIR/s2_a.sql"
+    printf 'BEGIN;\nINSERT INTO t VALUES (60011, 1, 7);\n\\! touch %s\n\\! sleep 6\nINSERT INTO t VALUES (60012, 1, 7);\nCOMMIT;\n' "$TEST_DIR/s2_go" > "$TEST_DIR/s2_a.sql"
     "$PG_BIN/psql" "$(s2_conn 16522)" -At -f "$TEST_DIR/s2_a.sql" > /dev/null 2>&1 &
     S2_A=$!
     s2_go
