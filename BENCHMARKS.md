@@ -1,7 +1,7 @@
-# कोषDB (KoshaDB) `v0.9.10` vs. PostgreSQL `17.12` — PostgresBench-Style Performance Report
+# कोषDB (KoshaDB) `v0.9.28` and `v0.9.10` vs. PostgreSQL `17.12` — PostgresBench-Style Performance Report
 
-> **Read this first (`v0.9.27`):**
-> - **Most of this report is old.** The comparisons with PostgreSQL in sections 1, 3.1, 4, 5, 6 and 7 were measured on `v0.9.10` (`2026-12-11`) and have not been re-run on a later release. Section 3.3 was added with `v0.9.14` to `v0.9.24` (`2026-12-12` and `2026-12-13`); its PostgreSQL figures were measured then, with `initdb` defaults. Section 3.2 counts KoshaDB instructions up to `v0.9.10`.
+> **Read this first (`v0.9.28`):**
+> - **Section 1.1 is new: every tier re-run on `v0.9.28` (`2026-12-15`).** The rest of section 1, and sections 3.1, 3.2, 4, 5, 6 and 7, are still the `v0.9.10` report (`2026-12-11`). Section 3.3 was added with `v0.9.14` to `v0.9.27` (`2026-12-12` and `2026-12-13`); its PostgreSQL figures were measured then, with `initdb` defaults.
 > - **PostgreSQL was not tuned.** Only Tier 1 (`tests/postgresbench.sh`) starts it with `shared_buffers=256MB`. Tiers 2 to 4 (`tests/bench.sh`, `tests/bench_complex.sh`, `tests/bench_vec_graph.sh`) and section 3.3 use `initdb`'s defaults.
 > - **Only PostgreSQL was measured.** No other database, MySQL included, appears in any script in this repository.
 > - **Workloads B and C are not lookup timings.** Each figure is one timed batch: inserts, an index build, primary-key lookups and a checkpoint together (section 4).
@@ -26,6 +26,32 @@ flowchart LR
     T3 --> V
     T4 --> V
 ```
+
+### 1.1 Re-measured on `v0.9.28` (`2026-12-15`)
+
+Every tier was run `3` times on the `v0.9.28` build, one tier at a time, on the same Apple M5 Max, on AC power with `powermode 0`; medians, with the range where it matters. The load average was `5.4` at the start (`15.5` over the minute before, from a test run that had just finished). PostgreSQL `17.12` as in section 2: `shared_buffers=256MB` for Tier 1 only, `initdb` defaults for Tiers 2 to 4. Every result was cross-checked as before.
+
+| Tier | KoshaDB `v0.9.28` | PostgreSQL `17.12` | Ratio | `v0.9.10` ratio |
+|---|---:|---:|---|---|
+| Workload A (`20` runs) | `9.5 ms` | `23.5 ms` | KoshaDB `2.47×` | `2.39×` |
+| Workload B, one timed batch (`1,000` inserts + index + `10,000` lookups + checkpoint) | `29.0 ms` (`v0.9.10`: `16.0`) | `41.0 ms` | KoshaDB `1.41×` | `2.88×` |
+| Workload C, one timed batch (`4,000` inserts + index + `20,000` lookups + checkpoint) | `37.0 ms` (`v0.9.10`: `26.0`) | `46.0 ms` | KoshaDB `1.24×` | `1.96×` |
+| `Q1–Q5` (`400` queries per run), compute / end to end | `8.0` / `18.0 ms` | `17.50` / `36.0 ms` | KoshaDB `2.19×` / `2.00×` | `2.01×` / `2.28×` |
+| `Q6` (KoshaDB in-process vacuum, PostgreSQL `VACUUM FULL`) | `8.0 ms` | `23.0 ms` | KoshaDB `2.88×` | `3.22×` |
+| Vector `500×16d`, compute | `18.0 ms` (`22.0` end to end) | `58.98 ms` | KoshaDB `3.28×` | `3.20×` |
+| Graph `500V/2,000E`, compute | `23.0 ms` (`27.0` end to end) | `3,224.54 ms` (`WITH RECURSIVE`, no visited set) | KoshaDB `140×` | `136×` |
+| Embedded TPC-B, `tpcb 100000` / `tpcb 10000` cold | `3.33M TPS` (`0.03 s`) / `20.0 ms` per run (`500K TPS`) | — | — | `5.0M` / `1.0M TPS` |
+| Live wire TPC-B, `50` txns Simple / `500` txns / `50` Extended (`yantra-run`) | `556` / `794` / `455 TPS` (`278–556`, `758–848`, `385–556`); `2,015,877` / `17,613,459` / `3,133,743` VM instructions | `2,500` / `6,250` / `2,500 TPS` | PostgreSQL | PostgreSQL |
+| `pgbench -M prepared`: s1 c1 / s1 c8 / s1 c16 / s10 c1 / s10 c16 | — | `7,001` / `10,709` / `9,493` / `6,825` / `22,877 TPS` | — | — |
+| Memory: KoshaDB CLI peak RSS (`make bench`), embedded TPC-B peak RSS; PostgreSQL benchmark cluster | `6.39 MB`, `13.58 MB` | `65.25 MB` (`make bench`), `61.53 MB` (`make postgresbench`) | KoshaDB `10.2×` less (CLI) | `11.0–12.3×` |
+
+What changed since `v0.9.10`:
+- **Workloads B and C are slower.** Since `v0.9.23` the CLI places rows on page `id mod 64`, as the server does since `v0.9.21`, so a commit rewrites about 1/64 of the table. A fresh table of `1,000` rows is now `64` page files of about 660 octets instead of `8` of 5,040, and each run of these workloads starts from an empty directory. Creating a small file costs about `0.15 ms` on this host and deleting one about `0.06 ms` (measured outside KoshaDB); the benchmark's own `rm -rf` between runs is inside the timed loop. Together that is about `12 ms` of the `13 ms` added to Workload B. `v0.9.23` also made the index sort slow on this layout (`v0.9.27`: B `31.0 ms`, C `44.0 ms`); `v0.9.28` fixes the sort (CHANGELOG).
+- **The embedded TPC-B is slower and larger** (`3.33M` against `5.0M TPS` sustained, `13.58` against `5.31–5.62 MB` peak RSS). This was not looked into; the `64`-page layout is the likely cause.
+- **The live wire sessions cost more VM instructions:** `+20.4%` for `50` Simple Query transactions (`1,673,881` in `v0.9.10`), `+19.3%` for `500`, `+14.4%` Extended. Their wall time did not change beyond its usual spread.
+- **PostgreSQL measured `4–9%` faster** than on the `v0.9.10` day in `pgbench`, and `3–21%` faster in Tiers 2 and 3.
+
+### 1.2 The `v0.9.10` report (`2026-12-11`)
 
 | Benchmark Tier (All Outputs Cross-Verified Identical) | कोषDB (`KoshaDB` `v0.9.10`) | PostgreSQL `17.12` (Same Host) | Winner & Factor |
 |---|---:|---:|---|
@@ -71,7 +97,7 @@ Every number in this report was measured locally with zero synthetic extrapolati
 - **PostgreSQL:** Official Homebrew `PostgreSQL 17.12` + `pgbench 17.12` + `psql 17.12`, freshly initialized ephemeral cluster (loopback `127.0.0.1`, `--auth=trust`). Tier 1 (`tests/postgresbench.sh`) starts it with `shared_buffers=256MB` and `max_connections=100`; Tiers 2 to 4 use `initdb`'s defaults. No setting was tuned for these workloads
 - **Reproduce Everything With 5 Commands:**
   ```bash
-  make test             # 65 verification groups (incl. SCRAM-SHA-256, .pem & Ed25519 auth, launcher, TLS in the server (AES-256-GCM, name constraints) and the front end and passed through to several sessions, damaged and missing pages, role statements in transactions, durability, overlapping transactions across sessions, files at rest, crash points and the commit journal, 32K pool and dynamic tables, extended protocol, unsupported statements, ringfence, RLS, audit, live psql 17.12 Simple + Extended \bind, Vector, Cypher, GraphRAG & replay)
+  make test             # 76 verification groups (incl. SCRAM-SHA-256, .pem & Ed25519 auth, launcher, TLS in the server (AES-256-GCM, name constraints) and the front end and passed through to several sessions, damaged and missing pages, role statements in transactions, durability, overlapping transactions across sessions, files at rest, crash points and the commit journal, 32K pool and dynamic tables, extended protocol, unsupported statements, ringfence, RLS, audit, live psql 17.12 Simple + Extended \bind, Vector, Cypher, GraphRAG & replay)
   make postgresbench    # Tier 1: TPC-B (KoshaDB native + PG17 pgbench -c 1/-c 8/-c 16 + live TCP psql wire)
   make bench            # Tier 2: Relational OLTP Workloads A, B (1K) & C (4K) vs PG 17.12
   make bench-complex    # Tier 3: Complex Analytical & Mixed OLTP/OLAP Queries Q1-Q6 vs PG 17.12

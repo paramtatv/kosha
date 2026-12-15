@@ -4,6 +4,43 @@ All notable changes to **KoshaDB** are documented in this file.
 
 ---
 
+## [v0.9.28] — The Index Sort on 64 Pages
+
+Workloads B and C of `make bench` took twice as long on `v0.9.27` as on `v0.9.10` (B `16.0` → `31.0 ms`, C `26.0` → `44.0 ms`). Timing the engine of every tag from `v0.9.10` on (each run from an empty directory, as `tests/bench.sh` does) puts the whole step at `v0.9.23`, which made the CLI place rows on page `id mod 64`. Two things came with it: the index sort became slow on that layout (fixed here), and a fresh table is `64` small files instead of `8` (not changed).
+
+### Fixed
+- **The CLI's index sort uses Knuth's gaps** (`src/btree.t1`, `सूचीक्रमः`): 1, 4, 13, 40, … instead of N/2, N/4, …. The halving gaps compare only elements an even distance apart until the last pass. The index is built page by page, and with rows spread by `id mod 64` the keys arrive as 64 interleaved runs, which that sequence handles badly. VM instructions for `bench-ops N` on an empty directory:
+
+| `N` | `v0.9.22` | `v0.9.27` | `v0.9.28` |
+|---:|---:|---:|---:|
+| 1,000 | `25.6M` | `31.2M` | `30.6M` |
+| 4,000 | `96.5M` | `139.7M` | `96.2M` |
+| 16,000 | `430.7M` | `586.5M` | `348.8M` |
+| 32,000 | `1,139M` | `1,312M` | `710M` |
+
+  The output and every file written are identical to `v0.9.27` at 1,000, 4,000 and 32,000 rows. Every CLI command that builds the index gains; the server does not use this sort.
+- **Equal keys are ordered by page and slot.** The CLI does not refuse a duplicate id, and the order of two rows with the same key was whatever the sort's gaps left, so `find` could return either. It now returns the row stored first.
+
+### Changed
+- **`BENCHMARKS.md` section 1.1: every tier re-run on `v0.9.28`** (`2026-12-15`, 3 runs each, medians). Against PostgreSQL `17.12`: Workload A `9.5` / `23.5 ms`, B `29.0` / `41.0`, C `37.0` / `46.0`, `Q1–Q5` `18.0` / `36.0` end to end (`8.0` / `17.50` compute), `Q6` `8.0` / `23.0`, vector `18.0` / `58.98` compute, graph `23.0` / `3,224.54`. The `v0.9.10` report stays below it.
+- `docs/reference.md`: the line count of `src/btree.t1` (`847`) and the total (`45,615`; the codebase heading said `45,484`).
+
+### Cost (measured `2026-12-15`)
+Workloads B and C, medians of 3 × 10 runs: `v0.9.10` `16.0` / `26.0 ms`, `v0.9.27` `31.0` / `44.0 ms`, `v0.9.28` `29.0` / `37.0 ms`. CLI image `563,093` octets (`+464`); the server image is unchanged.
+
+### Known limits
+- **A fresh small table is `64` page files.** A table of `1,000` rows loaded from empty writes `64` files of about 660 octets instead of `8` of 5,040. On this host creating a small file costs about `0.15 ms` and deleting one about `0.06 ms` (measured outside KoshaDB), about `12 ms` per run of Workload B including the benchmark's own `rm -rf` between runs. This is the cost of the `v0.9.21` layout, under which a commit rewrites about 1/64 of the table; it is not changed here.
+- The embedded TPC-B (`tpcb`) is slower and larger than in `v0.9.10` (`3.33M` against `5.0M TPS` sustained, `13.58` against `5.31–5.62 MB` peak RSS). Not looked into; the 64-page layout is the likely cause.
+- The live wire sessions cost about `14–20%` more VM instructions than in `v0.9.10`; not profiled.
+
+### Tests
+- `tests/groups/limits.sh` (step 1f): key 201 is in that table twice, the row `bench-ops` wrote (`13015`) and the row `crash-sim` recovered (`99000`); `find 201` now expects the row stored first. `v0.9.27` returned the other one.
+
+### Verification
+- The full suite passes (`ALL 76`). One earlier run stopped in group `crash2` (Test 46) without a message; it did not happen again in 8 runs of that group alone, 4 on this build and 4 on `v0.9.27`, nor in the next full run.
+
+---
+
 ## [v0.9.27] — The Statement an Execute Runs
 
 `kosha-front --sessions` classified an extended-protocol request by the statements its Binds named. The server does not work that way: it keeps one current statement, the one the next Execute runs, with the values of the last Bind, whatever the portal names. A Parse makes its text the current statement; a Bind or a Describe of a named statement makes that one current. So a request could run an `UPDATE` that none of its Binds named, in a turn shared with readers or in no turn at all, and the other sessions kept reading the old value. Seven such forms were found and checked; six of them failed on `v0.9.26`.

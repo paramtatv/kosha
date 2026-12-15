@@ -1,11 +1,11 @@
 > This is the full technical reference that used to be the README. Start at the [README](../README.md) for the overview.
 
-# कोषDB (KoshaDB) v0.9.27 — Unified Relational + `pgvector` + Apache AGE + Hybrid GraphRAG + Enterprise Auth (`SCRAM-SHA-256`, `Ed25519` `.pem` Keys, IPv4 Ringfencing, Tenant RLS & ChaCha20 TDE) in 100% Pure Sanskrit (Sassembly `v1.2.1`)
+# कोषDB (KoshaDB) v0.9.28 — Unified Relational + `pgvector` + Apache AGE + Hybrid GraphRAG + Enterprise Auth (`SCRAM-SHA-256`, `Ed25519` `.pem` Keys, IPv4 Ringfencing, Tenant RLS & ChaCha20 TDE) in 100% Pure Sanskrit (Sassembly `v1.2.1`)
 
 **कोषDB (`KoshaDB`)** is a **100% pure Sassembly** multi-model database engine combining **MVCC Relational Tables with Dynamic `CREATE TABLE`/`DROP TABLE` & 8 PostgreSQL Data Types (`सारणीकोषः`)**, **`pgvector`-compatible Vector Similarity & `IVFFlat` ANN (`सदिश-कोषः`)**, **Apache AGE-compatible Property Graphs & `cypher()` (`आलेख-कोषः`)**, and **Native Hybrid GraphRAG** — served live over official **`psql 17.12`** TCP (`pgwire` v3.0) with **zero Python, zero C, zero Rust runtime, zero OpenSSL, zero FPU/float dependencies** in the engine and server. (The optional host-side front end `scripts/kosha-front`, which serves several clients at once, signs client addresses and can terminate TLS, is a Python script that uses Python's `ssl` module. Since `v0.9.6` the server can also speak TLS 1.3 itself, in pure `.t1`.)
 
-With **v0.9.27**, KoshaDB spans **16 pure `.t1` engine modules, a pure `.t1` TLS 1.3 module, a dynamic-table SQL module + 1 live `pgwire` v3.0 TCP server** (`45,588` total lines compiled natively on **[Sassembly `v1.2.1`](https://github.com/paramtatv/sassembly)**):
-- **New in `v0.9.27` (see [CHANGELOG.md](../CHANGELOG.md)):** `kosha-front --sessions` classifies an extended-protocol request by the statement its Executes run. The server keeps one current statement (a Parse makes its text current, a Bind or Describe of a named statement makes that one current) and runs it with the values of the last Bind, whatever the portal names; the front end now keeps a copy of that state. Before, a request could run an `UPDATE` none of its Binds named, in a turn shared with readers or in no turn, and other sessions kept reading the old value (six forms, all checked by Test 76).
+With **v0.9.28**, KoshaDB spans **16 pure `.t1` engine modules, a pure `.t1` TLS 1.3 module, a dynamic-table SQL module + 1 live `pgwire` v3.0 TCP server** (`45,615` total lines compiled natively on **[Sassembly `v1.2.1`](https://github.com/paramtatv/sassembly)**):
+- **New in `v0.9.28` (see [CHANGELOG.md](../CHANGELOG.md)):** the CLI's index sort uses Knuth's gaps (1, 4, 13, 40, …) instead of halving ones, which were slow on keys read from 64 pages filled by `id mod 64`: `bench-ops 4000` costs `96.2M` VM instructions instead of `139.7M`, `bench-ops 32000` `710M` instead of `1,312M`. Equal keys are ordered by page and slot, so `find` on a duplicated id returns the row stored first. Every benchmark tier was re-run ([BENCHMARKS.md](../BENCHMARKS.md), section 1.1).
 - **New in `v0.9.24`:** after a write turn, `kosha-front --sessions` takes the pages of table `t` that changed from the server's own report instead of listing every data file and reading the recently written ones again; it still looks at the directory, the journal and the other stores' files. `pgbench` one-row `UPDATE`s `+28%` TPS at one client (`716` → `918`) and `+18%` at 8 (`544` → `642`); transactions `+8%` / `+14%`. `--full-looks` keeps the old way.
 - **New in `v0.9.23`:** the CLI places rows of table `t` on page `id mod 64`, as the server has since `v0.9.21`, and reads a page file faster (`find` on 1,000 rows over 64 pages `60.5M` → `19.6M` VM instructions). The server skips pages whose key-mod-64 mask cannot hold a short `BETWEEN` range (`21.3M` → `7.7M` in the test), gives tables under 1,024 rows no page-summary file, and no longer fails an open transaction with `40001` when another session commits to a table with no rows on pages 0–7.
 - **New in `v0.9.22`:** rows of directories written before `v0.9.21` move to page `id mod 64` when the server first updates them. The first `UPDATE` of such a row costs `706K` VM instructions (`480K` before); later `UPDATE`s of it `90K` (`483K` before). A directory whose rows have all been updated runs at the TPS of one filled by `v0.9.21`.
@@ -219,11 +219,11 @@ xychart-beta
 ```
 *(Lower line = KoshaDB Native `arm64`; Upper reference line = Local PostgreSQL `17.12` as measured alongside each report, `23.0–32.0 ms`)*
 
-### 3. Codebase Composition (`45,484` Lines of 100% Pure Sassembly `.t1`) & RAM Footprint
+### 3. Codebase Composition (`45,615` Lines of 100% Pure Sassembly `.t1`) & RAM Footprint
 
 ```mermaid
 pie showData
-    title KoshaDB v0.9.27 Pure Sassembly Codebase by Module (Lines)
+    title KoshaDB v0.9.28 Pure Sassembly Codebase by Module (Lines)
     "pgwire.t1 (SQL/SCRAM/PEM/Ringfence/Sessions)" : 14398
     "dyn_sql.t1 (Dynamic-Table SQL/Hash Index/Expressions)" : 6351
     "tls13.t1 (TLS 1.3/x25519/P-256/AES-GCM/X.509)" : 5861
@@ -234,7 +234,7 @@ pie showData
     "tde_admin.t1 (tde-* Commands, CLI only)" : 1413
     "ed25519.t1 (Ed25519/SHA-512/SHA-384)" : 1288
     "crypto.t1 (SHA256/PBKDF2/Poly1305/PEM)" : 877
-    "btree.t1 (B+Tree/JOIN/GROUP BY)" : 820
+    "btree.t1 (B+Tree/JOIN/GROUP BY)" : 847
     "dyn_admin.t1 (tables-check/repair, CLI only)" : 818
     "graph_store.t1 (Apache AGE Graph)" : 797
     "vector_store.t1 (pgvector/IVFFlat)" : 756
@@ -260,7 +260,7 @@ pie showData
 
 > 📊 **Full PostgresBench-Style Performance Report (modeled after [ClickHouse PostgresBench](https://clickhouse.com/blog/postgresbench), with official `pgbench 17.12` TPS, P50/P95/P99 tail latency curves, `v0.8.1 → v0.9.10` live TCP instruction trajectory, Vector, Graph & honest trade-off scorecard):** See **[BENCHMARKS.md](../BENCHMARKS.md)** (`make postgresbench`).
 
-> **These figures are from `v0.9.10` and have not been re-run on a later release.** PostgreSQL was not tuned: `shared_buffers=256MB` is set for the `pgbench` tier only, and the other tiers use `initdb`'s defaults. Only PostgreSQL was measured; no other database, MySQL included. Workloads B and C each time one batch (inserts, an index build, lookups and a checkpoint), not lookups alone.
+> **These figures are from `v0.9.10`.** Every tier was re-run on `v0.9.28` ([BENCHMARKS.md](../BENCHMARKS.md), section 1.1): Workload A `9.5` against PostgreSQL's `23.5 ms`, B `29.0` against `41.0`, C `37.0` against `46.0`, `Q1–Q5` `18.0` against `36.0` end to end, `Q6` `8.0` against `23.0`. B and C are slower than in `v0.9.10` because a fresh table is now `64` page files (`v0.9.23`). PostgreSQL was not tuned: `shared_buffers=256MB` is set for the `pgbench` tier only, and the other tiers use `initdb`'s defaults. Only PostgreSQL was measured; no other database, MySQL included. Workloads B and C each time one batch (inserts, an index build, lookups and a checkpoint), not lookups alone.
 
 The figures below were measured on `v0.9.10` (median of 3 runs per tier, `2026-12-11`; see [BENCHMARKS.md](../BENCHMARKS.md)) **on AC power with `powermode 0` (Low Power Mode off)**, load average `2.8–4.0`. KoshaDB's wall-clock figures are `1.0–2.0 ms` above the `v0.9.9` report (Workload A `10.0` → `11.5 ms`, B `14.0` → `16.0`, C `25.0` → `26.0`) while its native instruction counts, `v0.9.8`, `v0.9.9` and `v0.9.10` images measured the same day, are within `0.01%` of `v0.9.9`; PostgreSQL's own figures moved the same way (A `25.0` → `27.5 ms`, B `45.0` → `46.0`, C `50.0` → `51.0`), and the cause of the step was not measured. **Over `pgwire` the sessions cost about what they cost in `v0.9.9` and still more than in `v0.9.8`:** replayed sessions, Simple Query (50 transactions) `+0.07%` against `v0.9.9` and `+1.95%` against `v0.9.8`, Extended Query `−0.8%` and `+2.4%`. The PostgreSQL RSS is now counted for the benchmark's own cluster only (see the chart above). Measured head-to-head on the **exact same Apple M5 Max (Darwin `arm64`)** via `make postgresbench`, `make bench`, `make bench-complex`, and `make bench-vec-graph` against a dedicated ephemeral local **PostgreSQL `17.12`** cluster (zero SQLite — 100% locally measured & exact output cross-verified):
 
@@ -291,9 +291,9 @@ Every query below is cross-checked for **exact identical integer output** agains
 | **Q1–Q5 Combined (`400` complex queries / run, decorrelated Q5b)** | **`9.0 ms`** (**`2.01×` faster**) | `18.10 ms` | **`18.0 ms`** | **`41.0 ms`** (**`2.28×` faster**) |
 | **Q6: Mixed OLTP+OLAP (`200` MVCC `UPDATE` + `100` `DELETE` + `VACUUM` + `JOIN`; KoshaDB's in-process vacuum, PostgreSQL `VACUUM FULL`)** | — | — | **`9.0 ms`** | **`29.0 ms`** (**`3.22×` faster**) |
 
-### Reproducing All 68 Test Groups & Head-to-Head PostgreSQL `17.12` Benchmarks
+### Reproducing All 76 Test Groups & Head-to-Head PostgreSQL `17.12` Benchmarks
 ```bash
-make test            # Runs all 70 test groups: SCRAM/.pem/Ed25519 auth, ringfence, RLS, audit, launcher, TLS (server and front end, passed through to several sessions; AES-256-GCM and name constraints), damaged and missing pages, role statements in transactions, CREATE and DROP ROLE as in PostgreSQL, durability, commits flushed before they are answered (a power-loss sweep), overlapping transactions across sessions, files at rest, crash points and the commit journal, unsupported statements, dynamic tables, extended protocol with bound parameters, Relational, 8 PG Types, 32K Pool, pgvector, Apache AGE, GraphRAG, replay & a check for assertions that set -e ignores
+make test            # Runs all 76 test groups: SCRAM/.pem/Ed25519 auth, ringfence, RLS, audit, launcher, TLS (server and front end, passed through to several sessions; AES-256-GCM and name constraints), damaged and missing pages, role statements in transactions, CREATE and DROP ROLE as in PostgreSQL, durability, commits flushed before they are answered (a power-loss sweep), overlapping transactions across sessions, files at rest, crash points and the commit journal, unsupported statements, dynamic tables, extended protocol with bound parameters, Relational, 8 PG Types, 32K Pool, pgvector, Apache AGE, GraphRAG, replay & a check for assertions that set -e ignores
 make postgresbench   # Runs PostgresBench-style TPC-B suite (KoshaDB native + PG17 pgbench -c 1/-c 8/-c 16 + live Simple & Extended TCP)
 make bench           # Spins up ephemeral local PostgreSQL 17.12 and runs Workloads A, B (1K) & C (4K) head-to-head
 make bench-complex   # Runs all 6 verified complex analytical & OLTP/OLAP queries (Q1-Q6) vs PostgreSQL 17.12
@@ -420,6 +420,7 @@ make test && make postgresbench           # Run all 76 test groups & PostgresBen
 - [x] **v0.9.24 — The front end trusts the server's write report:** after a write turn only the directory, the journal and the other stores' files are looked at; the changed pages of table `t` come from the server's report. Still to come: one system call per octet of socket output (a Sassembly runtime matter), a journal that commits append to.
 - [x] **v0.9.25 — Commits leave their journal (`--durable off`):** a commit writes the journal and its files and leaves the journal; a left journal is emptied before any later write outside a journal, and a stopped commit is found from its server process. Still to come: one system call per octet of socket output and several connections per process (Sassembly runtime matters), one event-log write per statement.
 - [x] **v0.9.26 — Prepared statements after an error:** a Parse the server skipped after an error never decides the turn of a later Bind. Still to come: one system call per octet of socket output and several connections per process (Sassembly runtime matters), one event-log write per statement.
+- [x] **v0.9.28 — The index sort on 64 pages:** the CLI's index build is no longer slow on the `id mod 64` layout (Knuth's gaps; equal keys by page and slot), and every benchmark tier is re-measured. Still to come: a fresh small table is `64` files, which costs about `12 ms` per load from empty on this host.
 - [x] **v0.9.27 — The statement an Execute runs:** requests are classified by what their Executes run, from the front end's copy of the server's current statement and bound values. Still to come: one system call per octet of socket output and several connections per process (Sassembly runtime matters), one event-log write per statement.
 
 ### Next (`v0.9.x` → `v1.0 GA`)

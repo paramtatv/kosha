@@ -170,7 +170,9 @@ lim_has "$LIM_BIG" "वृक्षकुञ्ज्यः 6001 " status
 lim_has "$LIM_BIG" "दुर्घटनाप्रयोगः" crash-sim
 lim_has "$LIM_BIG" "^लेनहिमः | 1" txn 0 9
 lim_has "$LIM_BIG" "वृक्षकुञ्ज्यः 6002 " status
-lim_has "$LIM_BIG" "वृक्षप्राप्तम् 201 | पृष्ठम् 9 | मानम् 99000 " find 201
+# key 201 is there twice (bench-ops wrote 13015; the row crash-sim recovered has 99000): since v0.9.28 the
+# index orders equal keys by page and slot, so find returns the row stored first (before, the sort's gaps decided)
+lim_has "$LIM_BIG" "वृक्षप्राप्तम् 201 | पृष्ठम् 9 | मानम् 13015 " find 201
 
 # --- 1g. psql reads a frozen database, writes to it, and the CLI freezes rows the server wrote
 if [ -n "$PG_BIN" ]; then
