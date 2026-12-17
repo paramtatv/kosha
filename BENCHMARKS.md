@@ -1,6 +1,7 @@
-# कोषDB (KoshaDB) `v0.9.28` and `v0.9.10` vs. PostgreSQL `17.12` — PostgresBench-Style Performance Report
+# कोषDB (KoshaDB) `v0.9.29` (measured on `v0.9.28` and `v0.9.10`) vs. PostgreSQL `17.12` — PostgresBench-Style Performance Report
 
-> **Read this first (`v0.9.28`):**
+> **Read this first (`v0.9.29`):**
+> - **`v0.9.29` was not re-run as a whole.** Its one engine change (the CLI grows its page arrays once) lowers the CLI's memory and instruction counts; output and files are unchanged. Its figures for the embedded TPC-B are in the notes of section 1.1. The other wall times of section 1.1 are `v0.9.28`'s.
 > - **Section 1.1 is new: every tier re-run on `v0.9.28` (`2026-12-15`).** The rest of section 1, and sections 3.1, 3.2, 4, 5, 6 and 7, are still the `v0.9.10` report (`2026-12-11`). Section 3.3 was added with `v0.9.14` to `v0.9.27` (`2026-12-12` and `2026-12-13`); its PostgreSQL figures were measured then, with `initdb` defaults.
 > - **PostgreSQL was not tuned.** Only Tier 1 (`tests/postgresbench.sh`) starts it with `shared_buffers=256MB`. Tiers 2 to 4 (`tests/bench.sh`, `tests/bench_complex.sh`, `tests/bench_vec_graph.sh`) and section 3.3 use `initdb`'s defaults.
 > - **Only PostgreSQL was measured.** No other database, MySQL included, appears in any script in this repository.
